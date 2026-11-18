@@ -13,7 +13,7 @@
     "noImplicitAny": true,
     "noUnusedLocals": true,
     "outDir": "lib",
-    "rootDir": "src",
+    "rootDir": "../..",
     "skipLibCheck": true,
     "sourceMap": true,
     "strict": true,
@@ -21,6 +21,14 @@
     "target": "ES2022",
     "types": []
   },
-  "include": ["src/**/*"],
+  "include": [
+    "src/**/*",
+    "../../shared/automerge.ts",
+    "../../shared/diff.ts",
+    "../../shared/json.ts",
+    "../../shared/notebook-doc.ts",
+    "../../shared/schema.ts",
+    "../../shared/types.ts"
+  ],
   "exclude": ["src/**/*.spec.ts", "test/**/*"]
 }

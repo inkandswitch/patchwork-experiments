@@ -1,9 +1,9 @@
 import * as Automerge from "@automerge/automerge"
 import type { AutomergeUrl, DocHandle, Repo } from "@automerge/automerge-repo"
-import type { NotebookDoc } from "../extension/src/model"
-import type { PatchworkBridge } from "../extension/src/bridge"
-import { compareBaseline } from "./baseline"
-import { kernelConfig } from "./kernel"
+import type { NotebookDoc } from "./extension/src/model"
+import type { PatchworkBridge } from "./extension/src/bridge"
+import { compareBaseline } from "../shared/baseline"
+import { kernelConfig } from "../shared/kernel-config"
 
 declare global {
   interface Window {
@@ -29,7 +29,7 @@ export default function JupyterTool(handle: DocHandle<NotebookDoc>, element: HTM
     baseline,
     user,
     kernel: handle.isReadOnly() ? undefined : kernelConfig(window.repo),
-    onCreate: url =>
+    onCreate: (url: string) =>
       element.dispatchEvent(
         new CustomEvent("patchwork:open-document", { detail: { url }, bubbles: true, composed: true }),
       ),

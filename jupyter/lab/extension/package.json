@@ -4,8 +4,8 @@
   "description": "Runs Jupyter notebooks on Patchwork's Automerge documents",
   "license": "BSD-3-Clause",
   "type": "module",
-  "main": "lib/index.js",
-  "types": "lib/index.d.ts",
+  "main": "lib/lab/extension/src/index.js",
+  "types": "lib/lab/extension/src/index.d.ts",
   "files": [
     "lib/**/*.{d.ts,js,js.map}",
     "style/**/*.{css,js}"

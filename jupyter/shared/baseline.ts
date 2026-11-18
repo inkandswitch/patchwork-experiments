@@ -1,6 +1,6 @@
 import { getHeads, load, type Heads } from "@automerge/automerge"
 import { subscribe } from "@inkandswitch/patchwork-providers"
-import type { Baseline } from "../extension/src/bridge"
+import type { Baseline } from "./types"
 
 // The compare view the panel showing the notebook answers with, as this reads it.
 type CompareView = {

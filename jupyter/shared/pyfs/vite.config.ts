@@ -6,7 +6,7 @@ export default defineConfig({
   root: fileURLToPath(new URL(".", import.meta.url)),
   base: "./",
   build: {
-    outDir: "../dist/pyfs",
+    outDir: "../../dist/pyfs",
     emptyOutDir: true,
     target: "es2022",
     assetsInlineLimit: 0,

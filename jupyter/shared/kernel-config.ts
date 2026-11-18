@@ -1,5 +1,5 @@
 import type { Repo } from "@automerge/automerge-repo"
-import type { KernelBridge } from "../extension/src/bridge"
+import type { KernelBridge } from "./types"
 
 const DEFAULT_STORAGE_PREFIX = "patchwork"
 const DEFAULT_SYNC_SERVER = "wss://subduction.sync.inkandswitch.com"

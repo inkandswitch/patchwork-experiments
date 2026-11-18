@@ -1,18 +1,18 @@
-"""Build the JupyterLite Notebook app that the Patchwork tool iframes.
+"""Pyodide and the wheels its kernel installs, for both Jupyter tools.
 
-Everything the notebook needs at runtime is written into dist/lite so it can
-be served from Patchwork while offline: the app, our federated extension,
-and a Pyodide distribution with the packages the kernel installs on startup
-(plus numpy, pandas and matplotlib). Other Pyodide packages still resolve to
-the CDN when online.
+`build_pyodide` writes Pyodide's core plus the vendored packages, so the kernel
+runs offline, with every other package still resolving to the CDN.
 """
 
+import base64
+import hashlib
 import json
 import shutil
 import subprocess
-import sys
 import tarfile
+import tomllib
 import urllib.request
+import zipfile
 from pathlib import Path
 
 PYODIDE_VERSION = "314.0.6"
@@ -32,34 +32,9 @@ PIPLITE_WHEELS = [
     "comm",
 ]
 
-ROOT = Path(__file__).resolve().parent.parent
-LITE_DIR = ROOT / "lite"
+ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / ".cache"
-OUTPUT = ROOT / "dist" / "lite"
-EXTENSION = ROOT / "extension" / "labextension"
-PYTHON_PACKAGE = ROOT / "python"
-
-
-def main() -> None:
-    CACHE.mkdir(exist_ok=True)
-    build_pyodide(LITE_DIR / "static" / "pyodide")
-    wheels = download_piplite_wheels(CACHE / "wheels") + build_patchwork_wheel(CACHE / "wheels")
-    shutil.rmtree(OUTPUT, ignore_errors=True)
-    # doit remembers finished tasks, and would skip patching the fresh config
-    (ROOT / ".jupyterlite.doit.db").unlink(missing_ok=True)
-    run(
-        [
-            sys.executable, "-m", "jupyter", "lite", "build",
-            "--lite-dir", str(LITE_DIR),
-            "--output-dir", str(OUTPUT),
-            "--apps", "notebooks",
-            "--no-sourcemaps",
-            "--no-unused-shared-packages",
-            f"--LiteBuildConfig.federated_extensions={EXTENSION}",
-            *[f"--piplite-wheels={wheel}" for wheel in wheels],
-        ]
-    )
-    prune(OUTPUT)
+PYTHON_PACKAGE = ROOT / "shared" / "python"
 
 
 def build_pyodide(target: Path) -> None:
@@ -103,29 +78,63 @@ def dependency_closure(packages: dict, names: list[str]) -> set[str]:
 
 
 def download_piplite_wheels(target: Path) -> list[Path]:
-    target.mkdir(parents=True, exist_ok=True)
-    run([sys.executable, "-m", "pip", "download", "--no-deps", "--only-binary=:all:", "-d", str(target), *PIPLITE_WHEELS])
-    return sorted(path for path in target.glob("*.whl") if not path.name.startswith("patchwork-"))
+    """The latest pure-Python wheel of each of PIPLITE_WHEELS, from PyPI."""
+    wheels = []
+    for name in PIPLITE_WHEELS:
+        with urllib.request.urlopen(f"https://pypi.org/pypi/{name}/json") as response:
+            release = json.load(response)
+        wheel = next(
+            (file for file in release["urls"] if file["filename"].endswith("-py3-none-any.whl")),
+            None,
+        )
+        if wheel is None:
+            raise RuntimeError(f"{name} {release['info']['version']} has no py3-none-any wheel")
+        wheels.append(fetch(wheel["url"], target / wheel["filename"]))
+    return wheels
 
 
 def build_patchwork_wheel(target: Path) -> list[Path]:
-    """The `patchwork` Python package, for opening Automerge files from the kernel."""
-    if not (PYTHON_PACKAGE / "pyproject.toml").exists():
+    """The `patchwork` Python package, for opening Automerge files from the kernel.
+
+    It is pure Python, so the wheel is zipped directly rather than with pip.
+    """
+    pyproject = PYTHON_PACKAGE / "pyproject.toml"
+    if not pyproject.exists():
         return []
-    for old in target.glob("patchwork-*.whl"):
+    project = tomllib.loads(pyproject.read_text())["project"]
+    name, version = project["name"], project["version"]
+    dist_info = f"{name}-{version}.dist-info"
+    files: dict[str, bytes] = {}
+    for package in tomllib.loads(pyproject.read_text())["tool"]["setuptools"]["packages"]:
+        for path in sorted((PYTHON_PACKAGE / package).rglob("*.py")):
+            files[path.relative_to(PYTHON_PACKAGE).as_posix()] = path.read_bytes()
+    metadata = [
+        "Metadata-Version: 2.1",
+        f"Name: {name}",
+        f"Version: {version}",
+        f"Summary: {project.get('description', '')}",
+    ]
+    if "requires-python" in project:
+        metadata.append(f"Requires-Python: {project['requires-python']}")
+    files[f"{dist_info}/METADATA"] = ("\n".join(metadata) + "\n").encode()
+    files[f"{dist_info}/WHEEL"] = (
+        "Wheel-Version: 1.0\nGenerator: pyodide_dist\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+    ).encode()
+    record = [f"{path},sha256={_digest(data)},{len(data)}" for path, data in files.items()]
+    files[f"{dist_info}/RECORD"] = ("\n".join([*record, f"{dist_info}/RECORD,,"]) + "\n").encode()
+
+    target.mkdir(parents=True, exist_ok=True)
+    for old in target.glob(f"{name}-*.whl"):
         old.unlink()
-    run([sys.executable, "-m", "pip", "wheel", "--no-deps", "-w", str(target), str(PYTHON_PACKAGE)])
-    return sorted(target.glob("patchwork-*.whl"))
+    wheel = target / f"{name}-{version}-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path, data in files.items():
+            archive.writestr(zipfile.ZipInfo(path, date_time=(1980, 1, 1, 0, 0, 0)), data, zipfile.ZIP_DEFLATED)
+    return [wheel]
 
 
-def prune(output: Path) -> None:
-    """Drop files JupyterLite copies that are never served."""
-    for pattern in ["**/rspack.config*.js", "**/*.js.map", "**/*.LICENSE.txt", "**/package.json.orig"]:
-        for path in output.glob(pattern):
-            path.unlink()
-    for path in [output / "doc", output / "api" / "translations" / "all.json.orig"]:
-        if path.is_dir():
-            shutil.rmtree(path)
+def _digest(data: bytes) -> str:
+    return base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
 
 
 def fetch(url: str, path: Path) -> Path:
@@ -141,7 +150,3 @@ def fetch(url: str, path: Path) -> Path:
 def run(command: list[str]) -> None:
     print("+", " ".join(command))
     subprocess.run(command, check=True, cwd=ROOT)
-
-
-if __name__ == "__main__":
-    main()

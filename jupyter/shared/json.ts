@@ -1,4 +1,3 @@
-import { JSONExt } from '@lumino/coreutils';
 import { automerge, realm } from './automerge';
 
 /**
@@ -69,12 +68,45 @@ export function toPlain<T = any>(value: unknown): T {
   return result as T;
 }
 
-/** JSONExt.deepEqual, tolerating undefined on either side. */
+/** Deep equality of JSON values, as Lumino's JSONExt.deepEqual, tolerating undefined on either side. */
 export function jsonEqual(a: unknown, b: unknown): boolean {
   if (a === undefined || b === undefined) {
     return a === b;
   }
-  return JSONExt.deepEqual(a as any, b as any);
+  return deepEqual(a, b);
+}
+
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    const other = b as unknown[];
+    return a.length === other.length && a.every((item, i) => deepEqual(item, other[i]));
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  // JSONExt ignores undefined-valued keys, so a key set to undefined equals a missing one.
+  for (const key in left) {
+    if (left[key] !== undefined && !(key in right)) return false;
+  }
+  for (const key in right) {
+    if (right[key] !== undefined && !(key in left)) return false;
+  }
+  for (const key in left) {
+    if (left[key] === undefined) continue;
+    if (!deepEqual(left[key], right[key])) return false;
+  }
+  return true;
+}
+
+/** A deep copy of a JSON value. */
+export function jsonCopy<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(item => jsonCopy(item)) as T;
+  const result: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) result[key] = jsonCopy(item);
+  return result as T;
 }
 
 /**

@@ -3,10 +3,11 @@
 /.cache/
 /.jupyterlite.doit.db
 # build output
-/lite/static/
-/lite/.cache/
-/python/build/
-/python/*.egg-info/
+/lab/lite/static/
+/lab/lite/.cache/
+/shared/python/build/
+/shared/python/*.egg-info/
 *.tsbuildinfo
-/extension/lib/
-/extension/labextension/
+/lab/extension/lib/
+/lab/extension/labextension/
+__pycache__/

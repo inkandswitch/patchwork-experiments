@@ -3,12 +3,14 @@
 /.cache/
 /.jupyterlite.doit.db
 # intermediate build output (dist/ has the result)
-/lite/static/
-/lite/.cache/
-/python/build/
-/python/*.egg-info/
+/lab/lite/static/
+/lab/lite/.cache/
+/shared/python/build/
+/shared/python/*.egg-info/
 *.tsbuildinfo
-/extension/lib/
-/extension/labextension/
+/lab/extension/lib/
+/lab/extension/labextension/
 /dist/harness*
 /dist/worker-entry*
+/dist/kernel.html
+__pycache__/

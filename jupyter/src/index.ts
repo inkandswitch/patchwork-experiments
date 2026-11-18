@@ -5,9 +5,10 @@ export const plugins = [
     name: "Jupyter Notebook",
     icon: "NotebookPen",
     async load() {
-      return (await import("./datatype")).JupyterNotebookDatatype
+      return (await import("../shared/datatype")).JupyterNotebookDatatype
     },
   },
+  // The datatype's own id, so Patchwork opens notebooks with it by default.
   {
     type: "patchwork:tool",
     id: "jupyter-notebook",
@@ -15,7 +16,17 @@ export const plugins = [
     icon: "NotebookPen",
     supportedDatatypes: ["jupyter-notebook"],
     async load() {
-      return (await import("./tool")).default
+      return (await import("../native/tool")).default
+    },
+  },
+  {
+    type: "patchwork:tool",
+    id: "jupyter-notebook-lab",
+    name: "Jupyter Notebook (JupyterLab)",
+    icon: "NotebookPen",
+    supportedDatatypes: ["jupyter-notebook"],
+    async load() {
+      return (await import("../lab/tool")).default
     },
   },
   {
@@ -25,7 +36,7 @@ export const plugins = [
     icon: "NotebookPen",
     supportedDatatypes: ["file"],
     async load() {
-      return (await import("./import")).importIpynb
+      return (await import("../shared/import")).importIpynb
     },
   },
 ]

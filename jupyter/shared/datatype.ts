@@ -1,7 +1,8 @@
 import * as Automerge from "@automerge/automerge"
 import type * as nbformat from "@jupyterlab/nbformat"
-import { setAutomerge, type NotebookDoc } from "../extension/src/model"
-import { notebookDoc } from "../extension/src/model/ops"
+import { setAutomerge } from "./automerge"
+import { notebookDoc } from "./notebook-doc"
+import type { NotebookDoc } from "./schema"
 
 setAutomerge(Automerge)
 

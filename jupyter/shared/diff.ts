@@ -1,7 +1,7 @@
 import type { Doc, Heads, Patch } from '@automerge/automerge';
-import { automerge } from './model/automerge';
-import { jsonEqual, readString, toPlain } from './model/json';
-import type { CellDoc, NotebookDoc } from './model/schema';
+import { automerge } from './automerge';
+import { jsonEqual, readString, toPlain } from './json';
+import type { CellDoc, NotebookDoc } from './schema';
 
 /** What changed in a notebook since a baseline. Cells are matched by id, so moving a cell is not a change. */
 export type NotebookDiff = {

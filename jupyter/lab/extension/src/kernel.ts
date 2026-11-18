@@ -1,6 +1,6 @@
 import type { NotebookPanel } from '@jupyterlab/notebook';
 import type { Kernel, KernelMessage } from '@jupyterlab/services';
-import type { KernelBridge } from './bridge';
+import { kernelBootstrap, type KernelBridge } from '../../../shared/types';
 
 /** The kernel JupyterLite's Pyodide kernel registers. */
 const PYODIDE_KERNEL = 'python';
@@ -26,14 +26,7 @@ export function connectKernels(sessionContext: NotebookPanel['sessionContext'], 
 }
 
 async function connect(kernel: Kernel.IKernelConnection, config: KernelBridge): Promise<void> {
-  const settings = { storagePrefix: config.storagePrefix, ...(config.syncServer ? { syncServer: config.syncServer } : {}) };
-  const code = [
-    'import piplite',
-    'await piplite.install("patchwork")',
-    'import patchwork',
-    `await patchwork._connect(${JSON.stringify(config.moduleUrl)}, ${JSON.stringify(settings)})`,
-    'del piplite, patchwork'
-  ].join('\n');
+  const code = kernelBootstrap(config);
   const reply = (await kernel.requestExecute({ code, silent: true, store_history: false }).done) as
     | KernelMessage.IExecuteReplyMsg
     | undefined;
