@@ -8,6 +8,7 @@ import type { DiffState } from "./diff"
 import { type CellType, type NotebookStore, plainCell } from "./doc"
 import type { Executor } from "./execution"
 import type { KernelClient, KernelStatus } from "./kernel/types"
+import { icons } from "./icons"
 import { outputBundle, renderBundle } from "./outputs"
 
 export type NotebookProps = {
@@ -34,7 +35,7 @@ export function Notebook(props: NotebookProps) {
   const [mode, setMode] = createSignal<Mode>("command")
   const [editingMarkdown, setEditingMarkdown] = createSignal<ReadonlySet<string>>(new Set())
   const [status, setStatus] = createSignal<KernelStatus>(kernel?.status ?? "dead")
-  let clipboard: nbformat.ICell[] = []
+  const [clipboard, setClipboard] = createSignal<nbformat.ICell[]>([])
   let pendingDelete = false
 
   if (kernel) onCleanup(kernel.onStatus(setStatus))
@@ -91,6 +92,10 @@ export function Notebook(props: NotebookProps) {
     queueMicrotask(() => root.querySelector(`[data-cell-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" }))
   }
 
+  const activeType = () => {
+    const id = active()
+    return (id && readString(store.cell(id)?.cell_type)) || "code"
+  }
   const cellType = (id: string): string => readString(store.cell(id)?.cell_type)
   const neighbour = (id: string, delta: number): string | null => {
     const ids = cellIds()
@@ -139,6 +144,33 @@ export function Notebook(props: NotebookProps) {
     await kernel?.restart()
   }
 
+  /** Copies the selected cell, and with `cut` deletes it, as Jupyter's x and c. */
+  const copyCell = (cut = false) => {
+    const id = active()
+    const cell = id && store.cell(id, store.current())
+    if (!id || !cell) return
+    setClipboard([plainCell(cell)])
+    if (cut && !store.readOnly()) {
+      const next = neighbour(id, 1) ?? neighbour(id, -1)
+      store.deleteCells([id])
+      if (next) select(next, "command")
+    }
+  }
+
+  /** Pastes the copied cells below the selected one, as Jupyter's v. */
+  const pasteCells = () => {
+    const cells = clipboard()
+    if (!cells.length || store.readOnly()) return
+    const index = cellIds().indexOf(active() ?? "") + 1
+    const [first] = store.insertCells(index > 0 ? index : cellIds().length, cells)
+    select(first, "command")
+  }
+
+  const restartAndRunAll = async () => {
+    await restart()
+    runAll()
+  }
+
   const toCommandMode = () => {
     const id = active()
     if (id && cellType(id) === "markdown" && readString(store.cell(id)?.source)) runCell(id)
@@ -163,18 +195,8 @@ export function Notebook(props: NotebookProps) {
     if (key === "m") return handled(), store.setCellType(id, "markdown")
     if (key === "y") return handled(), store.setCellType(id, "code")
     if (key === "r") return handled(), store.setCellType(id, "raw")
-    if (key === "c" || key === "x") {
-      handled()
-      const cell = store.cell(id)
-      if (cell) clipboard = [plainCell(cell)]
-      if (key === "x") store.deleteCells([id])
-      return
-    }
-    if (key === "v" && clipboard.length) {
-      handled()
-      const [first] = store.insertCells(cellIds().indexOf(id) + 1, clipboard)
-      return select(first, "command")
-    }
+    if (key === "c" || key === "x") return handled(), copyCell(key === "x")
+    if (key === "v") return handled(), pasteCells()
     if (key === "d") {
       handled()
       if (!pendingDelete) {
@@ -193,18 +215,31 @@ export function Notebook(props: NotebookProps) {
     <div class="pwnb" classList={{ "pwnb-read-only": store.readOnly() }} tabIndex={0} ref={root} onKeyDown={onCommandKey}>
       <div class="pwnb-toolbar">
         <Show when={!store.readOnly()}>
-          <button type="button" title="Run the selected cell (Shift-Enter)" disabled={!canRun()} onClick={() => run("next")}>
-            ▶ Run
-          </button>
-          <button type="button" title="Run every cell" disabled={!canRun()} onClick={runAll}>
-            Run all
-          </button>
-          <button type="button" title="Restart the kernel" disabled={!kernel} onClick={() => void restart()}>
-            Restart
-          </button>
+          <ToolButton icon={icons.add} title="Insert a cell below (B)" onClick={() => select(insert("below"), "command")} />
           <span class="pwnb-toolbar-gap" />
-          <button type="button" onClick={() => select(insert("below", "code"), "edit")}>+ Code</button>
-          <button type="button" onClick={() => select(insert("below", "markdown"), "edit")}>+ Markdown</button>
+          <ToolButton icon={icons.cut} title="Cut this cell (X)" disabled={!active()} onClick={() => copyCell(true)} />
+          <ToolButton icon={icons.copy} title="Copy this cell (C)" disabled={!active()} onClick={() => copyCell()} />
+          <ToolButton icon={icons.paste} title="Paste cells from the clipboard (V)" disabled={!clipboard().length} onClick={pasteCells} />
+          <span class="pwnb-toolbar-gap" />
+          <ToolButton icon={icons.run} title="Run this cell and advance (Shift-Enter)" disabled={!active()} onClick={() => run("next")} />
+          <ToolButton icon={icons.restart} title="Restart the kernel" disabled={!kernel} onClick={() => void restart()} />
+          <ToolButton icon={icons.runAll} title="Restart the kernel and run all cells" disabled={!canRun()} onClick={() => void restartAndRunAll()} />
+          <span class="pwnb-toolbar-gap" />
+          <select
+            class="pwnb-cell-type"
+            title="Cell type"
+            disabled={!active()}
+            onChange={event => {
+              const id = active()
+              if (!id) return
+              store.setCellType(id, event.currentTarget.value as CellType)
+              select(id, "command")
+            }}
+          >
+            <option value="code" selected={activeType() === "code"}>Code</option>
+            <option value="markdown" selected={activeType() === "markdown"}>Markdown</option>
+            <option value="raw" selected={activeType() === "raw"}>Raw</option>
+          </select>
         </Show>
         <span class="pwnb-toolbar-spacer" />
         <Show when={store.readOnly()} fallback={<KernelStatusBadge status={status} hasKernel={!!kernel} />}>
@@ -257,6 +292,25 @@ export function Notebook(props: NotebookProps) {
         </Show>
       </div>
     </div>
+  )
+}
+
+/**
+ * A toolbar button with one of JupyterLab's toolbar icons. It doesn't take
+ * focus, so the notebook stays in the mode it was in.
+ */
+function ToolButton(props: { icon: string; title: string; disabled?: boolean; onClick(): void }) {
+  return (
+    <button
+      type="button"
+      class="pwnb-tool"
+      title={props.title}
+      aria-label={props.title}
+      disabled={props.disabled}
+      innerHTML={props.icon}
+      onMouseDown={event => event.preventDefault()}
+      onClick={() => props.onClick()}
+    />
   )
 }
 

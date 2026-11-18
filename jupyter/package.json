@@ -36,6 +36,7 @@
     "@jupyterlab/rendermime": "~4.6.6",
     "@jupyterlab/rendermime-interfaces": "~3.14.6",
     "@jupyterlab/services": "~7.6.6",
+    "@jupyterlab/ui-components": "4.6.6",
     "@jupyterlite/pyodide-kernel": "0.8.6",
     "@jupyterlite/services": "0.8.7",
     "@lezer/highlight": "^1.2.5",

@@ -399,6 +399,35 @@ async function nativeSuite(context, watch) {
     await page.waitForFunction(n => window.harness.handle.doc().cells.length === n, before)
   })
 
+  await step("inserts, runs, copies, pastes and cuts cells from the toolbar", async () => {
+    const tool = title => page.click(`.pwnb-tool[title^='${title}']`)
+    const doc = () => page.evaluate(() => JSON.parse(JSON.stringify(window.harness.handle.doc().cells)))
+    await page.click(`${cells} >> nth=0 >> .pwnb-prompt`)
+    const before = (await doc()).length
+    await tool("Insert a cell below")
+    await page.keyboard.press("Enter")
+    await page.keyboard.insertText("print('from the toolbar')")
+    await page.keyboard.press("Escape")
+    await tool("Run this cell")
+    await page.waitForSelector(".pwnb-output:has-text('from the toolbar')", { timeout: 30_000 })
+    const inserted = (await doc())[1]
+    expect(inserted.source === "print('from the toolbar')" && inserted.outputs.length === 1, `inserted ${JSON.stringify(inserted)}`)
+
+    await page.click(`${cells} >> nth=1 >> .pwnb-prompt`)
+    await tool("Copy this cell")
+    await tool("Paste cells")
+    let after = await doc()
+    expect(after.length === before + 2 && after[2].source === inserted.source && after[2].id !== inserted.id, `paste gave ${JSON.stringify(after.map(cell => cell.source))}`)
+    await page.selectOption(".pwnb-cell-type", "markdown")
+    after = await doc()
+    expect(after[2].cell_type === "markdown" && !("outputs" in after[2]), `cell type gave ${JSON.stringify(after[2])}`)
+    await tool("Cut this cell")
+    await page.click(`${cells} >> nth=1 >> .pwnb-prompt`)
+    await tool("Cut this cell")
+    after = await doc()
+    expect(after.length === before, `cut left ${after.length} cells, not ${before}`)
+  })
+
   await step("undoes and redoes typing", async () => {
     await page.click(`${cells} .cm-content >> nth=0`)
     await page.keyboard.press("ControlOrMeta+End")
