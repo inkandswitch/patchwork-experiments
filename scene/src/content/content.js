@@ -65,6 +65,9 @@ export function createContent({ repo, time, readOnly, announce, root, scope, sou
   // has the manager said which provider this object's render doc names? (not before the doc has loaded)
   const said = (st) => st?.content === "built" && st.loaded;
   /** An object's state (./state.js), from what is known of it. */
+  /** The provider's ParamSpecs for an object's source (its params(doc)), or null before they are known. */
+  const specsOf = (id) => objState.get(id)?.specs ?? null;
+
   function stateOf(id) {
     const s = objState.get(id);
     if (!s) return null;
@@ -136,6 +139,9 @@ export function createContent({ repo, time, readOnly, announce, root, scope, sou
       const providerNews = said(was) !== said({ ...s, content: "built" }) || was?.providerId !== s.providerId;
       objState.set(id, { ...s, content: "built" });
       if (providerNews) onProviders();
+      // its settings changed with its source (a provider's params(doc); the manager keeps the same
+      // array while they don't): what reads them (the inspector) updates, as after a GLB arrives
+      if (was && was.specs !== s.specs) onDrawn();
       // a render doc's own bounds stand in until its GLB loads (unless the scene has a hint)
       if (String(before?.min) + String(before?.max) !== String(s.bounds?.min) + String(s.bounds?.max)) {
         const o = placed.get(id);
@@ -184,7 +190,7 @@ export function createContent({ repo, time, readOnly, announce, root, scope, sou
   function tellAll() {
     for (const [url, fns] of told) {
       const id = [...placed].find(([, o]) => o?.renderUrl === url)?.[0];
-      const now = id == null ? [null, null] : [stateOf(id), placed.get(id).at ?? null];
+      const now = id == null ? [null, null, null] : [stateOf(id), placed.get(id).at ?? null, specsOf(id)];
       const key = JSON.stringify(now);
       if (toldSeen.get(url) === key) continue;
       toldSeen.set(url, key);
@@ -436,6 +442,7 @@ export function createContent({ repo, time, readOnly, announce, root, scope, sou
     if (!entry) return;
     e.detail.at = entry[1].at ?? null;
     e.detail.state = stateOf(entry[0]);
+    e.detail.specs = specsOf(entry[0]);
     const tell = e.detail.tell;
     if (typeof tell !== "function") return;
     if (!told.has(url)) told.set(url, new Set());
