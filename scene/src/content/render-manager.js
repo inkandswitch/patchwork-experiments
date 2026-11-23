@@ -15,8 +15,8 @@
 // controls opened alone) builds only when asked.
 
 import { fileBytes } from "../shared/file-content.js";
-import { dependenciesOf, dependencyKeyOf, errorMessage, fingerprintOf, runBuild, validBounds } from "./build.js";
-import { changedKeys } from "../shared/params.js";
+import { dependenciesOf, dependencyKeyOf, errorMessage, fingerprintOf, runBuild, specsFor, validBounds } from "./build.js";
+import { changedKeys, stableStringify } from "../shared/params.js";
 import { createDependencyWatcher, retryWait } from "./deps.js";
 import { handleReadOnly } from "../stage/readonly.js";
 import { pageBus } from "../stage/presence.js";
@@ -126,6 +126,21 @@ export function createRenderManager({ repo, time, loadProvider, onState, onGLB, 
   }
 
   /**
+   * The provider's ParamSpecs for the source as build() reads it (build.js
+   * specsFor): its metadata's, merged with what its params(doc) says. The
+   * same array while they don't change, so a reader can compare them cheaply.
+   */
+  function specsOf(entry, src) {
+    const next = specsFor(entry.provider, src?.doc());
+    const key = stableStringify(next);
+    if (key !== entry.specsKey) {
+      entry.specsKey = key;
+      entry.specs = next;
+    }
+    return entry.specs;
+  }
+
+  /**
    * Ask the provider which other docs build() reads, and watch exactly those.
    * Only when the source (or the provider) has changed since the last ask.
    */
@@ -201,6 +216,7 @@ export function createRenderManager({ repo, time, loadProvider, onState, onGLB, 
     const src = entry.provider ? sourceView(entry) : null;
     if (src) refreshDeps(entry, src);
     const source = src ? sourceInfo(entry, src) : null;
+    const specs = src ? specsOf(entry, src) : (entry.specs ?? null);
     const key = source ? inputsKey(render, source) : null;
     if (key) noteFailure(entry, render, key);
     if (entry.failure && entry.failure.key !== key) entry.failure = null;
@@ -236,10 +252,10 @@ export function createRenderManager({ repo, time, loadProvider, onState, onGLB, 
     // (retrying: this peer will try again, or another holds the render to)
     const f = entry.failure;
     if (f) known.failure = { error: f.error, retrying: (auto && f.retryAt != null && wantsBuild(want)) || held };
-    return { state: contentState(known), want, key, reason, source };
+    return { state: contentState(known), want, key, reason, source, specs };
   }
 
-  function emit(entry, render, state) {
+  function emit(entry, render, state, specs = entry.specs ?? null) {
     const said = Object.freeze({
       state,
       loaded: !!render,
@@ -251,6 +267,8 @@ export function createRenderManager({ repo, time, loadProvider, onState, onGLB, 
       bounds: validBounds(render?.result?.bounds),
       at: entry.at,
       notes: entry.notes ?? null,
+      // the provider's ParamSpecs for this source, as last resolved (null: not yet)
+      specs,
     });
     const k = JSON.stringify(said);
     if (k === entry.saidKey) return;
@@ -270,12 +288,12 @@ export function createRenderManager({ repo, time, loadProvider, onState, onGLB, 
       loadGLB(entry, glbUrl);
     }
     if (entry.glbRetryAt != null) wakeAt(entry, entry.glbRetryAt);
-    const { state, want, key, reason, source } = judge(entry, render, now);
-    emit(entry, render, state);
+    const { state, want, key, reason, source, specs } = judge(entry, render, now);
+    emit(entry, render, state, specs);
     // what changes with time alone: a peer's claim lapsing
     for (const [, c] of entry.heard) wakeAt(entry, c.at + LAPSE_MS);
     if (!mayWrite(entry) || !key) return;
-    if (key !== entry.wantKey) noteWant(entry, render, key, reason, now);
+    if (key !== entry.wantKey) noteWant(entry, render, key, reason, now, specs);
     const f = entry.failure;
     const wanted = auto && wantsBuild(want) && (!f || f.retryAt != null);
     const debounced = now >= entry.wantedAt + entry.wantDelay;
@@ -334,10 +352,10 @@ export function createRenderManager({ repo, time, loadProvider, onState, onGLB, 
   }
 
   /** The inputs moved to `key`: a build of them waits out its debounce from now (staleness.js debounceFor). */
-  function noteWant(entry, render, key, reason, now) {
+  function noteWant(entry, render, key, reason, now, specs) {
     entry.wantKey = key;
     entry.wantedAt = now;
-    entry.wantDelay = debounceFor(reason, { specs: entry.provider.params ?? [], providerCost: entry.provider.cost, changed: reason === "params" ? changedKeys(parseKey(render.result?.builtFrom?.paramsKey), render.params ?? {}) : [] });
+    entry.wantDelay = debounceFor(reason, { specs: specs ?? entry.provider.params ?? [], providerCost: entry.provider.cost, changed: reason === "params" ? changedKeys(parseKey(render.result?.builtFrom?.paramsKey), render.params ?? {}) : [] });
     if (entry.wantDelay > 0) wakeAt(entry, now + entry.wantDelay);
   }
 
