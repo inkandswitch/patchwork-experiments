@@ -11,6 +11,7 @@
 /lab/extension/lib/
 /lab/extension/labextension/
 /dist/harness*
+/dist/probe*
 /dist/worker-entry*
 /dist/kernel.html
 __pycache__/
