@@ -1,0 +1,46 @@
+{
+  "name": "@patchwork/alloy",
+  "version": "0.0.1",
+  "description": "Alloy models and concept specifications for Patchwork, checked in the browser by a bounded relational solver.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite build --watch",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "sync": "vite build && pushwork sync",
+    "register": "pw-modules add \"$MODULE_SETTINGS_DOC_URL\" \"$(pushwork url)\""
+  },
+  "keywords": [
+    "alloy",
+    "concept design",
+    "formal methods",
+    "patchwork"
+  ],
+  "author": "Ink & Switch",
+  "dependencies": {
+    "@automerge/automerge": "3.3.0-fragments.2",
+    "@automerge/automerge-codemirror": "^0.1.0",
+    "@automerge/automerge-repo": "2.6.0-subduction.43",
+    "@codemirror/commands": "^6.10.3",
+    "@codemirror/language": "^6.12.2",
+    "@codemirror/lint": "^6.9.3",
+    "@codemirror/state": "^6.6.0",
+    "@codemirror/view": "^6.40.0",
+    "@inkandswitch/patchwork-plugins": "^1.2.9",
+    "@lezer/highlight": "^1.2.3",
+    "solid-js": "^1.9.11"
+  },
+  "devDependencies": {
+    "@inkandswitch/patchwork-bootloader": "^0.3.2",
+    "typescript": "^5.8.3",
+    "vite": "^7.1.9",
+    "vite-plugin-solid": "^2.10.0",
+    "vitest": "^3.2.4"
+  }
+}
