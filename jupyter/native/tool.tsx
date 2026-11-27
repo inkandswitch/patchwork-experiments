@@ -3,11 +3,10 @@ import type { DocHandle, Repo } from "@automerge/automerge-repo"
 import { onCleanup } from "solid-js"
 import { render } from "solid-js/web"
 import { setAutomerge } from "../shared/automerge"
-import { compareBaseline } from "../shared/baseline"
 import { kernelConfig } from "../shared/kernel-config"
 import type { NotebookDoc } from "../shared/schema"
 import { kernelBootstrap } from "../shared/types"
-import { trackDiff } from "./src/diff"
+import { trackCompare, watchCompare } from "./src/compare/compare"
 import { NotebookStore } from "./src/doc"
 import { Executor } from "./src/execution"
 import { PyodideKernelClient } from "./src/kernel/pyodide"
@@ -26,8 +25,8 @@ const PYODIDE_URL = new URL(/* @vite-ignore */ "./native/pyodide/pyodide.mjs", i
 
 /**
  * The notebook UI built for Patchwork: Jupyter's kernel protocol and output
- * renderers, with cells, editing and diffs of its own, on the same document
- * the JupyterLab tool edits.
+ * renderers, with cells, editing and comparing of its own, on the same
+ * document the JupyterLab tool edits.
  */
 export default function NativeNotebookTool(handle: DocHandle<NotebookDoc>, element: HTMLElement) {
   setAutomerge(Automerge)
@@ -36,7 +35,6 @@ export default function NativeNotebookTool(handle: DocHandle<NotebookDoc>, eleme
   const host = document.createElement("div")
   host.className = "pwnb-host"
   element.append(style, host)
-  const baseline = compareBaseline(element)
 
   const dispose = render(() => {
     const store = new NotebookStore(handle)
@@ -50,11 +48,13 @@ export default function NativeNotebookTool(handle: DocHandle<NotebookDoc>, eleme
       kernel?.dispose()
       store.dispose()
     })
+    // The view's repo, over the page's, finds the version it's compared with.
+    const repo = (element as HTMLElement & { repo?: Repo }).repo ?? window.repo
     return (
       <Notebook
         store={store}
         rendermime={createRenderMime()}
-        diff={trackDiff(store, baseline)}
+        compare={trackCompare(store, watchCompare(element, handle.url, repo as never))}
         kernel={kernel}
         executor={executor}
       />
@@ -63,7 +63,6 @@ export default function NativeNotebookTool(handle: DocHandle<NotebookDoc>, eleme
 
   return () => {
     dispose()
-    baseline.dispose()
     style.remove()
     host.remove()
   }

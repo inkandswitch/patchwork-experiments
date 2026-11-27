@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "native", "shared/*.ts", "dev/*.ts", "vite.config.ts"]
+  "include": ["src", "native", "shared/*.ts", "dev/*.ts", "test", "vite.config.ts", "vitest.config.ts"]
 }

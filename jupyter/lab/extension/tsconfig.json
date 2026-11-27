@@ -24,7 +24,6 @@
   "include": [
     "src/**/*",
     "../../shared/automerge.ts",
-    "../../shared/diff.ts",
     "../../shared/json.ts",
     "../../shared/notebook-doc.ts",
     "../../shared/schema.ts",

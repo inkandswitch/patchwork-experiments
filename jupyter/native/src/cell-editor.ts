@@ -3,10 +3,10 @@ import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from "@
 import { markdown } from "@codemirror/lang-markdown"
 import { python } from "@codemirror/lang-python"
 import { bracketMatching, HighlightStyle, indentOnInput, syntaxHighlighting } from "@codemirror/language"
-import { Annotation, Compartment, EditorState, type Extension, type Range, StateEffect, StateField, Transaction } from "@codemirror/state"
-import { Decoration, type DecorationSet, EditorView, type KeyBinding, keymap, WidgetType } from "@codemirror/view"
+import { Annotation, Compartment, EditorState, type Extension, Transaction } from "@codemirror/state"
+import { EditorView, type KeyBinding, keymap } from "@codemirror/view"
 import { tags } from "@lezer/highlight"
-import type { SourceChange } from "../../shared/diff"
+import { compareMarks, type EditorMarks, setMarks } from "./compare/editor-marks"
 import type { SourceEdit } from "./doc"
 
 export type EditorLanguage = "python" | "markdown" | "text"
@@ -53,8 +53,7 @@ export class CellEditor {
           syntaxHighlighting(highlightStyle),
           autocompletion({ override: [context => this._complete(context)], activateOnTyping: false }),
           keymap.of([{ key: "Tab", run: tabCompleteOrIndent, shift: indentLess }, ...historyKeymap, ...defaultKeymap]),
-          sourceChanges,
-          diffTheme,
+          compareMarks,
           EditorView.updateListener.of(update => {
             if (update.focusChanged && update.view.hasFocus) this._options.onFocus?.()
             if (!update.docChanged || update.transactions.some(tr => tr.annotation(fromDoc))) return
@@ -84,12 +83,12 @@ export class CellEditor {
     this.view.dispatch({ effects: this._language.reconfigure(languageExtension(language)) })
   }
 
-  /** Highlights what changed since the compared version. */
-  setDiff(changes: SourceChange[]): void {
-    const key = JSON.stringify(changes)
-    if (key === this._diffKey) return
-    this._diffKey = key
-    this.view.dispatch({ effects: setSourceChanges.of(changes) })
+  /** Marks the source as the notebook is compared (see compare/editor-marks.ts). */
+  setMarks(marks: EditorMarks): void {
+    const key = JSON.stringify(marks)
+    if (key === this._marksKey) return
+    this._marksKey = key
+    this.view.dispatch({ effects: setMarks.of(marks) })
   }
 
   focus(at?: "start" | "end"): void {
@@ -111,7 +110,7 @@ export class CellEditor {
     return { from: reply.from, to: reply.to, options: reply.options.map(label => ({ label })), filter: false }
   }
 
-  private _diffKey = "[]"
+  private _marksKey = "null"
   private _editable = new Compartment()
   private _language = new Compartment()
   private _options: CellEditorOptions
@@ -164,72 +163,3 @@ const highlightStyle = HighlightStyle.define([
   { tag: tags.strong, fontWeight: "bold" },
   { tag: tags.link, textDecoration: "underline" },
 ])
-
-// What changed since the compared version, as the JupyterLab tool shows it (lab/extension/src/diff-editor.ts).
-
-const setSourceChanges = StateEffect.define<SourceChange[]>()
-
-/** Edits between diffs move the marks along until the next diff replaces them. */
-const sourceChanges = StateField.define<DecorationSet>({
-  create: () => Decoration.none,
-  update(decorations, tr) {
-    for (const effect of tr.effects) {
-      if (effect.is(setSourceChanges)) return buildDecorations(effect.value, tr.state.doc.length)
-    }
-    return decorations.map(tr.changes)
-  },
-  provide: field => EditorView.decorations.from(field),
-})
-
-const insertion = Decoration.mark({ class: "pwnb-diff-insertion" })
-
-function buildDecorations(changes: SourceChange[], length: number): DecorationSet {
-  const ranges: Range<Decoration>[] = []
-  for (const change of changes) {
-    if (change.type === "added") {
-      const from = Math.min(change.from, length)
-      const to = Math.min(change.to, length)
-      if (from < to) ranges.push(insertion.range(from, to))
-    } else {
-      ranges.push(Decoration.widget({ widget: new DeletionMarker(change.text), side: 1 }).range(Math.min(change.at, length)))
-    }
-  }
-  return Decoration.set(ranges, true)
-}
-
-class DeletionMarker extends WidgetType {
-  constructor(readonly text: string) {
-    super()
-  }
-
-  eq(other: DeletionMarker): boolean {
-    return other.text === this.text
-  }
-
-  toDOM(): HTMLElement {
-    const marker = document.createElement("span")
-    marker.className = "pwnb-diff-deletion"
-    marker.textContent = "⌫"
-    marker.title = this.text
-    return marker
-  }
-
-  ignoreEvent(): boolean {
-    return true
-  }
-}
-
-const diffTheme = EditorView.baseTheme({
-  ".pwnb-diff-insertion": {
-    backgroundColor: "color-mix(in srgb, var(--pwnb-added) 18%, transparent)",
-    borderBottom: "2px solid var(--pwnb-added)",
-  },
-  ".pwnb-diff-deletion": {
-    color: "var(--pwnb-deleted)",
-    backgroundColor: "color-mix(in srgb, var(--pwnb-deleted) 12%, transparent)",
-    borderRadius: "3px",
-    padding: "0 3px",
-    margin: "0 2px",
-    cursor: "default",
-  },
-})

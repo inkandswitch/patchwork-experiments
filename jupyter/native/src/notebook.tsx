@@ -2,9 +2,12 @@ import type * as nbformat from "@jupyterlab/nbformat"
 import type { RenderMimeRegistry } from "@jupyterlab/rendermime"
 import { type Accessor, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
 import { readString, toPlain } from "../../shared/json"
-import type { DeletedCell } from "../../shared/diff"
+import { findCellIndex } from "../../shared/notebook-doc"
+import type { CellDoc } from "../../shared/schema"
 import { atBoundary, CellEditor, type EditorLanguage } from "./cell-editor"
-import type { DiffState } from "./diff"
+import type { CompareState } from "./compare/compare"
+import type { EditorMarks } from "./compare/editor-marks"
+import type { DeletedCell } from "./compare/notebook-diff"
 import { type CellType, type NotebookStore, plainCell } from "./doc"
 import type { Executor } from "./execution"
 import type { KernelClient, KernelStatus } from "./kernel/types"
@@ -14,7 +17,7 @@ import { outputBundle, renderBundle } from "./outputs"
 export type NotebookProps = {
   store: NotebookStore
   rendermime: RenderMimeRegistry
-  diff: DiffState
+  compare: CompareState
   /** Missing when the notebook can't run anything, such as a point in history. */
   kernel?: KernelClient
   executor?: Executor
@@ -28,7 +31,7 @@ type Mode = "command" | "edit"
  * cell; in edit mode the cell's editor has focus.
  */
 export function Notebook(props: NotebookProps) {
-  const { store, rendermime, diff, kernel, executor } = props
+  const { store, rendermime, compare, kernel, executor } = props
   let root!: HTMLDivElement
   const editors = new Map<string, CellEditor>()
   const [active, setActive] = createSignal<string | null>(null)
@@ -43,7 +46,12 @@ export function Notebook(props: NotebookProps) {
   const cellIds = createMemo(() => (store.doc()?.cells ?? []).map(cell => readString(cell.id)), [], {
     equals: (a, b) => a.length === b.length && a.every((id, i) => id === b[i]),
   })
-  const canRun = () => !!executor && !store.readOnly()
+  // Combined shows two versions in one, and a merge's result isn't anyone's
+  // to edit: both are only read.
+  const readOnly = () => store.readOnly() || compare.mode() === "inline" || compare.merging()
+  const canRun = () => !!executor && !readOnly()
+  // Side by side, the notebook draws the other version beside this one.
+  const side = () => compare.mode() === "side-by-side"
 
   // Keep a cell selected while there are cells, near the one that went away.
   let lastIndex = 0
@@ -57,22 +65,34 @@ export function Notebook(props: NotebookProps) {
     if (index >= 0) lastIndex = index
   })
 
-  /** Folding for "changes only": each run of unchanged cells becomes one row. */
+  /** Whether the comparison marks the cell, or shows cells next to it. */
+  const marked = (id: string, last: boolean) => {
+    const ghosts = compare.ghosts()
+    return (
+      !!compare.own()?.cells.has(id) ||
+      !!compare.versions()?.cells.has(id) ||
+      ghosts.has(id) ||
+      (last && ghosts.has(null))
+    )
+  }
+
+  // Runs of unfolded cells, by their first cell, opened by clicking their row.
+  const [unfolded, setUnfolded] = createSignal<ReadonlySet<string>>(new Set())
+  createEffect(on([compare.collapsed, compare.mode], () => setUnfolded(new Set<string>())))
+
+  /** Folding what's unchanged away: each run of unmarked cells becomes one row. */
   const folding = createMemo(() => {
     const folded = new Map<string, number>() // hidden cells; the first of each run holds the run's length
-    const changes = diff.diff()
-    if (!diff.collapsed() || !changes) return folded
+    if (!compare.collapsed() || !compare.mode()) return folded
     const ids = cellIds()
-    const deleted = diff.deletedBefore()
     let runStart = -1
     ids.forEach((id, index) => {
-      const marksDeletion = deleted.has(id) || (index === ids.length - 1 && deleted.has(null))
-      const unchanged = !changes.cells.has(id) && !marksDeletion
-      if (!unchanged) {
+      if (marked(id, index === ids.length - 1)) {
         runStart = -1
         return
       }
       if (runStart < 0) runStart = index
+      if (unfolded().has(ids[runStart])) return
       folded.set(id, 0)
       folded.set(ids[runStart], (folded.get(ids[runStart]) ?? 0) + 1)
     })
@@ -104,7 +124,7 @@ export function Notebook(props: NotebookProps) {
   }
 
   const insert = (where: "above" | "below" | "end", type: CellType = "code"): string | null => {
-    if (store.readOnly()) return null
+    if (readOnly()) return null
     const ids = cellIds()
     const index = where === "end" ? ids.length : ids.indexOf(active() ?? "") + (where === "below" ? 1 : 0)
     return store.insertCell(Math.max(0, index), type)
@@ -150,7 +170,7 @@ export function Notebook(props: NotebookProps) {
     const cell = id && store.cell(id, store.current())
     if (!id || !cell) return
     setClipboard([plainCell(cell)])
-    if (cut && !store.readOnly()) {
+    if (cut && !readOnly()) {
       const next = neighbour(id, 1) ?? neighbour(id, -1)
       store.deleteCells([id])
       if (next) select(next, "command")
@@ -160,7 +180,7 @@ export function Notebook(props: NotebookProps) {
   /** Pastes the copied cells below the selected one, as Jupyter's v. */
   const pasteCells = () => {
     const cells = clipboard()
-    if (!cells.length || store.readOnly()) return
+    if (!cells.length || readOnly()) return
     const index = cellIds().indexOf(active() ?? "") + 1
     const [first] = store.insertCells(index > 0 ? index : cellIds().length, cells)
     select(first, "command")
@@ -189,7 +209,7 @@ export function Notebook(props: NotebookProps) {
     if (key === "Enter" && id) return handled(), select(id, "edit")
     if ((key === "ArrowUp" || key === "k") && id) return handled(), select(neighbour(id, -1) ?? id, "command")
     if ((key === "ArrowDown" || key === "j") && id) return handled(), select(neighbour(id, 1) ?? id, "command")
-    if (store.readOnly() || !id) return
+    if (readOnly() || !id) return
     if (key === "a") return handled(), select(insert("above"), "command")
     if (key === "b") return handled(), select(insert("below"), "command")
     if (key === "m") return handled(), store.setCellType(id, "markdown")
@@ -212,9 +232,9 @@ export function Notebook(props: NotebookProps) {
   }
 
   return (
-    <div class="pwnb" classList={{ "pwnb-read-only": store.readOnly() }} tabIndex={0} ref={root} onKeyDown={onCommandKey}>
+    <div class="pwnb" classList={{ "pwnb-read-only": readOnly(), "pwnb-merging": compare.merging() }} tabIndex={0} ref={root} onKeyDown={onCommandKey}>
       <div class="pwnb-toolbar">
-        <Show when={!store.readOnly()}>
+        <Show when={!readOnly()}>
           <ToolButton icon={icons.add} title="Insert a cell below (B)" onClick={() => select(insert("below"), "command")} />
           <span class="pwnb-toolbar-gap" />
           <ToolButton icon={icons.cut} title="Cut this cell (X)" disabled={!active()} onClick={() => copyCell(true)} />
@@ -242,18 +262,42 @@ export function Notebook(props: NotebookProps) {
           </select>
         </Show>
         <span class="pwnb-toolbar-spacer" />
-        <Show when={store.readOnly()} fallback={<KernelStatusBadge status={status} hasKernel={!!kernel} />}>
+        <Show when={compare.mode() === "inline" && compare.names()}>
+          {names => (
+            <span class="pwnb-legend">
+              <span class="pwnb-legend-ours">{compare.merging() ? "After the merge" : names().ours}</span>
+              <span class="pwnb-legend-theirs">{compare.merging() ? "Before" : names().theirs}</span>
+            </span>
+          )}
+        </Show>
+        <Show when={readOnly()} fallback={<KernelStatusBadge status={status} hasKernel={!!kernel} />}>
           <span class="pwnb-status">Read-only</span>
         </Show>
+        <Show when={side() && compare.names()}>
+          {names => (
+            <div class="pwnb-side-headings">
+              <span class="pwnb-legend-ours">{compare.merging() ? "After the merge" : names().ours}</span>
+              <span class="pwnb-legend-theirs">{compare.merging() ? "Before" : names().theirs}</span>
+            </div>
+          )}
+        </Show>
       </div>
-      <div class="pwnb-cells">
+      <div class="pwnb-cells" classList={{ "pwnb-side": side() }}>
         <For each={cellIds()}>
           {(id, index) => (
             <>
-              <DeletedCells cells={diff.deletedBefore().get(id)} />
-              <Show when={(folding().get(id) ?? 0) > 0}>
-                <div class="pwnb-folded">{foldedLabel(folding().get(id)!)}</div>
+              <Show
+                when={side()}
+                fallback={<GhostCells cells={compare.ghosts().get(id)} theirs={!!compare.versions()} rendermime={rendermime} />}
+              >
+                <TheirRows cells={compare.ghosts().get(id)} compare={compare} rendermime={rendermime} />
               </Show>
+              <Show when={(folding().get(id) ?? 0) > 0}>
+                <button type="button" class="pwnb-folded" onClick={() => setUnfolded(set => new Set(set).add(id))}>
+                  {foldedLabel(folding().get(id)!)}
+                </button>
+              </Show>
+              <div class="pwnb-row" hidden={folding().has(id)}>
               <Cell
                 id={id}
                 store={store}
@@ -264,7 +308,8 @@ export function Notebook(props: NotebookProps) {
                 editingMarkdown={editingMarkdown().has(id)}
                 running={executor?.running() === id}
                 queued={!!executor?.queued().has(id)}
-                diff={diff}
+                compare={compare}
+                readOnly={readOnly()}
                 editors={editors}
                 kernel={kernel}
                 status={status}
@@ -279,13 +324,22 @@ export function Notebook(props: NotebookProps) {
                   return true
                 }}
               />
+              <Show when={side()}>
+                <TheirCell id={id} ours={() => readString(store.cell(id)?.source)} compare={compare} rendermime={rendermime} />
+              </Show>
+              </div>
               <Show when={index() === cellIds().length - 1}>
-                <DeletedCells cells={diff.deletedBefore().get(null)} />
+                <Show
+                  when={side()}
+                  fallback={<GhostCells cells={compare.ghosts().get(null)} theirs={!!compare.versions()} rendermime={rendermime} />}
+                >
+                  <TheirRows cells={compare.ghosts().get(null)} compare={compare} rendermime={rendermime} />
+                </Show>
               </Show>
             </>
           )}
         </For>
-        <Show when={cellIds().length === 0 && !store.readOnly()}>
+        <Show when={cellIds().length === 0 && !readOnly()}>
           <button type="button" class="pwnb-empty" onClick={() => select(insert("end"), "edit")}>
             Add a cell
           </button>
@@ -332,19 +386,127 @@ function KernelStatusBadge(props: { status: Accessor<KernelStatus>; hasKernel: b
   )
 }
 
-function DeletedCells(props: { cells: DeletedCell[] | undefined }) {
+/**
+ * Cells this version doesn't have, where they'd be: the ones this draft
+ * removed, struck through, or (`theirs`, combined) the other version's, in
+ * its colour, outputs and all.
+ */
+function GhostCells(props: { cells: DeletedCell[] | undefined; theirs: boolean; rendermime: RenderMimeRegistry }) {
   return (
-    <Show when={props.cells?.length}>
-      <details class="pwnb-deleted">
-        <summary>{props.cells!.length === 1 ? "1 deleted cell" : `${props.cells!.length} deleted cells`}</summary>
-        <For each={props.cells}>
-          {cell => (
-            <pre classList={{ "pwnb-deleted-empty": !cell.source }} data-cell-type={cell.cellType}>
-              {cell.source || "empty cell"}
-            </pre>
-          )}
-        </For>
-      </details>
+    <For each={props.cells ?? []}>
+      {cell => (
+        <div
+          class="pwnb-ghost"
+          classList={{ "pwnb-ghost-removed": !props.theirs, "pwnb-ghost-theirs": props.theirs }}
+          data-cell-type={cell.cellType}
+          data-ghost-id={cell.id}
+        >
+          <div class="pwnb-prompt">{props.theirs ? "" : "−"}</div>
+          <div class="pwnb-body">
+            <pre classList={{ "pwnb-ghost-empty": !cell.source }}>{cell.source || "empty cell"}</pre>
+            <Show when={props.theirs && cell.cellType === "code" && cell.outputs.length > 0}>
+              <div class="pwnb-outputs">
+                <For each={cell.outputs}>{output => <Output rendermime={props.rendermime} output={output} />}</For>
+              </div>
+            </Show>
+          </div>
+        </div>
+      )}
+    </For>
+  )
+}
+
+/**
+ * Side by side: the other version's cells this one doesn't have, each on a
+ * row of its own with nothing on this side.
+ */
+function TheirRows(props: { cells: DeletedCell[] | undefined; compare: CompareState; rendermime: RenderMimeRegistry }) {
+  return (
+    <For each={props.cells ?? []}>
+      {cell => (
+        <div class="pwnb-row">
+          <div class="pwnb-row-gap" />
+          <TheirCell id={cell.id} ours={() => null} compare={props.compare} rendermime={props.rendermime} />
+        </div>
+      )}
+    </For>
+  )
+}
+
+/**
+ * Side by side: the other version of the cell `id`, read-only, beside this
+ * version's (`ours`, null when this version doesn't have it). Lines that
+ * differ are amber; a cell only it has is green where its draft added it and
+ * red where this draft took it out.
+ */
+function TheirCell(props: { id: string; ours: () => string | null; compare: CompareState; rendermime: RenderMimeRegistry }) {
+  const cell = createMemo((): CellDoc | undefined => {
+    const doc = props.compare.theirs()
+    const index = doc ? findCellIndex(doc, props.id) : -1
+    return index < 0 ? undefined : doc!.cells![index]
+  })
+  return (
+    <Show when={cell()} fallback={<div class="pwnb-row-gap" />}>
+      {current => {
+        let editorHost!: HTMLDivElement
+        const type = createMemo(() => readString(current().cell_type) || "code")
+        const source = createMemo(() => readString(current().source))
+        const outputs = createMemo(() => (current().outputs ?? []) as unknown[])
+        const versus = createMemo(() => props.compare.versions()?.cells.get(props.id))
+        const mark = () => {
+          if (props.ours() === null) return props.compare.parted().has(props.id) ? "removed" : "added"
+          return versus()?.type === "differs" ? "differs" : null
+        }
+        const marks = createMemo<EditorMarks>(() => {
+          const ours = props.ours()
+          return ours !== null && ours !== source() ? { kind: "versus", source: ours } : null
+        })
+        const outputsDiffer = () => {
+          const other = versus()
+          return other?.type === "differs" && other.outputs !== null
+        }
+        const showRendered = () => type() === "markdown" && source() !== "" && !marks()
+        onMount(() => {
+          const editor = new CellEditor({
+            parent: editorHost,
+            source: source(),
+            language: language(type()),
+            readOnly: true,
+            onEdit: () => {},
+            keys: [],
+          })
+          createEffect(on(source, text => editor.setSource(text), { defer: true }))
+          createEffect(on(type, cellType => editor.setLanguage(language(cellType)), { defer: true }))
+          createEffect(() => editor.setMarks(marks()))
+          onCleanup(() => editor.destroy())
+        })
+        return (
+          <div
+            class="pwnb-cell pwnb-their-cell"
+            data-their-cell-id={props.id}
+            data-cell-type={type()}
+            classList={{
+              "pwnb-side-added": mark() === "added",
+              "pwnb-side-removed": mark() === "removed",
+              "pwnb-side-differs": mark() === "differs",
+              "pwnb-side-outputs": outputsDiffer(),
+            }}
+          >
+            <div class="pwnb-prompt">{type() === "code" ? `[${current().execution_count ?? " "}]:` : ""}</div>
+            <div class="pwnb-body">
+              <Show when={showRendered()}>
+                <Rendered rendermime={props.rendermime} bundle={{ "text/markdown": source() }} class="pwnb-markdown" />
+              </Show>
+              <div class="pwnb-editor" ref={editorHost} hidden={showRendered()} />
+              <Show when={type() === "code" && outputs().length > 0}>
+                <div class="pwnb-outputs">
+                  <For each={outputs()}>{output => <Output rendermime={props.rendermime} output={output} />}</For>
+                </div>
+              </Show>
+            </div>
+          </div>
+        )
+      }}
     </Show>
   )
 }
@@ -359,7 +521,9 @@ type CellProps = {
   editingMarkdown: boolean
   running: boolean
   queued: boolean
-  diff: DiffState
+  compare: CompareState
+  /** Whether the cell can't be edited, also while the comparison shows it read-only. */
+  readOnly: boolean
   editors: Map<string, CellEditor>
   kernel?: KernelClient
   status: Accessor<KernelStatus>
@@ -376,8 +540,40 @@ function Cell(props: CellProps) {
   const type = createMemo(() => readString(cell()?.cell_type) || "code")
   const source = createMemo(() => readString(cell()?.source))
   const outputs = createMemo(() => (cell()?.outputs ?? []) as unknown[])
-  const change = createMemo(() => props.diff.diff()?.cells.get(id))
-  const showRendered = () => type() === "markdown" && !props.editingMarkdown && source() !== ""
+  /** What this draft changed in the cell (stacked, side by side). */
+  const change = createMemo(() => props.compare.own()?.cells.get(id))
+  /** How the cell differs from the other version (combined). */
+  const versus = createMemo(() => props.compare.versions()?.cells.get(id))
+  const combined = () => props.compare.mode() === "inline"
+  const side = () => props.compare.mode() === "side-by-side"
+  const marks = createMemo<EditorMarks>(() => {
+    const own = change()
+    if (own?.type === "changed" && own.source.length) return { kind: "own", changes: own.source }
+    const other = versus()
+    if (other?.type === "differs" && other.source !== null) {
+      return { kind: side() ? "versus" : "theirs", source: other.source }
+    }
+    return null
+  })
+  // Combined, the other version's outputs and cell type show in this cell;
+  // side by side, in its own beside it.
+  const theirOutputs = () => {
+    const other = versus()
+    return combined() && other?.type === "differs" ? other.outputs : null
+  }
+  const theirType = () => {
+    const other = versus()
+    return combined() && other?.type === "differs" ? other.cellType : null
+  }
+  /** Side by side: how this cell differs from the one beside it. */
+  const sideMark = () => {
+    if (!side()) return null
+    const other = versus()
+    if (other?.type === "ours") return props.compare.parted().has(id) ? "removed" : "added"
+    return other?.type === "differs" ? "differs" : null
+  }
+  // A markdown cell whose source is marked shows the source, marks and all.
+  const showRendered = () => type() === "markdown" && !props.editingMarkdown && source() !== "" && !marks()
 
   const prompt = () => {
     if (type() !== "code") return ""
@@ -391,7 +587,7 @@ function Cell(props: CellProps) {
       parent: editorHost,
       source: source(),
       language: language(type()),
-      readOnly: store.readOnly(),
+      readOnly: props.readOnly,
       onEdit: edits => store.editSource(id, edits),
       onFocus: () => {
         if (!props.active || props.mode !== "edit") props.onSelect(id, "edit")
@@ -414,12 +610,9 @@ function Cell(props: CellProps) {
     })
     props.editors.set(id, editor)
     createEffect(on(source, text => editor.setSource(text), { defer: true }))
-    createEffect(on(store.readOnly, readOnly => editor.setReadOnly(readOnly), { defer: true }))
+    createEffect(on(() => props.readOnly, readOnly => editor.setReadOnly(readOnly), { defer: true }))
     createEffect(on(type, cellType => editor.setLanguage(language(cellType)), { defer: true }))
-    createEffect(() => {
-      const current = change()
-      editor.setDiff(current?.type === "changed" ? current.source : [])
-    })
+    createEffect(() => editor.setMarks(marks()))
     onCleanup(() => {
       if (props.editors.get(id) === editor) props.editors.delete(id)
       editor.destroy()
@@ -438,12 +631,18 @@ function Cell(props: CellProps) {
         "pwnb-diff-added": change()?.type === "added",
         "pwnb-diff-changed": change()?.type === "changed" && (change() as { input: boolean }).input,
         "pwnb-diff-outputs": change()?.type === "changed" && (change() as { outputs: boolean }).outputs,
+        "pwnb-ours": combined() && versus()?.type === "ours",
+        "pwnb-differs": combined() && versus()?.type === "differs",
+        "pwnb-side-added": sideMark() === "added",
+        "pwnb-side-removed": sideMark() === "removed",
+        "pwnb-side-differs": sideMark() === "differs",
+        "pwnb-side-outputs": side() && versus()?.type === "differs" && (versus() as { outputs: unknown }).outputs !== null,
       }}
       onMouseDown={event => {
         if (!(event.target as Element).closest(".cm-editor")) props.onSelect(id, "command")
       }}
       onDblClick={() => {
-        if (type() === "markdown" && !store.readOnly()) props.onSelect(id, "edit")
+        if (type() === "markdown" && !props.readOnly) props.onSelect(id, "edit")
       }}
     >
       <div class="pwnb-prompt">{prompt()}</div>
@@ -452,10 +651,23 @@ function Cell(props: CellProps) {
           <Rendered rendermime={props.rendermime} bundle={{ "text/markdown": source() }} class="pwnb-markdown" />
         </Show>
         <div class="pwnb-editor" ref={editorHost} hidden={showRendered()} />
+        <Show when={theirType()}>
+          {other => <div class="pwnb-theirs-type">{other()} cell in the other version</div>}
+        </Show>
         <Show when={type() === "code" && outputs().length > 0}>
-          <div class="pwnb-outputs">
+          <div class="pwnb-outputs" classList={{ "pwnb-ours-outputs": !!theirOutputs() }}>
             <For each={outputs()}>{output => <Output rendermime={props.rendermime} output={output} />}</For>
           </div>
+        </Show>
+        <Show when={theirOutputs()}>
+          {other => (
+            <div class="pwnb-outputs pwnb-theirs-outputs">
+              <Show when={other().length === 0}>
+                <div class="pwnb-theirs-empty">no output in the other version</div>
+              </Show>
+              <For each={other()}>{output => <Output rendermime={props.rendermime} output={output} />}</For>
+            </div>
+          )}
         </Show>
       </div>
     </div>

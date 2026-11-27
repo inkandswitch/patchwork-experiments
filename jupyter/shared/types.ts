@@ -1,14 +1,3 @@
-import type { Heads } from '@automerge/automerge';
-
-/** What a notebook is diffed against, such as where the checked-out draft forked off. */
-export type Baseline = {
-  /** Heads in the notebook's history, or null when there is nothing to compare. */
-  current(): Heads | null;
-  /** Whether cells that didn't change are folded away. */
-  collapsed(): boolean;
-  subscribe(listener: () => void): () => void;
-};
-
 /** Lets Python in a Pyodide kernel run its own Patchwork node (see pyfs/). */
 export type KernelBridge = {
   /** The worker module the `patchwork` Python package imports. */

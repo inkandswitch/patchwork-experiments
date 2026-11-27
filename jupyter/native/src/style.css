@@ -10,6 +10,13 @@
   --pwnb-added: var(--studio-added, #22c55e);
   --pwnb-deleted: var(--studio-deleted, #ef4444);
   --pwnb-changed: var(--studio-warning, #f59e0b);
+  /* Comparing, the colours the panel showing the notebook gives (strand's --compare-*). */
+  --pwnb-c-inserted: var(--compare-inserted, #22bb22);
+  --pwnb-c-deleted: var(--compare-deleted, #ee4433);
+  --pwnb-c-modified: var(--compare-modified, #dba617);
+  --pwnb-c-ours: var(--compare-ours, #3b7dd8);
+  --pwnb-c-theirs: var(--compare-theirs, #9b5de5);
+  --pwnb-c-folded: var(--compare-folded, rgb(128 128 128 / 0.08));
   --pwnb-sans: var(--editor-family-sans, system-ui, sans-serif);
   --pwnb-mono: var(--editor-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
   --pwnb-syntax-keyword: var(--editor-primary-text, #7c3aed);
@@ -246,10 +253,21 @@
 }
 
 .pwnb-folded {
-  padding: 2px 0 2px 5.5em;
+  display: block;
+  inline-size: 100%;
+  margin: 2px 0;
+  padding: 5px 0 5px 5.5em;
+  border: 0;
+  background: var(--pwnb-c-folded);
   color: var(--pwnb-muted);
+  font: inherit;
   font-size: 12px;
-  font-style: italic;
+  text-align: start;
+  cursor: pointer;
+}
+
+.pwnb-folded:hover {
+  color: var(--pwnb-line);
 }
 
 .pwnb-empty {
@@ -257,51 +275,196 @@
   margin-block-start: 24px;
 }
 
-/* What the compared draft changed (see src/diff.ts). */
+/*
+ * Comparing (see src/compare/). Stacked and side by side: what this draft
+ * changed since the drafts parted, added in green, changed in amber, removed
+ * in red. Combined: this version and the other in the drafts' own colours;
+ * merging, the merge's result and the target before it, in green and red.
+ */
+
+.pwnb.pwnb-merging {
+  --pwnb-c-ours: var(--pwnb-c-inserted);
+  --pwnb-c-theirs: var(--pwnb-c-deleted);
+}
 
 .pwnb-cell.pwnb-diff-added {
-  box-shadow: inset 4px 0 0 var(--pwnb-added);
-  background: color-mix(in srgb, var(--pwnb-added) 8%, transparent);
+  box-shadow: inset 4px 0 0 var(--pwnb-c-inserted);
+  background: color-mix(in srgb, var(--pwnb-c-inserted) 8%, transparent);
 }
 
 .pwnb-cell.pwnb-diff-changed {
-  box-shadow: inset 4px 0 0 var(--pwnb-changed);
+  box-shadow: inset 4px 0 0 var(--pwnb-c-modified);
 }
 
 .pwnb-cell.pwnb-diff-outputs .pwnb-outputs {
-  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--pwnb-changed) 60%, transparent);
-  background: color-mix(in srgb, var(--pwnb-changed) 6%, transparent);
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--pwnb-c-modified) 60%, transparent);
+  background: color-mix(in srgb, var(--pwnb-c-modified) 6%, transparent);
 }
 
-.pwnb-deleted {
-  margin: 2px 0 2px 5.5em;
-  border-inline-start: 4px solid var(--pwnb-deleted);
-  background: color-mix(in srgb, var(--pwnb-deleted) 8%, transparent);
-  font-size: 12px;
+.pwnb-cell.pwnb-ours {
+  box-shadow: inset 4px 0 0 var(--pwnb-c-ours);
+  background: color-mix(in srgb, var(--pwnb-c-ours) 8%, transparent);
 }
 
-.pwnb-deleted summary {
+.pwnb-outputs.pwnb-ours-outputs {
+  box-shadow: inset 3px 0 0 var(--pwnb-c-ours);
+  background: color-mix(in srgb, var(--pwnb-c-ours) 6%, transparent);
+}
+
+.pwnb-outputs.pwnb-theirs-outputs {
+  box-shadow: inset 3px 0 0 var(--pwnb-c-theirs);
+  background: color-mix(in srgb, var(--pwnb-c-theirs) 8%, transparent);
+}
+
+.pwnb-theirs-type,
+.pwnb-theirs-empty {
   padding: 2px 8px;
-  color: var(--pwnb-deleted);
-  cursor: pointer;
-  user-select: none;
+  color: var(--pwnb-c-theirs);
+  font-size: 12px;
+  font-style: italic;
 }
 
-.pwnb-deleted pre {
+.pwnb-ghost {
+  display: flex;
+  gap: 6px;
+  margin: 2px 0;
+  padding-inline-end: 6px;
+  font-size: 13px;
+}
+
+.pwnb-ghost pre {
   margin: 0;
   padding: 4px 8px;
-  border-block-start: 1px solid color-mix(in srgb, var(--pwnb-deleted) 25%, transparent);
   font-family: var(--pwnb-mono);
   white-space: pre-wrap;
-  text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--pwnb-deleted) 60%, transparent);
+}
+
+.pwnb-ghost pre.pwnb-ghost-empty {
+  font-family: var(--pwnb-sans);
+  font-style: italic;
+}
+
+.pwnb-ghost-removed .pwnb-body {
+  box-shadow: inset 4px 0 0 var(--pwnb-c-deleted);
+  background: color-mix(in srgb, var(--pwnb-c-deleted) 8%, transparent);
+}
+
+.pwnb-ghost-removed .pwnb-prompt {
+  color: var(--pwnb-c-deleted);
+}
+
+.pwnb-ghost-removed pre {
+  text-decoration: line-through color-mix(in srgb, var(--pwnb-c-deleted) 60%, transparent);
   opacity: 0.8;
 }
 
-.pwnb-deleted pre.pwnb-deleted-empty {
-  font-family: var(--pwnb-sans);
-  font-style: italic;
-  text-decoration: none;
+.pwnb-ghost-theirs .pwnb-body {
+  box-shadow: inset 4px 0 0 var(--pwnb-c-theirs);
+  background: color-mix(in srgb, var(--pwnb-c-theirs) 8%, transparent);
+}
+
+/* Side by side: a row per cell, this version's beside the other's. */
+
+.pwnb-row {
+  display: contents;
+}
+
+.pwnb-row[hidden] {
+  display: none;
+}
+
+.pwnb-cells.pwnb-side {
+  max-inline-size: none;
+}
+
+.pwnb-cells.pwnb-side .pwnb-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.pwnb-cells.pwnb-side .pwnb-row[hidden] {
+  display: none;
+}
+
+.pwnb-cells.pwnb-side .pwnb-prompt {
+  flex-basis: 3.5em;
+}
+
+.pwnb-side-headings {
+  flex-basis: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  margin: 4px -12px -4px;
+  padding: 4px 16px 4px 8px;
+  border-block-start: 1px solid var(--compare-edge, var(--pwnb-border));
+  font-size: 12px;
+}
+
+.pwnb-side-headings > span {
+  padding-inline-start: 4em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pwnb-side-headings > span::before {
+  content: "";
+  display: inline-block;
+  inline-size: 7px;
+  block-size: 7px;
+  margin-inline-end: 5px;
+  border-radius: 50%;
+  vertical-align: 1px;
+}
+
+.pwnb-cell.pwnb-side-added {
+  box-shadow: inset 4px 0 0 var(--pwnb-c-inserted);
+  background: color-mix(in srgb, var(--pwnb-c-inserted) 8%, transparent);
+}
+
+.pwnb-cell.pwnb-side-removed {
+  box-shadow: inset 4px 0 0 var(--pwnb-c-deleted);
+  background: color-mix(in srgb, var(--pwnb-c-deleted) 8%, transparent);
+}
+
+.pwnb-cell.pwnb-side-differs {
+  box-shadow: inset 4px 0 0 var(--pwnb-c-modified);
+}
+
+.pwnb-cell.pwnb-side-outputs .pwnb-outputs {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--pwnb-c-modified) 60%, transparent);
+  background: color-mix(in srgb, var(--pwnb-c-modified) 6%, transparent);
+}
+
+.pwnb-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-inline-end: 12px;
+  font-size: 12px;
+}
+
+.pwnb-legend > span::before {
+  content: "";
+  display: inline-block;
+  inline-size: 7px;
+  block-size: 7px;
+  margin-inline-end: 5px;
+  border-radius: 50%;
+  vertical-align: 1px;
+}
+
+.pwnb-legend-ours::before,
+.pwnb-side-headings .pwnb-legend-ours::before {
+  background: var(--pwnb-c-ours);
+}
+
+.pwnb-legend-theirs::before,
+.pwnb-side-headings .pwnb-legend-theirs::before {
+  background: var(--pwnb-c-theirs);
 }
 
 /* What JupyterLab's renderers produce (@jupyterlab/rendermime), styled for Patchwork. */

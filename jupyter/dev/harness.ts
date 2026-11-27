@@ -34,7 +34,7 @@ async function main() {
   }
   const heads = new URLSearchParams(location.search).get("heads")
   const shown = overlay(heads ? handle.view(heads.split(",") as any) : handle)
-  const compare = compareView(document.body)
+  const compare = compareView(document.body, shown.url)
   Object.assign(window, { harness: { A, repo, handle, shown, compare } })
   // ?tool=native shows the Patchwork-native notebook; anything else, the JupyterLab one.
   const tool = new URLSearchParams(location.search).get("tool") === "native"
@@ -43,27 +43,62 @@ async function main() {
   tool(shown, document.getElementById("app")!)
 }
 
-type CompareView = { mode: string | null; options: Record<string, unknown>; other: Uint8Array | null; missing: boolean }
+type CompareOptions = { mode?: string; collapsed?: boolean; merging?: boolean }
+
+/** The draft shown, and the merge of it into main, as overlays. */
+const DRAFT = "automerge:harness-draft"
+const MERGE = "automerge:harness-merge"
+
+type Shown = { other: DocHandle<any> | "missing"; mode: string; collapsed: boolean; merging: boolean }
 
 /**
- * Like Patchwork's compare panel: answers `compare:view` with the version the
- * shown notebook is compared with (its saved bytes), in "inline" or
- * "changes-only" mode, or with nothing compared.
+ * Like strand's providers while the draft shown is compared with main (see
+ * docs/drafts-and-compare.md there): answers `compare-mode:view` with the
+ * mode, `compare` and `overlays` with the draft (or its merge into main)
+ * against main, and `overlay:members` and `repo:handle-descriptor` with
+ * the notebook at `url` in the draft, and `other` as main's version of it, or none when it's "missing".
+ * Nothing is compared when `other` is null.
  */
-function compareView(element: HTMLElement): (other: DocHandle<any> | null, mode?: string) => void {
-  let view: CompareView = { mode: null, options: {}, other: null, missing: false }
-  const subscribers = new Set<(value: CompareView) => void>()
+function compareView(element: HTMLElement, url: string): (other: DocHandle<any> | "missing" | null, options?: CompareOptions) => void {
+  let shown: Shown | null = null
+  const answers: Record<string, (selector: any) => unknown> = {
+    "compare-mode:view": () => (shown ? { mode: shown.mode, options: { collapsed: shown.collapsed } } : null),
+    compare: () =>
+      !shown
+        ? null
+        : shown.merging
+          ? { kind: "merge", a: MERGE, b: null, source: DRAFT, target: null, published: false }
+          : { kind: "compare", a: DRAFT, b: null, aAt: null, bAt: null },
+    overlays: () => ({
+      checkedOut: shown ? (shown.merging ? MERGE : DRAFT) : null,
+      at: null,
+      drafts: [{ url: DRAFT, name: "Draft" }],
+      merges: [{ url: MERGE, source: DRAFT, target: null }],
+    }),
+    "overlay:members": selector => {
+      if (selector.overlay !== null) return [{ url }]
+      return shown && shown.other !== "missing" ? [{ url: shown.other.url }] : []
+    },
+    "repo:handle-descriptor": selector =>
+      selector.overlay === null && shown && shown.other !== "missing" ? { url: shown.other.url } : null,
+  }
+  const subscribers = new Set<{ selector: any; respond: (value: unknown) => void }>()
   element.addEventListener("patchwork:subscribe", event => {
-    if (event.detail.selector.type !== "compare:view") return
-    accept<CompareView>(event, respond => {
-      respond(view)
-      subscribers.add(respond)
-      return () => subscribers.delete(respond)
+    const selector = event.detail.selector as any
+    const answer = answers[selector.type]
+    if (!answer) return
+    accept<unknown>(event, respond => {
+      const subscriber = { selector, respond }
+      respond(answer(selector))
+      subscribers.add(subscriber)
+      return () => subscribers.delete(subscriber)
     })
   })
-  return (other, mode = "inline") => {
-    view = other ? { mode, options: {}, other: A.save(other.doc()), missing: false } : { mode: null, options: {}, other: null, missing: false }
-    for (const respond of subscribers) respond(view)
+  return (other, options = {}) => {
+    shown = other
+      ? { other, mode: options.mode ?? "inline", collapsed: !!options.collapsed, merging: !!options.merging }
+      : null
+    for (const { selector, respond } of subscribers) respond(answers[selector.type](selector))
   }
 }
 

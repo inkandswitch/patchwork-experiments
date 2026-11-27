@@ -1,9 +1,13 @@
 import type { Doc, Heads, Patch } from '@automerge/automerge';
-import { automerge } from './automerge';
-import { jsonEqual, readString, toPlain } from './json';
-import type { CellDoc, NotebookDoc } from './schema';
+import { automerge } from '../../../shared/automerge';
+import { jsonEqual, readString, toPlain } from '../../../shared/json';
+import type { CellDoc, NotebookDoc } from '../../../shared/schema';
 
-/** What changed in a notebook since a baseline. Cells are matched by id, so moving a cell is not a change. */
+/**
+ * What one draft changed in a notebook since a baseline, the version it
+ * parted from the draft it's compared with. Cells are matched by id, so
+ * moving a cell is not a change.
+ */
 export type NotebookDiff = {
   /** Cells that were added or changed, keyed by id. */
   cells: Map<string, CellDiff>;
@@ -14,7 +18,7 @@ export type CellDiff =
   | { type: 'added' }
   | {
       type: 'changed';
-      /** The source, cell type or metadata changed. */
+      /** The source or cell type changed. Metadata alone doesn't show, so it doesn't count. */
       input: boolean;
       outputs: boolean;
       /** Edits to the source, in the current source's positions. */
@@ -23,10 +27,12 @@ export type CellDiff =
 
 export type SourceChange = { type: 'added'; from: number; to: number } | { type: 'deleted'; at: number; text: string };
 
+/** A cell one version has and the other doesn't, placed where it would be. */
 export type DeletedCell = {
   id: string;
   cellType: string;
   source: string;
+  outputs: unknown[];
   /** The id of the surviving cell it was deleted from in front of; null when it was after all of them. */
   before: string | null;
 };
@@ -61,11 +67,8 @@ function cellChange(before: CellDoc, after: CellDoc, patches: () => Patch[]): Ce
 
   const oldSource = readString(before.source);
   const newSource = readString(after.source);
-  const input =
-    oldSource !== newSource ||
-    readString(before.cell_type) !== readString(after.cell_type) ||
-    !jsonEqual(toPlain(before.metadata ?? {}), toPlain(after.metadata ?? {}));
-  const outputs = !jsonEqual(toPlain(before.outputs ?? []), toPlain(after.outputs ?? []));
+  const input = oldSource !== newSource || readString(before.cell_type) !== readString(after.cell_type);
+  const outputs = !jsonEqual(shownOutputs(before.outputs), shownOutputs(after.outputs));
   if (!input && !outputs) return null;
 
   const textId = A.getObjectId(after, 'source');
@@ -124,7 +127,39 @@ function replacedText(oldSource: string, newSource: string): SourceChange[] {
   return changes;
 }
 
-function deletedCells(before: CellDoc[], after: CellDoc[]): DeletedCell[] {
+/**
+ * Outputs as they show, to tell whether two cells' outputs differ: without
+ * the execution count an `execute_result` carries (a re-run that gives the
+ * same result isn't a change), with stream output that arrived in pieces
+ * joined, and multiline strings as one.
+ */
+export function shownOutputs(outputs: unknown): unknown[] {
+  const shown: Record<string, unknown>[] = [];
+  for (const output of toPlain<Record<string, unknown>[]>(outputs ?? [])) {
+    const { execution_count: _count, ...rest } = output;
+    if (rest.data && typeof rest.data === 'object') {
+      rest.data = Object.fromEntries(Object.entries(rest.data).map(([mime, value]) => [mime, joined(value)]));
+    }
+    if (rest.output_type === 'stream') {
+      const text = joined(rest.text);
+      const last = shown[shown.length - 1];
+      if (last?.output_type === 'stream' && last.name === rest.name) {
+        last.text = `${last.text}${text}`;
+        continue;
+      }
+      rest.text = text;
+    }
+    shown.push(rest);
+  }
+  return shown;
+}
+
+function joined(value: unknown): unknown {
+  return Array.isArray(value) && value.every(line => typeof line === 'string') ? value.join('') : value;
+}
+
+/** The cells of `before` that `after` doesn't have, each anchored to the next cell both have. */
+export function deletedCells(before: CellDoc[], after: CellDoc[]): DeletedCell[] {
   const surviving = new Set(after.map(cell => readString(cell.id)));
   const deleted: DeletedCell[] = [];
   let pending: DeletedCell[] = [];
@@ -135,7 +170,13 @@ function deletedCells(before: CellDoc[], after: CellDoc[]): DeletedCell[] {
       pending = [];
       continue;
     }
-    const entry: DeletedCell = { id, cellType: readString(cell.cell_type), source: readString(cell.source), before: null };
+    const entry: DeletedCell = {
+      id,
+      cellType: readString(cell.cell_type),
+      source: readString(cell.source),
+      outputs: toPlain(cell.outputs ?? []),
+      before: null,
+    };
     deleted.push(entry);
     pending.push(entry);
   }

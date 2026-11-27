@@ -5,8 +5,6 @@ import { IMainMenu } from '@jupyterlab/mainmenu';
 import { INotebookTracker, type NotebookPanel } from '@jupyterlab/notebook';
 import { automergeBinding } from './binding';
 import { connectBridge, type PatchworkBridge } from './bridge';
-import { sourceDiff } from './diff-editor';
-import { DiffTracker, showDiffs } from './diff-view';
 import { PatchworkDrive } from './drive';
 import { connectKernels } from './kernel';
 import {
@@ -100,29 +98,6 @@ const presencePlugin: JupyterFrontEndPlugin<void> = {
   }
 };
 
-const diffPlugin: JupyterFrontEndPlugin<void> = {
-  id: '@patchwork/jupyter-extension:diff',
-  description: 'Shows what the checked-out Patchwork draft changed in the notebook.',
-  autoStart: true,
-  requires: [INotebookTracker, IEditorExtensionRegistry],
-  activate: (_: JupyterFrontEnd, tracker: INotebookTracker, extensions: IEditorExtensionRegistry) => {
-    const { handle, baseline } = bridge();
-    if (!handle || !baseline) return;
-    const diffs = new DiffTracker(handle, baseline);
-    extensions.addExtension({
-      name: 'patchwork-diff',
-      factory: options => {
-        const sharedModel = options.model.sharedModel as any;
-        if (!isAutomergeCell(sharedModel)) return null;
-        return EditorExtensionRegistry.createImmutableExtension(sourceDiff(sharedModel, diffs));
-      }
-    });
-    tracker.widgetAdded.connect((_, panel) => {
-      void panel.context.ready.then(() => showDiffs(panel, diffs));
-    });
-  }
-};
-
 /**
  * Locks the cells while Patchwork shows a point in history. Swapping the
  * document recreates every cell, so unlocking needs nothing and cells keep
@@ -187,4 +162,4 @@ function isAutomergeCell(model: unknown): model is AutomergeCodeCell | Automerge
   );
 }
 
-export default [drivePlugin, importPlugin, bindingPlugin, presencePlugin, diffPlugin];
+export default [drivePlugin, importPlugin, bindingPlugin, presencePlugin];

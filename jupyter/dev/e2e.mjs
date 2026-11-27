@@ -1,7 +1,7 @@
 // Drives the harness in headless Chromium, once per tool: the JupyterLab
 // Notebook UI (lab) and the Patchwork-native one (native), each on an
 // Automerge doc: a Pyodide cell run, Python reading and writing Patchwork
-// files, remote edits, drafts, diffs, history views, and no requests leaving
+// files, remote edits, drafts, comparing (native), history views, and no requests leaving
 // the origin.
 //
 //   pnpm build && vite build --config dev/vite.config.ts && node dev/e2e.mjs [lab] [native]
@@ -157,40 +157,6 @@ try {
       await frame.waitForSelector(".jp-Cell .cm-content:has-text('after the checkpoint')", { timeout: 5_000 })
       expect((await frame.locator(".cm-editor.jp-mod-readOnly").count()) === 0, "cells stayed read-only")
       expect(await iframe.evaluate(node => node.isConnected), "the iframe was replaced")
-    })
-
-    await step("shows what the checked-out draft changed", async () => {
-      await page.evaluate(() => {
-        const { A, repo, handle, shown, compare } = window.harness
-        const draft = repo.clone(handle)
-        draft.change(doc => {
-          A.splice(doc, ["cells", 0, "source"], 0, 0, "# drafted\n")
-          A.splice(doc, ["cells", 0, "source"], "# drafted\nafter ".length, "the ".length)
-          doc.cells.deleteAt(doc.cells.length - 1)
-          doc.cells.push({ id: "drafted-cell", cell_type: "code", source: "print('new')", metadata: {}, outputs: [], execution_count: null })
-        })
-        window.harness.draft = draft
-        shown.swap(draft)
-        compare(handle)
-      })
-      await frame.waitForSelector(".jp-Cell.pw-diff-added .cm-content:has-text(\"print('new')\")", { timeout: 5_000 })
-      await frame.waitForSelector(".jp-Cell.pw-diff-changed .pw-diff-insertion:has-text('# drafted')", { timeout: 5_000 })
-      await frame.waitForSelector(".jp-Cell.pw-diff-changed .pw-diff-deletion[title='the ']", { timeout: 5_000 })
-      await frame.click(".pw-diff-deleted summary:has-text('1 deleted cell')", { timeout: 5_000 })
-      await frame.waitForSelector(".pw-diff-deleted[open] pre", { timeout: 5_000 })
-      await page.screenshot({ path: join(ROOT, ".cache/e2e-diff.png") })
-
-      await frame.click(".jp-Cell.pw-diff-changed .cm-content")
-      await page.keyboard.press("ControlOrMeta+End")
-      await page.keyboard.type(" # more")
-      await frame.waitForSelector(".pw-diff-insertion:has-text('# more')", { timeout: 5_000 })
-      expect(await frame.locator(".pw-diff-deleted[open]").count() === 1, "the deleted cells closed while typing")
-
-      await page.evaluate(() => {
-        window.harness.shown.swap(window.harness.handle)
-        window.harness.compare(null)
-      })
-      await frame.waitForFunction(() => !document.querySelector(".pw-diff-added, .pw-diff-changed, .pw-diff-deleted, .pw-diff-insertion"), null, { timeout: 5_000 })
     })
 
     await step("shows an earlier version read-only", async () => {
@@ -486,7 +452,7 @@ async function nativeSuite(context, watch) {
     expect((await page.locator(".pwnb-read-only").count()) === 0, "the notebook stayed read-only")
   })
 
-  await step("shows what the checked-out draft changed", async () => {
+  await step("marks what the checked-out draft changed since it parted from main (stacked)", async () => {
     await page.evaluate(() => {
       const { A, repo, handle, shown, compare } = window.harness
       const draft = repo.clone(handle)
@@ -496,34 +462,87 @@ async function nativeSuite(context, watch) {
         doc.cells.deleteAt(doc.cells.length - 1)
         doc.cells.push({ id: "drafted-cell", cell_type: "code", source: "print('new')", metadata: {}, outputs: [], execution_count: null })
       })
+      // Main goes on after the draft parted from it; that isn't the draft's change.
+      handle.change(doc => {
+        doc.cells.push({ id: "main-cell", cell_type: "code", source: "print('main')", metadata: {}, outputs: [], execution_count: null })
+      })
       window.harness.draft = draft
       shown.swap(draft)
-      compare(handle)
+      compare(handle, { mode: "stacked" })
     })
     await page.waitForSelector(`${cells}.pwnb-diff-added .cm-content:has-text("print('new')")`, { timeout: 5_000 })
     await page.waitForSelector(`${cells}.pwnb-diff-changed .pwnb-diff-insertion:has-text('# drafted')`, { timeout: 5_000 })
-    await page.waitForSelector(`${cells}.pwnb-diff-changed .pwnb-diff-deletion[title='the ']`, { timeout: 5_000 })
-    await page.click(".pwnb-deleted summary:has-text('1 deleted cell')", { timeout: 5_000 })
-    await page.waitForSelector(".pwnb-deleted[open] pre", { timeout: 5_000 })
-    await page.screenshot({ path: join(ROOT, ".cache/e2e-native-diff.png"), fullPage: true })
-
-    await page.evaluate(() => window.harness.compare(window.harness.handle, "changes-only"))
-    await page.waitForSelector(".pwnb-folded:has-text('unchanged cell')", { timeout: 5_000 })
-    expect((await page.locator(`${cells}[hidden]`).count()) > 0, "no cells were folded")
-    await page.evaluate(() => window.harness.compare(window.harness.handle, "inline"))
-    await page.waitForFunction(() => !document.querySelector(".pwnb-folded"), null, { timeout: 5_000 })
+    await page.waitForSelector(`${cells}.pwnb-diff-changed .pwnb-diff-deletion:has-text('the ')`, { timeout: 5_000 })
+    expect((await page.locator(".pwnb-ghost-removed").count()) === 1, "the removed cell isn't shown where it was")
+    expect((await page.locator("[data-ghost-id='main-cell']").count()) === 0, "main's later cell was marked as the draft's")
+    expect((await page.locator(".pwnb-read-only").count()) === 0, "stacked made the notebook read-only")
+    await page.screenshot({ path: join(ROOT, ".cache/e2e-native-stacked.png"), fullPage: true })
 
     await page.click(`${cells}.pwnb-diff-changed .cm-content`)
     await page.keyboard.press("ControlOrMeta+End")
     await page.keyboard.type(" # more")
     await page.waitForSelector(".pwnb-diff-insertion:has-text('# more')", { timeout: 5_000 })
-    expect((await page.locator(".pwnb-deleted[open]").count()) === 1, "the deleted cells closed while typing")
 
+    await page.evaluate(() => window.harness.compare(window.harness.handle, { mode: "stacked", collapsed: true }))
+    await page.waitForSelector(".pwnb-folded:has-text('unchanged cell')", { timeout: 5_000 })
+    const hidden = await page.locator(`${cells}[hidden]`).count()
+    expect(hidden > 0, "no cells were folded")
+    await page.click(".pwnb-folded >> nth=0")
+    await page.waitForFunction(count => document.querySelectorAll(".pwnb-cell[hidden]").length < count, hidden, { timeout: 5_000 })
+    await page.evaluate(() => window.harness.compare(window.harness.handle, { mode: "stacked" }))
+    await page.waitForFunction(() => !document.querySelector(".pwnb-folded"), null, { timeout: 5_000 })
+  })
+
+  await step("shows both versions combined, read-only, in the drafts' colours", async () => {
+    await page.evaluate(() => window.harness.compare(window.harness.handle, { mode: "inline" }))
+    await page.waitForSelector(".pwnb-read-only", { timeout: 5_000 })
+    await page.waitForSelector(`${cells}.pwnb-ours .cm-content:has-text("print('new')")`, { timeout: 5_000 })
+    await page.waitForSelector(`${cells}.pwnb-differs .pwnb-ours-line:has-text('# drafted')`, { timeout: 5_000 })
+    await page.waitForSelector(`${cells}.pwnb-differs .pwnb-theirs-lines:has-text('after the checkpoint')`, { timeout: 5_000 })
+    // Main's cells the draft doesn't have: the one it removed, and the one main added since.
+    await page.waitForSelector("[data-ghost-id='main-cell'].pwnb-ghost-theirs", { timeout: 5_000 })
+    expect((await page.locator(".pwnb-ghost-theirs").count()) === 2, "main's cells aren't both shown")
+    expect((await page.locator(".pwnb-legend:has-text('Draft'):has-text('Main')").count()) === 1, "no legend naming the drafts")
+    expect((await page.locator(".pwnb-cell .cm-content[contenteditable='true']").count()) === 0, "combined could be edited")
+    await page.screenshot({ path: join(ROOT, ".cache/e2e-native-combined.png"), fullPage: true })
+
+    await page.evaluate(() => window.harness.compare(window.harness.handle, { mode: "inline", merging: true }))
+    await page.waitForSelector(".pwnb.pwnb-merging", { timeout: 5_000 })
+  })
+
+  await step("shows both versions side by side, a row per cell, scrolling together", async () => {
+    await page.evaluate(() => window.harness.compare(window.harness.handle, { mode: "side-by-side" }))
+    await page.waitForSelector(".pwnb-cells.pwnb-side", { timeout: 5_000 })
+    const changed = ".pwnb-row:has(.pwnb-differs-line:has-text('# drafted'))"
+    await page.waitForSelector(`${changed} .pwnb-their-cell.pwnb-side-differs .pwnb-differs-line:has-text('after the checkpoint')`, { timeout: 5_000 })
+    await page.waitForSelector(`.pwnb-row:has(.pwnb-their-cell) ${cells}.pwnb-side-differs`, { timeout: 5_000 })
+    await page.waitForSelector(`${cells}.pwnb-side-added .cm-content:has-text("print('new')")`, { timeout: 5_000 })
+    // Main added this one since the drafts parted, and the draft removed the other.
+    await page.waitForSelector("[data-their-cell-id='main-cell'].pwnb-side-added", { timeout: 5_000 })
+    expect((await page.locator(".pwnb-their-cell.pwnb-side-removed").count()) === 1, "the cell the draft removed isn't marked on main's side")
+    expect((await page.locator(".pwnb-side-headings:has-text('Draft'):has-text('Main')").count()) === 1, "no headings naming the drafts")
+    expect((await page.locator(".pwnb-their-cell .cm-content[contenteditable='true']").count()) === 0, "main's side could be edited")
+    expect((await page.locator(".pwnb-cell:not(.pwnb-their-cell) .cm-content[contenteditable='true']").count()) > 0, "the draft's side couldn't be edited")
+    await page.screenshot({ path: join(ROOT, ".cache/e2e-native-side-by-side.png"), fullPage: true })
+  })
+
+  await step("marks everything as added when main doesn't have the notebook", async () => {
+    await page.evaluate(() => window.harness.compare("missing", { mode: "side-by-side" }))
+    await page.waitForFunction(
+      () => [...document.querySelectorAll(".pwnb-cell")].every(cell => cell.classList.contains("pwnb-side-added")),
+      null,
+      { timeout: 5_000 },
+    )
     await page.evaluate(() => {
       window.harness.shown.swap(window.harness.handle)
       window.harness.compare(null)
     })
-    await page.waitForFunction(() => !document.querySelector(".pwnb-diff-added, .pwnb-diff-changed, .pwnb-deleted, .pwnb-diff-insertion"), null, { timeout: 5_000 })
+    await page.waitForFunction(
+      () => !document.querySelector(".pwnb-diff-added, .pwnb-diff-changed, .pwnb-ghost, .pwnb-diff-insertion, .pwnb-ours, .pwnb-differs, .pwnb-their-cell, .pwnb-side-added"),
+      null,
+      { timeout: 5_000 },
+    )
+    expect((await page.locator(".pwnb-read-only").count()) === 0, "the notebook stayed read-only")
   })
 
   await step("shows an earlier version read-only, without a kernel", async () => {

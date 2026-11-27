@@ -1,9 +1,9 @@
 import type { DocHandle, Repo } from '@automerge/automerge-repo';
 import type { Automerge } from './model/automerge';
 import type { NotebookDoc } from './model';
-import type { Baseline, KernelBridge } from '../../../shared/types';
+import type { KernelBridge } from '../../../shared/types';
 
-export type { Baseline, KernelBridge };
+export type { KernelBridge };
 
 /**
  * What the Patchwork tool hands to the JupyterLite iframe. The iframe is
@@ -23,8 +23,6 @@ export type PatchworkBridge = {
    * checked-out draft or history position.
    */
   handle?: DocHandle<NotebookDoc>;
-  /** What `handle` is diffed against, such as where the checked-out draft forked off. */
-  baseline?: Baseline;
 };
 
 const BRIDGE_PREFIX = 'patchwork-jupyter:';
