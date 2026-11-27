@@ -104,6 +104,14 @@ check("the error is marked in the editor", await js(`!!document.querySelector(".
 check("the commands stay listed", await js(`document.querySelectorAll(".alloy-cmd").length >= 5`))
 await b.shot(`${shots}/parse-error.png`)
 
+// in a narrow pane the editor and the results stack
+await b.send("Emulation.setDeviceMetricsOverride", {width: 640, height: 820, deviceScaleFactor: 1, mobile: false})
+await sleep(300)
+const columns = await js(`getComputedStyle(document.querySelector(".alloy-root")).gridTemplateColumns.split(" ").length`)
+check("a narrow view stacks the editor over the results", columns === 1, columns)
+await b.shot(`${shots}/narrow.png`)
+await b.send("Emulation.setDeviceMetricsOverride", {width: 1280, height: 820, deviceScaleFactor: 1, mobile: false})
+
 // the same view under a dark Patchwork theme
 await js(`location.search = "?dark"`)
 await sleep(500)

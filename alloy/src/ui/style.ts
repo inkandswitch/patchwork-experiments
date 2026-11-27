@@ -1,5 +1,6 @@
 /** The view's styles. Colours come from the Patchwork theme (--studio-*), with system colours when there is none. */
 export const STYLE = `
+.alloy-shell { container-type: size; height: 100%; width: 100%; }
 .alloy-root {
 	--alloy-bg: var(--studio-fill, Canvas);
 	--alloy-fg: var(--studio-line, CanvasText);
@@ -11,7 +12,6 @@ export const STYLE = `
 	--alloy-rule: color-mix(in oklab, var(--alloy-fg) 14%, var(--alloy-bg));
 	--alloy-hover: color-mix(in oklab, var(--alloy-fg) 6%, var(--alloy-bg));
 	--alloy-code-font: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-	container-type: inline-size;
 	display: grid;
 	grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
 	height: 100%;
@@ -21,7 +21,7 @@ export const STYLE = `
 	overflow: hidden;
 }
 @container (max-width: 760px) {
-	.alloy-root { grid-template-columns: 1fr; grid-template-rows: minmax(240px, 1fr) minmax(0, 1fr); }
+	.alloy-root { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(200px, 0.9fr) minmax(0, 1.1fr); }
 	.alloy-right { border-left: none; border-top: 1px solid var(--alloy-rule); }
 }
 .alloy-left { display: flex; flex-direction: column; min-height: 0; min-width: 0; }

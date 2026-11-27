@@ -409,6 +409,7 @@ function AlloyView(props: {handle: DocHandle<AlloyDoc>; element: {repo?: unknown
 	let evalInput!: HTMLInputElement
 
 	return (
+		<div class="alloy-shell">
 		<div class="alloy-root">
 			<style>{STYLE}</style>
 			<div class="alloy-left">
@@ -606,6 +607,7 @@ function AlloyView(props: {handle: DocHandle<AlloyDoc>; element: {repo?: unknown
 					</Show>
 				</div>
 			</div>
+		</div>
 		</div>
 	)
 }
