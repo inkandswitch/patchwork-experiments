@@ -67,7 +67,7 @@ function spline(points) {
 
 // ─── Colours (sRGB) ───────────────────────────────────────────────────────
 
-const PAINT = {
+export const PAINT = {
   topsides: "#1c2a43",
   boot: "#efe8d6",
   cove: "#c9a04a",
@@ -151,7 +151,7 @@ function section(z) {
 // ─── Building meshes ──────────────────────────────────────────────────────
 
 /** Positions and triangles being built up; vertices are shared only within what one call adds. */
-class Shape {
+export class Shape {
   constructor() {
     this.p = [];
     this.i = [];
@@ -204,7 +204,7 @@ class Shape {
 }
 
 /** A finished primitive for glb.js: smooth normals, unless `flat`. */
-function prim(shape, color, { roughness = 0.7, metallic = 0, flat = false, normals = null } = {}) {
+export function prim(shape, color, { roughness = 0.7, metallic = 0, flat = false, normals = null } = {}) {
   if (flat) {
     const pos = [];
     for (const ix of shape.i) pos.push(shape.p[ix * 3], shape.p[ix * 3 + 1], shape.p[ix * 3 + 2]);
@@ -224,7 +224,7 @@ const norm = (a) => {
 };
 
 /** A round rod from a to b (radius r at a, r2 at b), with optional end caps. */
-function rod(shape, a, b, r, { r2 = r, sides = 6, caps = false } = {}) {
+export function rod(shape, a, b, r, { r2 = r, sides = 6, caps = false } = {}) {
   const d = norm(sub(b, a));
   const u = norm(cross(d, Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
   const w = cross(d, u);
@@ -242,7 +242,7 @@ function rod(shape, a, b, r, { r2 = r, sides = 6, caps = false } = {}) {
 }
 
 /** A tube along a polyline, radius r. */
-function tube(shape, path, r, sides = 6) {
+export function tube(shape, path, r, sides = 6) {
   const frames = path.map((p, k) => {
     const prev = path[Math.max(0, k - 1)];
     const next = path[Math.min(path.length - 1, k + 1)];
@@ -270,7 +270,7 @@ function tube(shape, path, r, sides = 6) {
  * top. A point given twice makes a crease there (the zero-height band
  * between the copies has no area, so neither side's normals bend round it).
  */
-function lathe(shape, profile, segs = 24, at = [0, 0, 0]) {
+export function lathe(shape, profile, segs = 24, at = [0, 0, 0]) {
   shape.grid(profile.length, segs, (row, k) => {
     const [r, y] = profile[row];
     const th = (k / segs) * Math.PI * 2;
@@ -279,7 +279,7 @@ function lathe(shape, profile, segs = 24, at = [0, 0, 0]) {
 }
 
 /** An axis-aligned box with hard edges, from min to max. */
-function box(shape, [x0, y0, z0], [x1, y1, z1]) {
+export function box(shape, [x0, y0, z0], [x1, y1, z1]) {
   const faces = [
     [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]],
     [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]],
@@ -297,7 +297,7 @@ function box(shape, [x0, y0, z0], [x1, y1, z1]) {
 }
 
 /** A NACA 00xx foil lofted from root to tip, leading edge forward (−Z), with a capped tip. */
-function foil(shape, { root, tip, thick = 0.12, rows = 8, chordPts = 12 }) {
+export function foil(shape, { root, tip, thick = 0.12, rows = 8, chordPts = 12 }) {
   // root/tip: { y, lead (z of the leading edge), chord }
   const half = (c) => 5 * thick * (0.2969 * Math.sqrt(c) - 0.126 * c - 0.3516 * c * c + 0.2843 * c ** 3 - 0.1036 * c ** 4);
   const cs = Array.from({ length: chordPts + 1 }, (_, k) => 0.5 - 0.5 * Math.cos((k / chordPts) * Math.PI));
@@ -329,7 +329,7 @@ function torus(shape, R, r, segs = 48, sides = 8, at = [0, 0, 0]) {
 }
 
 /** A sphere (or an ellipsoid, with radii [rx, ry, rz]). */
-function ellipsoid(shape, at, [rx, ry, rz], rows = 10, segs = 16) {
+export function ellipsoid(shape, at, [rx, ry, rz], rows = 10, segs = 16) {
   shape.grid(rows + 1, segs, (row, k) => {
     const phi = (row / rows) * Math.PI;
     const th = (k / segs) * Math.PI * 2;
@@ -865,7 +865,7 @@ export function mainCloth() {
 }
 
 /** A cloth's grid as a Shape: its vertices at neutral trim (clothVertices: the dressing's own function). */
-function clothShape(cloth) {
+export function clothShape(cloth) {
   const pos = clothVertices(new Float64Array(clothCount(cloth) * 3), cloth, NEUTRAL, 0);
   const shape = new Shape();
   const W = cloth.cols + 1;
@@ -877,7 +877,7 @@ function clothShape(cloth) {
 }
 
 /** The battens as ribbons on the neutral cloth (cloth.js battenVertices). */
-function battenShape(cloth, pos) {
+export function battenShape(cloth, pos) {
   const v = battenVertices(new Float64Array(battenCount(cloth) * 3), pos, cloth);
   const shape = new Shape();
   const n = cloth.cols + 1 - cloth.battens.from;
