@@ -276,6 +276,8 @@ export function bodyRig(contract, k = 1, { matrix = null, hullUrl = null, hullKe
       dsyhs: H.dsyhs,
       form,
     },
+    // her mast, from its step to its head, and its section (physics.js: the rig in the water)
+    mast: c.rig?.mast && isVec3(c.rig.mast.stepM) && isVec3(c.rig.mast.headM) ? { sectionM: (c.rig.mast.sectionM ?? NaN) * k, stepM: toBody(c.rig.mast.stepM, k), headM: toBody(c.rig.mast.headM, k) } : null,
     appendages: (c.appendages ?? []).map((a) => bodyAppendage(a, k)),
     sails: (c.sails ?? []).map((s) => bodySail(s, k)),
     sailModel: c.sailModel,

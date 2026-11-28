@@ -24,7 +24,7 @@ import { contractResistance } from "./resistance.js";
 import { rigSails, swungCE } from "./rig-sails.js";
 import { windageInBody } from "./rig-contract.js";
 import { heldEitherSide } from "./trim.js";
-import { elementForce } from "./windage.js";
+import { elementForce, mastSection } from "./windage.js";
 
 export { SLOOP, specFromBox };
 
@@ -54,6 +54,40 @@ const CE_HEIGHT = 0.38; // up the luff
 // cross over in CREW_RATE: the whole arm per second, two seconds tack to tack.
 const CREW_FULL_HEEL = 3 * DEG;
 const CREW_RATE = 1;
+// Someone who holds the tiller sits where they choose (`controls.crew`: −1..1
+// of the arm, + starboard), and gets there at CREW_RATE as the wind's crew
+// does. Capsized, a sailor in the water climbs onto her to right her
+// (`controls.board`: 0..1, how far they lean back; `controls.boardSide`, the
+// gunwale they're on): they stand on her centreboard (BOARD_STAND along it
+// from its root) or, once she's turned past TURTLE_UP (the board pointing up
+// too steeply to stand on), her upturned gunwale on their side, and lean
+// back out from it, their weight up to BOARD_LEAN further out, holding the
+// board. Her whole weight then carries
+// theirs, so their moment about her CG is their weight at their own CG's
+// horizontal offset: how high above their footing they stand changes nothing.
+export const BOARD_STAND = 0.25;
+export const BOARD_LEAN = 0.9;
+/** cos of the heel past which a sailor rights her from her gunwale, not her board (135°: the board points 45° up). */
+const TURTLE_UP = -Math.SQRT1_2;
+// The rig in the water (knocked down, capsized): her mast and her main meet
+// the water as a cylinder and a flat plate, sampled at WET_SAIL² patches of
+// the sail and WET_MAST lengths of the mast, each pushed against how it moves
+// through the water there; the mast, sealed, floats. That is what holds a
+// dinghy on her side, mast on the water, and slows her turning turtle and
+// coming back up. Only what is within WET_BAND of her waterplane is sampled.
+// The drag at a piece is never more than its share (1 / WET_N) of what stops
+// its motion through the water in one substep (water is 800 times air: a
+// sail swept through it is far stiffer than the integrator's step), taking
+// her as rigid with her least moment of inertia: all of them together can't
+// make an explicit step overshoot.
+const WET_SAIL = 3;
+const WET_MAST = 6;
+const CD_PLATE = 1.2;
+const CD_SPAR = 1.0;
+const WET_BAND = 3;
+const WET_N = WET_MAST + WET_SAIL * WET_SAIL;
+/** The appendage kinds a sailor can stand on to right her (the contract's §3.5 kinds). */
+const BOARDS = new Set(["centreboard", "daggerboard"]);
 // A rig contract's headsails (spec.rig.sails) swing on their sheets as the
 // boom does; backed, they're held to windward of the apparent wind, except
 // within this of dead ahead, where they stay on the side they're on
@@ -90,7 +124,14 @@ const ADDED_INERTIA = [0.8, 0.5, 0.3];
  * `jib`, only for a ship whose rig contract has a headsail, where its clew
  * is (the chord tack to clew, radians, + to starboard; missing: where the
  * wind and its sheet put it).
- * @typedef {{ rudder?: number, sail?: number, sheet?: number, anchor?: null | { at: number[], rode: number }, jibSheet?: number, jibBacked?: boolean, jibHeld?: -1 | 1, furl?: number, flat?: number }} ShipControls
+ * @typedef {{ rudder?: number, sail?: number, sheet?: number, anchor?: null | { at: number[], rode: number }, jibSheet?: number, jibBacked?: boolean, jibHeld?: -1 | 1, furl?: number, flat?: number, crew?: number, board?: number, boardSide?: -1 | 1 }} ShipControls
+ * A rig contract's crew read `crew` (where whoever holds the tiller sits:
+ * −1..1 of their arm, + starboard; missing: where the wind and her heel put
+ * them) and `board` (0..1: the crew is righting her, on her centreboard or
+ * her upturned gunwale, leaning back that far; missing: they're aboard) with
+ * `boardSide` (−1 port, +1 starboard: the gunwale they're on; missing: the
+ * lower). `board` wins over `crew`; it does nothing on a ship whose keel
+ * isn't a centreboard or a daggerboard.
  * A rig contract's sails also read `jibSheet` (0..1, hard in at the least
  * sheeting angle to eased at the most; missing: the headsail trimmed to the
  * main's sheet angle, within its own range), `jibBacked` (held to
@@ -181,6 +222,26 @@ export function createShip(input) {
   const rhoAir = rig ? rig.sailModel.rhoAirKgM3 : RHO_AIR;
   const windage = rig ? rig.windage : windageInBody(plainWindage(spec));
   const windageAt = windage.map((e) => rel(e.atM));
+  // The rig in the water: her main (a contract's, else her lumped sail) as a
+  // triangle from its tack up its luff and out along its boom, and her mast
+  // (a contract's, else from her deck at the tack up the luff), from the CG
+  const mainS = rig?.sails?.find((x) => x.id === "main") ?? null;
+  const wetTack = rel(mainS ? mainS.tackM : spec.sail.tack);
+  const wetLuff = mainS ? sub3(mainS.headM, mainS.tackM) : [0, spec.sail.luff, 0];
+  const wetFoot = mainS ? mainS.footM : spec.sail.foot;
+  const mastLo = rel(rig?.mast ? rig.mast.stepM : [spec.sail.tack[0], spec.freeboard, spec.sail.tack[2]]);
+  const mastHi = rel(rig?.mast ? rig.mast.headM : [spec.sail.tack[0], spec.sail.tack[1] + spec.sail.luff, spec.sail.tack[2]]);
+  const mastLen = Math.hypot(mastHi[0] - mastLo[0], mastHi[1] - mastLo[1], mastHi[2] - mastLo[2]);
+  const mastD = rig?.mast?.sectionM > 0 ? rig.mast.sectionM : mastSection(mastLen);
+  // the sail's patches, as (u, v) up its luff and out its foot: the centroids of WET_SAIL² equal triangles
+  const wetUV = [];
+  for (let i = 0; i < WET_SAIL; i++)
+    for (let j = 0; j < WET_SAIL - i; j++) {
+      wetUV.push((i + 1 / 3) / WET_SAIL, (j + 1 / 3) / WET_SAIL);
+      if (i + j < WET_SAIL - 1) wetUV.push((i + 2 / 3) / WET_SAIL, (j + 2 / 3) / WET_SAIL);
+    }
+  const wetP = [0, 0, 0], wetW = [0, 0, 0];
+  const wetInvI = 1 / Math.min(I[0], I[1], I[2]);
   const windageF = [0, 0];
   const anchorK = 2.5 * m; // a chain's catenary, as a spring
   // damped twice critically: a chain lying on the bottom soaks up a snatch, it doesn't hand it back
@@ -266,6 +327,35 @@ export function createShip(input) {
   // moment, since cgM already has them, on the centreline
   const crew = rig?.crew && rig.crew.massKg > 0 && Math.abs(rig.crew.armM) > 0 ? { w: rig.crew.massKg * G, arm: Math.abs(rig.crew.armM) } : null;
   const sinFullHeel = Math.sin(CREW_FULL_HEEL);
+  // her centreboard, for a crew standing on it: its root's height and its
+  // span (body y; the board reaches straight down), and how far below where
+  // cgM has the crew (their station's height, else her deck's) its root is
+  const keelA = crew ? (rig.appendages ?? []).find((a) => a.id === "keel") : null;
+  const boardOf = keelA && BOARDS.has(keelA.kind) && keelA.cornersM?.rootLE && keelA.spanM > 0
+    ? { rootY: Math.max(keelA.cornersM.rootLE[1], keelA.cornersM.rootTE?.[1] ?? -Infinity), span: keelA.spanM }
+    : null;
+  const crewY = Number.isFinite(rig?.crew?.stations?.[0]?.atM?.[1]) ? rig.crew.stations[0].atM[1] : spec.freeboard;
+  const halfBeam = spec.beam / 2;
+  const deckY = Number.isFinite(rig?.hull?.stemheadM?.[1]) ? Math.min(rig.hull.stemheadM[1], rig.hull.sternM?.[1] ?? Infinity) : spec.freeboard;
+  /**
+   * Where a crew righting her, leaning back `lean` (0..1) on gunwale `side`,
+   * is from where cgM has them (body x, y, into `out`): on her board, or on
+   * that gunwale once she's past TURTLE_UP (r4: how far her mast points up).
+   */
+  const righting = (lean, side, r4, out) => {
+    const l = clamp(lean, 0, 1) * BOARD_LEAN;
+    const by = boardOf.rootY - BOARD_STAND - crewY;
+    const gx = side * halfBeam, gy = deckY - crewY;
+    if (r4 < TURTLE_UP) {
+      out[0] = gx + side * l;
+      out[1] = gy;
+    } else {
+      out[0] = 0;
+      out[1] = by - l;
+    }
+    return out;
+  };
+  const crewO = [0, 0];
 
   // A contract's sails (§6.2–6.3; rig-sails.js), when it states them: each
   // its own foil, with its own area, CE, lift slope and family's
@@ -668,12 +758,104 @@ export function createShip(input) {
     sAir[2 * i + 1] = r2 * qx + r5 * qy + r8 * qz;
   }
 
-  /** Where a contract's crew would sit: to windward of the air (body x) `ux`, out as far as her heel asks. */
-  function crewTo(ux, r3) {
+  /**
+   * Where a contract's crew would sit: where whoever holds the tiller says
+   * (`held`), else to windward of the air (body x) `ux`, out as far as her heel asks.
+   */
+  function crewTo(ux, r3, held) {
+    if (Number.isFinite(held)) {
+      crewGoal = clamp(held, -1, 1);
+      return;
+    }
     // to windward (the apparent wind from starboard, ux < 0: starboard),
     // out as far as her heel to leeward asks; a wind from dead ahead keeps them where they are
     const side = ux < -0.1 ? 1 : ux > 0.1 ? -1 : crewAt < 0 ? -1 : 1;
     crewGoal = side * clamp((side * r3) / sinFullHeel, 0, 1);
+  }
+
+  /**
+   * One piece of the rig, at `b` (body, from the CG), meeting the water: if
+   * it is under the surface, its drag against the water's motion there
+   * (`cd`·`area` across `n`, a unit body vector: across it for a plate; for a
+   * spar, `n` is its axis and the flow across it counts) and, for a spar, its
+   * buoyancy (`vol`, m³), as much as is under.
+   */
+  function wetPiece(t, water, b, n, plate, cdA, vol, depth) {
+    const r0 = R[0], r1 = R[1], r2 = R[2], r3 = R[3], r4 = R[4], r5 = R[5], r6 = R[6], r7 = R[7], r8 = R[8];
+    const ax = r0 * b[0] + r1 * b[1] + r2 * b[2];
+    const ay = r3 * b[0] + r4 * b[1] + r5 * b[2];
+    const az = r6 * b[0] + r7 * b[1] + r8 * b[2];
+    const x = P[0] + ax, y = P[1] + ay, z = P[2] + az;
+    if (y > P[1] - CG[1] * r4 + WET_BAND) return;
+    const h = water.heightAt(x, z, t);
+    // how much of it is under: a plate's patch at its point; a spar across its own section
+    const under = plate ? (y < h ? 1 : 0) : clamp((h - y) / depth + 0.5, 0, 1);
+    if (under <= 0) return;
+    const wv0 = water.velocityAt(x, y, z, t, wv);
+    // its motion through the water there
+    const ux = V[0] + W[1] * az - W[2] * ay - wv0[0];
+    const uy = V[1] + W[2] * ax - W[0] * az - wv0[1];
+    const uz = V[2] + W[0] * ay - W[1] * ax - wv0[2];
+    const nx = r0 * n[0] + r1 * n[1] + r2 * n[2];
+    const ny = r3 * n[0] + r4 * n[1] + r5 * n[2];
+    const nz = r6 * n[0] + r7 * n[1] + r8 * n[2];
+    const un = ux * nx + uy * ny + uz * nz;
+    // the most drag (N per m/s) that stops this point in one substep, her rigid at her least inertia
+    const cap = 1 / (WET_N * SUBSTEP * (1 / m + (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]) * wetInvI));
+    let fx, fy, fz;
+    if (plate) {
+      // a flat plate, across its face only
+      const k = -Math.min(0.5 * RHO * cdA * under * Math.abs(un), cap) * un;
+      fx = k * nx;
+      fy = k * ny;
+      fz = k * nz;
+    } else {
+      // a spar: the flow across it, and what it displaces
+      const px = ux - un * nx, py = uy - un * ny, pz = uz - un * nz;
+      const k = -Math.min(0.5 * RHO * cdA * under * Math.hypot(px, py, pz), cap);
+      fx = k * px;
+      fy = k * py + RHO * G * vol * under;
+      fz = k * pz;
+    }
+    apply(fx, fy, fz, ax, ay, az);
+  }
+
+  /** Her mast and her main (hoisted `raised`, swung to the boom) meeting the water. */
+  function wetRig(t, water, raised) {
+    // the mast, sealed: WET_MAST lengths of it, each its own spar
+    const seg = mastLen / WET_MAST;
+    const ex = (mastHi[0] - mastLo[0]) / mastLen, ey = (mastHi[1] - mastLo[1]) / mastLen, ez = (mastHi[2] - mastLo[2]) / mastLen;
+    const axis = [ex, ey, ez];
+    for (let i = 0; i < WET_MAST; i++) {
+      const f = (i + 0.5) / WET_MAST;
+      wetP[0] = mastLo[0] + f * (mastHi[0] - mastLo[0]);
+      wetP[1] = mastLo[1] + f * (mastHi[1] - mastLo[1]);
+      wetP[2] = mastLo[2] + f * (mastHi[2] - mastLo[2]);
+      wetPiece(t, water, wetP, axis, false, CD_SPAR * mastD * seg, (Math.PI / 4) * mastD * mastD * seg, mastD);
+    }
+    if (!(raised > 0) || !(wetFoot > 0)) return;
+    // the main: up its luff as far as it's hoisted, out along the boom
+    const b = Number.isFinite(boomAt) ? boomAt : 0;
+    const fx = wetFoot * Math.sin(b), fz = wetFoot * Math.cos(b);
+    const lx = wetLuff[0] * raised, ly = wetLuff[1] * raised, lz = wetLuff[2] * raised;
+    // its face: luff × foot
+    let nx = ly * fz, ny = lz * fx - lx * fz, nz = -ly * fx;
+    const nl = Math.hypot(nx, ny, nz);
+    if (!(nl > 0)) return;
+    const patch = nl / 2 / (WET_SAIL * WET_SAIL);
+    nx /= nl;
+    ny /= nl;
+    nz /= nl;
+    wetW[0] = nx;
+    wetW[1] = ny;
+    wetW[2] = nz;
+    for (let i = 0; i < wetUV.length; i += 2) {
+      const u = wetUV[i], v = wetUV[i + 1];
+      wetP[0] = wetTack[0] + u * lx + v * fx;
+      wetP[1] = wetTack[1] + u * ly;
+      wetP[2] = wetTack[2] + u * lz + v * fz;
+      wetPiece(t, water, wetP, wetW, true, CD_PLATE * patch, 0, 0);
+    }
   }
 
   /** The sum of forces and torques about the centre of gravity, into F and T. */
@@ -980,7 +1162,7 @@ export function createShip(input) {
         // a contract's own sails, each in its own air
         diag.awSpeed = Math.hypot(ux, uz);
         diag.awAngle = Math.atan2(-ux, uz);
-        if (crew) crewTo(ux, r3);
+        if (crew) crewTo(ux, r3, controls.crew);
         riggedSails(t, controls, wind, px, py, pz, vx, vy, vz, w0, w1, w2);
       } else {
       // where the boom would lie if let go (amidships in a flat calm)
@@ -992,7 +1174,7 @@ export function createShip(input) {
       diag.boom = boom;
       diag.awSpeed = Math.hypot(ux, uz);
       diag.awAngle = Math.atan2(-ux, uz);
-      if (crew) crewTo(ux, r3);
+      if (crew) crewTo(ux, r3, controls.crew);
       diag.sailForce = 0;
       const raised = clamp(controls.sail ?? 0, 0, 1);
       if (raised > 0) {
@@ -1016,13 +1198,20 @@ export function createShip(input) {
       }
     }
 
-    // The crew's weight out to windward: a moment, their weight off the centreline by crewAt·arm
+    // The crew's weight out to windward: a moment, their weight off the
+    // centreline by crewAt·arm; or on her centreboard, below her (body −y).
+    // A weight w at body offset o from where cgM has it adds (r_z·w, 0, −r_x·w), r = R·o.
     if (crew) {
       if (!Number.isFinite(crewAt)) crewAt = crewGoal;
-      const o = crewAt * crew.arm;
-      T[0] += r6 * o * crew.w;
-      T[2] -= r0 * o * crew.w;
+      const lean = boardOf ? controls.board : NaN;
+      if (Number.isFinite(lean)) righting(lean, controls.boardSide < 0 ? -1 : controls.boardSide > 0 ? 1 : r3 > 0 ? -1 : 1, r4, crewO);
+      const ox = Number.isFinite(lean) ? crewO[0] : crewAt * crew.arm;
+      const oy = Number.isFinite(lean) ? crewO[1] : 0;
+      T[0] += (r6 * ox + r7 * oy) * crew.w;
+      T[2] -= (r0 * ox + r1 * oy) * crew.w;
     }
+
+    wetRig(t, water, clamp(controls.sail ?? 0, 0, 1));
 
     // Windage (§6.1): each element in the air at its centre (the true wind
     // less her motion there), in her heeled sail plane: ux square to her
@@ -1311,6 +1500,10 @@ export function createShip(input) {
       };
     },
   };
+}
+
+function sub3(a, b) {
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 }
 
 function clamp(x, lo, hi) {
