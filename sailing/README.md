@@ -218,7 +218,8 @@ Left to leeward, or hiked out with no wind to hold you, she rolls over. Past
 lies on the water, so she rests on her side for a few seconds before she
 turns turtle. Swim to her board and climb onto it (F), or onto her upturned
 gunwale if she's turtled, and lean back (W) until she comes up: you scramble
-back in at the tiller. With nobody at the tiller her crew sit out by
+back in at the tiller. Fall in with her still upright and her board is
+your way aboard too (F, Climb aboard). With nobody at the tiller her crew sit out by
 themselves, so a dinghy sailing on her own stays up (DESIGN.md, "A dinghy's
 sailor").
 

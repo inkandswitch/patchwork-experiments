@@ -342,6 +342,8 @@ export function published(diag, state) {
     submerged: r(diag.submerged),
     // a contract's jib (its chord, + to starboard), so a follower sees it where the simulator does
     ...(Number.isFinite(diag.jib) ? { jib: r(diag.jib) } : null),
+    // a contract's crew (where they sit, −1..1 of the arm), so whoever takes her tiller starts where they are
+    ...(Number.isFinite(diag.crew) ? { crew: r(diag.crew) } : null),
     // and each of its sails as flown, so a follower's HUD and looks read the trim the simulator's do (trim.js)
     ...(Array.isArray(diag.sails) ? { sails: publishedSails(diag.sails, r) } : null),
     ...motionOf(state),

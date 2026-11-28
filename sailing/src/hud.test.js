@@ -20,6 +20,13 @@ describe("the HUD's model", () => {
     expect(compass(2 * Math.PI - 0.001)).toEqual({ deg: 0, point: "N" });
   });
 
+  it("swimming, the way back aboard is hers: her ladder, else a dinghy's centreboard, else none to name", () => {
+    const me = { playing: true, swimming: true };
+    expect(hudModel({ me, stations: { ladder: "l", board: "b" } }).hint).toBe("WASD swim · F at the ladder to climb aboard");
+    expect(hudModel({ me, stations: { board: "b" } }).hint).toBe("WASD swim · F at her centreboard to climb aboard (or right her)");
+    expect(hudModel({ me, stations: {} }).hint).toBe("WASD swim");
+  });
+
   it("the hint in every state × what the crew says of her walker (me.hint, swimming, free): 24 cases; before coming aboard it is empty whatever the crew says, since what a click on her does is the base's (Edit's selects); the way in is the bar's Come aboard", () => {
     // walking, the keys are the ones walk's body declares (WALK above)
     const ME = { lobby: { playing: false, keys: WALK }, paused: { playing: true, paused: true, keys: WALK }, aboard: { playing: true, keys: WALK } };
@@ -42,7 +49,7 @@ describe("the HUD's model", () => {
     expect(rows).toHaveLength(24);
     for (const [state, hint, swimming, free, line] of rows) {
       const me = { ...ME[state], ...(hint && { hint: "A / D steer" }), ...(swimming && { swimming }), ...(free && { free }) };
-      const m = hudModel({ me });
+      const m = hudModel({ me, stations: { ladder: "ladder" } });
       expect(m, `${state}, hint ${hint}, swimming ${swimming}, free ${free}`).toMatchObject({ state, hint: line, panel: false });
       // one line says what the keys do: there's no second keys channel
       expect(m).not.toHaveProperty("keys");
@@ -82,7 +89,7 @@ describe("the HUD's model", () => {
     expect(hudModel({ me: { playing: true, keys: [{ code: "KeyZ", label: "Crouch" }, { code: "Digit1", label: "One" }, { code: "KeyX", label: "Crouch" }] } }).hint).toBe("Z/X Crouch · 1 One · F use");
     expect(hudModel({ me: { playing: true } }).hint).toBe("F use");
     expect(hudModel({ me: { playing: true, hint: "A / D steer · F leave" } }).hint).toBe("A / D steer · F leave");
-    expect(hudModel({ me: { playing: true, swimming: true } }).hint).toMatch(/ladder/);
+    expect(hudModel({ me: { playing: true, swimming: true }, stations: { ladder: "l" } }).hint).toMatch(/ladder/);
     expect(hudModel({ me: { playing: true, paused: true } })).toMatchObject({ state: "paused", hint: "Click to carry on" });
     expect(hudModel({ me: { playing: true, free: true } }).hint).toMatch(/^Drag to look/);
   });

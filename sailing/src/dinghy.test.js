@@ -249,6 +249,28 @@ describe("the tiller", () => {
     expect(s.commits.at(-1)).toEqual(["tiller", { angle: expect.closeTo(angle, 9) }]);
   });
 
+  it("taking her over from her own crew, they start where her crew are (her published read)", () => {
+    const s = stage();
+    s.read.crew = -0.3;
+    s.cmd("helm").run("tiller");
+    expect(s.input("tiller").crew).toBe(-0.3);
+    expect(s.taken.handlers.hint()).toMatch(/port, sitting in/);
+  });
+
+  it("a swimmer isn't offered the helm: from the water you climb aboard first", () => {
+    const s = stage();
+    s.me.swimming = true;
+    expect(s.cmd("helm").state("tiller", { scene: s.scene })).toBe(null);
+  });
+
+  it("at the tiller they face forward: the eye turns to a point ahead of the seat", () => {
+    const s = stage();
+    s.cmd("helm").run("tiller");
+    const ahead = s.taken.handlers.look();
+    const eye = s.taken.handlers.eye();
+    expect(ahead[2]).toBeLessThan(eye[2] - 3);
+  });
+
   it("they sit on the windward side deck, and say so: the physics' crew is theirs", () => {
     const s = stage();
     s.cmd("helm").run("tiller");
@@ -305,8 +327,9 @@ describe("the tiller", () => {
     s.run(1 / 60);
     expect(s.taken).toBe(null);
     const exit = s.left.at(-1);
-    // at the water's surface (0 here) less nothing: the eye 0.3 over it
+    // at the water's surface (0 here) less nothing: the eye 0.3 over it, abreast of her board
     expect(exit[1]).toBeCloseTo(0.3, 9);
+    expect(exit[2]).toBeCloseTo(-0.3, 9);
     expect(s.inputs.at(-1)).toEqual(["tiller", null]);
     expect(s.claims.tiller).toBe(undefined);
   });
@@ -322,12 +345,13 @@ describe("the tiller", () => {
 });
 
 describe("the centreboard", () => {
-  it("is climbed onto only from the water, with her knocked down; turned turtle it says so", () => {
+  it("is climbed onto only from the water: upright, it's the way aboard; knocked down, onto the board; turned turtle it says so", () => {
     const s = stage();
     const board = s.cmd("board");
     expect(board.state("board", { scene: s.scene })).toBe(null); // upright, aboard
     s.me.swimming = true;
-    expect(board.state("board", { scene: s.scene })).toBe(null); // upright
+    // upright, from the water: it's her way aboard (no ladder)
+    expect(board.state("board", { scene: s.scene })).toEqual({ label: "Climb aboard" });
     s.heel(80);
     expect(board.state("board", { scene: s.scene })).toEqual({});
     s.heel(170);
@@ -367,6 +391,30 @@ describe("the centreboard", () => {
     expect(s.inputs.some(([id, f]) => id === "board" && f === null)).toBe(true);
     expect(s.taken.id).toBe("tiller");
     expect(s.claims.board).toBe(undefined);
+  });
+
+  it("upright, climbing aboard by it goes straight to the tiller", () => {
+    const s = stage();
+    s.me.swimming = true;
+    s.cmd("board").run("board");
+    s.run(1 / 60);
+    expect(s.taken.id).toBe("tiller");
+  });
+
+  it("their eye stays above the water leaning back off her upturned gunwale, and climbs (EYE_SPEED), not jumps, as their footing changes", () => {
+    const s = stage();
+    s.me.swimming = true;
+    s.heel(170);
+    s.ctx.sea.oceanAt = () => ({ heightAt: () => 0.5 }); // the surface well up her
+    s.cmd("board").run("board");
+    const h = s.taken.handlers;
+    expect(h.eye()[1]).toBeGreaterThanOrEqual(0.5 + 0.4 - 1e-9);
+    // she comes past 135°: the footing goes from her gunwale to her board
+    const from = h.eye();
+    s.heel(120);
+    s.t += 0.1;
+    const to = h.eye();
+    expect(Math.hypot(...to.map((v, i) => v - from[i]))).toBeLessThanOrEqual(2 * 0.1 + 1e-9);
   });
 
   it("F lets go, into the water where they were", () => {

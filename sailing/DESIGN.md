@@ -2624,9 +2624,11 @@ tiller's way (◀ for a tiller pushed to port).
 
 **Sitting out.** At the tiller the sailor's position is the physics' crew
 value, −1..1 of the arm, + starboard, sent as the tiller's live input
-(`crew`, beside `angle`; never written to the doc). Taking it, they sit on
-the windward side deck (`seat`: her half-beam over the arm, the Laser's
-0.62), or where her crew already is if that's further out. W hikes out and
+(`crew`, beside `angle`; never written to the doc). Taking it, they start
+where her crew are (her published read carries `crew`), so taking her over
+changes nothing; with no read yet, on the windward side deck (`seat`: her
+half-beam over the arm, the Laser's 0.62). They face forward (the station's
+`look`: a point 4 m ahead of the seat). W hikes out and
 S sits in on the side they're on, at HIKE_RATE (0.8 of the arm a second),
 from the centreline to the whole arm; Space crosses to the other side deck.
 The physics carries their weight at its own CREW_RATE (an arm a second, so
@@ -2641,8 +2643,9 @@ keeps her feet.
 **Going over.** Past OVERBOARD (65°) of heel, the sailor at the tiller goes
 over the side: the station is left with an exit (crew.js `leave(exit)`),
 the eye at the water's surface beside her bottom by her board, and walk
-resumes them there, swimming (walk/DESIGN.md, P1). The physics' crew is
-the wind's again.
+resumes them there, swimming (walk/DESIGN.md, P1), abreast of her board
+and within reach of it. The physics' crew is the wind's again. From the
+water the helm isn't offered: you climb aboard first.
 
 **Her rig in the water.** What holds a capsized dinghy on her side for a
 while, and slows her coming back up, is her rig meeting the water: the
@@ -2665,9 +2668,15 @@ on the board, BOARD_STAND (0.25 m) down it from its root, and leaning back
 side they came to her from, leaning out from it (`rightingFooting`, shared by
 the physics and the station's eye). Her whole weight carries theirs, so
 their moment about her CG is their weight at their own CG's horizontal
-offset: how high above their footing they stand changes nothing. Once her
+offset: how high above their footing they stand changes nothing. Their eye
+stands over their weight, never under the water's surface (ABOVE_WATER),
+and moves to a new footing at EYE_SPEED (2 m/s) of world time: they climb,
+they don't jump. Once her
 mast is within 25° of upright (RIGHTED_UP) they scramble back in to the
-tiller if it's free, else into the water beside her; F lets go.
+tiller if it's free, else into the water beside her; F lets go. A dinghy
+has no ladder, so with her upright the board is also the way aboard from
+the water ("Climb aboard": straight to her tiller), and the swimming hint
+names it.
 
 **Finite cases** (`righting.test.js`, `dinghy.test.js`, crew.test.js's
 eye and exit): the held crew's goal and moment (m·g·arm·cos φ at their

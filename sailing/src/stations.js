@@ -66,7 +66,7 @@ import { ANCHOR, BOARD, HALYARD, HELM, MAINSHEET, RODE, SAIL, STATION, TILLER, W
 import { heldEitherSide, trimOf } from "./trim.js";
 import { apply, invert } from "./frames.js";
 import { bodyOf, rigContractOf } from "./body.js";
-import { LEANING_DROP, LEAN_RATE, OVERBOARD, RIGHTED_UP, RUDDER_TRAVEL, SEAT_FORWARD, STANDING_EYE, boardFooting, crossed, dinghyOf, hikeOf, hikeStep, knockedDown, seatOn, seatedEye, sideOf } from "./dinghy.js";
+import { LEANING_DROP, LEAN_RATE, OVERBOARD, RIGHTED_UP, RUDDER_TRAVEL, SEATED_EYE, SEAT_FORWARD, STANDING_EYE, boardFooting, crossed, dinghyOf, hikeOf, hikeStep, knockedDown, seatOn, seatedEye, sideOf } from "./dinghy.js";
 
 /** jibState's trim, written in place each frame (no allocation). */
 const JIB_TRIM = {};
@@ -187,6 +187,9 @@ const CROSS = declare("Space", "Cross the boat");
 /** On the board: W / S lean back or come in, F lets go. */
 const LEAN = Object.freeze([declare("KeyW", "Lean back"), declare("KeyS", "Come in")]);
 const LET_GO = declare("KeyF", "Let go");
+/** How fast a righting sailor's eye moves to where they now stand (m/s of world time), and how far above the water it stays (m). */
+const EYE_SPEED = 2;
+const ABOVE_WATER = 0.4;
 
 /** Whether the sheet can be trimmed at the mast: only on a ship with neither a helm nor a mainsheet to trim it at. */
 export const sheetAtMast = (stations = {}) => !stations.helm && !stations.mainsheet;
@@ -803,11 +806,13 @@ export function stationCommands(api, ctx) {
     const M = bodyM(ship);
     return M ? M[5] / Math.hypot(M[4], M[5], M[6]) : null;
   };
-  /** The world eye at the water's surface beside her bottom, by her board, `z` along her: where a sailor goes over the side. */
+  /** The world eye at the water's surface beside her bottom, by her board (else `z` along her): where a sailor goes over the side. */
   function overTheSide(ship, d, z) {
     const M = bodyM(ship);
     if (!M) return null;
-    const p = apply(M, [0, (d?.rootY ?? 0) - 0.3, z]);
+    const boardId = ctx.sim.stationsOf(ship)?.board;
+    const bz = boardId ? inBody(ship, originOf(boardId))?.[2] : null;
+    const p = apply(M, [0, (d?.rootY ?? 0) - 0.4, Number.isFinite(bz) ? bz : z]);
     const water = ctx.sea?.oceanAt?.([p[0], null, p[2]], ship);
     const h = water?.heightAt?.(p[0], p[2], clock.t());
     return [p[0], (Number.isFinite(h) ? h : p[1]) + 0.3, p[2]];
@@ -830,10 +835,12 @@ export function stationCommands(api, ctx) {
     const tiller = !!traitOf(sc0, id, TILLER);
     const d = tiller ? dinghyOf(rigContractOf(api, ship)) : null;
     const travel = d?.travel ?? RUDDER_TRAVEL;
-    // where they sit (the physics' crew: −1..1 of the arm, + starboard), where the eye has got to on the way, and along her
+    // where they sit (the physics' crew: −1..1 of the arm, + starboard): where her crew are now (her published
+    // read), so taking her over changes nothing, else on the windward side deck; where the eye has got to; along her
     const read0 = ship ? ctx.sim.read(ship) : null;
-    let side = sideOf(Number(read0?.crew) || 0, (read0?.apparentWind?.angle ?? 1) >= 0 ? 1 : -1);
-    let crew = d ? (Math.abs(Number(read0?.crew)) >= d.seat ? Number(read0.crew) : seatOn(d, side)) : 0;
+    const now = Number(read0?.crew);
+    let side = sideOf(Number.isFinite(now) ? now : 0, (read0?.apparentWind?.angle ?? 1) >= 0 ? 1 : -1);
+    let crew = d ? (Number.isFinite(now) ? Math.max(-1, Math.min(1, now)) : seatOn(d, side)) : 0;
     let eyeAt = crew;
     const seatZ = (inBody(ship, originOf(id))?.[2] ?? 0) - SEAT_FORWARD;
     const held = new Set();
@@ -923,6 +930,11 @@ export function stationCommands(api, ctx) {
         const M = bodyM(ship);
         return M ? apply(M, seatedEye(d, eyeAt, seatZ)) : null;
       } : undefined,
+      // a dinghy's sailor faces forward, past the mast: a point well ahead of the seat at eye height
+      look: d ? () => {
+        const M = bodyM(ship);
+        return M ? apply(M, [0, d.deckY + SEATED_EYE, seatZ - 4]) : null;
+      } : undefined,
       left: close,
       hint: () => {
         const turn = angle > 0.02 ? "▶" : angle < -0.02 ? "◀" : "•";
@@ -944,7 +956,8 @@ export function stationCommands(api, ctx) {
     show: ["use"],
     state(target, c) {
       if (!traitOf(c?.scene, target, HELM) && !traitOf(c?.scene, target, TILLER)) return null;
-      if (me().station === target) return null;
+      // from the water you climb aboard first (a ladder, or a dinghy's board)
+      if (me().station === target || me().swimming) return null;
       return someoneElse(target) ? { disabled: true, label: "Someone's at the helm" } : {};
     },
     run: (target) => takeHelm(target),
@@ -981,15 +994,35 @@ export function stationCommands(api, ctx) {
       ctx.sim.input(id, null);
       release();
     };
-    /** Where their weight is (as the physics puts it), and their eye over it. */
-    const eye = () => {
+    /**
+     * Their eye: over where their weight is (as the physics puts it), never
+     * under the water's surface (leaning back off her upturned gunwale is
+     * leaning back over the water), and moving there at EYE_SPEED by the
+     * world's time (their footing changes from gunwale to board as she
+     * passes 135°: they climb, they don't jump).
+     */
+    let eyeNow = null;
+    let eyeT = null;
+    const eyeAt = () => {
       const M = bodyM(ship);
       const up = mastUpOf(ship);
       if (!M || up == null) return null;
       const [x, y] = boardFooting(d, lean, side, up);
       const p = apply(M, [x, y, boardZ]);
-      return [p[0], p[1] + STANDING_EYE - LEANING_DROP * lean, p[2]];
+      const h = ctx.sea?.oceanAt?.([p[0], null, p[2]], ship)?.heightAt?.(p[0], p[2], clock.t());
+      const want = [p[0], Math.max(p[1] + STANDING_EYE - LEANING_DROP * lean, Number.isFinite(h) ? h + ABOVE_WATER : -Infinity), p[2]];
+      const t = clock.t();
+      if (!eyeNow || eyeT == null) eyeNow = want;
+      else {
+        const step = EYE_SPEED * Math.max(0, t - eyeT);
+        const dv = want.map((v, i) => v - eyeNow[i]);
+        const n = Math.hypot(...dv);
+        eyeNow = n <= step ? want : eyeNow.map((v, i) => v + (dv[i] * step) / n);
+      }
+      eyeT = t;
+      return [...eyeNow];
     };
+    const eye = eyeAt;
     say();
     leave = ctx.crew.take(id, {
       keys: [...LEAN, LET_GO],
@@ -1049,8 +1082,10 @@ export function stationCommands(api, ctx) {
       if (m.station === target || !m.swimming) return null;
       const ship = shipOf(c.scene, target);
       const up = mastUpOf(ship);
-      if (up == null || !knockedDown(up)) return null;
+      if (up == null) return null;
       if (someoneElse(target)) return { disabled: true, label: "Someone's on the board" };
+      // upright, it's the way aboard (a dinghy has no ladder): over her side by the board, straight to her tiller
+      if (!knockedDown(up)) return { label: "Climb aboard" };
       return up < -Math.SQRT1_2 ? { label: "Climb onto her and right her" } : {};
     },
     run: (target) => takeBoard(target),

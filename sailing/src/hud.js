@@ -202,7 +202,7 @@ export function hudModel({ me, read = null, speed = null, wind = null, sail = nu
   if (state === "lobby") hint = "";
   else if (state === "paused") hint = "Click to carry on";
   else if (me.hint) hint = me.hint;
-  else if (me.swimming) hint = "WASD swim · F at the ladder to climb aboard";
+  else if (me.swimming) hint = stations?.ladder ? "WASD swim · F at the ladder to climb aboard" : stations?.board ? "WASD swim · F at her centreboard to climb aboard (or right her)" : "WASD swim";
   else {
     const walking = [keysHint(me.keys), "F use"].filter(Boolean).join(" · ");
     hint = me.free ? `Drag to look · ${walking}` : walking;
