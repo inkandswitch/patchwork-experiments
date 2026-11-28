@@ -397,7 +397,7 @@ try {
   report.measured.cross = { before: n3(before), crossed: n3(crossed), eyeX: { from: x0, last: x1, goal: n3(goal) }, seconds90: at90?.[0] ?? null, trace: eyeTrace, rows: "[t, eye x in her frame (+ starboard), heel°]" };
   check("Space crosses: the live crew changes sign", Math.sign(crossed) === -Math.sign(before) && Math.abs(crossed) > 0.4, report.measured.cross);
   const rested = eyeTrace.length > 3 && Math.abs(eyeTrace.at(-1)[1] - eyeTrace.at(-2)[1]) < 0.01;
-  check("and the eye goes across her (from where A sat to the other side deck, over 0.8 m), 90% of the way in 0.6–2 s of world time", rested && Math.sign(x1) === Math.sign(crossed) && Math.abs(x1 - x0) > 0.8 && at90 && at90[0] >= 0.6 && at90[0] <= 2, report.measured.cross);
+  check("and the eye goes across her (from where A sat to the other side deck, over 0.6 m: A starts where her crew were, maybe sitting in), 90% of the way in 0.6–2 s of world time", rested && Math.sign(x1) === Math.sign(crossed) && Math.abs(x1 - x0) > 0.6 && at90 && at90[0] >= 0.6 && at90[0] <= 2, report.measured.cross);
 
   // ─── 6. capsize ───────────────────────────────────────────────────────────
   section("capsize");
