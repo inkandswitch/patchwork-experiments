@@ -226,6 +226,34 @@ describe("each station's body: kind × take / leave", () => {
     expect(h.crew.bodies[0].enter(h.k.helm)).toBe(null);
   });
 
+  it("a station that says where its worker's eye is (a dinghy's sailor) needs no stand spot: the eye is its, each frame", () => {
+    const h = harness();
+    let eye = [1, 2, 3];
+    h.crew.take(h.k.mast, { keys: [], eye: () => eye });
+    expect(h.stack.map((s) => s.id)).toEqual(["walk", "station"]);
+    expect(h.walk.stood).toEqual([]);
+    expect(h.cam.position).toEqual([1, 2, 3]);
+    eye = [4, 5, 6];
+    h.crew.tick(1 / 60);
+    expect(h.cam.position).toEqual([4, 5, 6]);
+    // over walk's own at a station that has a stand spot too
+    h.crew.take(h.k.helm, { keys: [], eye: () => [7, 8, 9] });
+    expect(h.cam.position).toEqual([7, 8, 9]);
+  });
+
+  it("leaving with an exit (over the side): walk resumes from it, not the stand spot", () => {
+    const h = harness();
+    const id = h.k.helm;
+    const leave = h.crew.take(id, { keys: [] });
+    leave([10, 0.3, -2]);
+    expect(h.stack.map((s) => s.id)).toEqual(["walk"]);
+    expect(h.walk.resumedAt).toEqual([10, 0.3, -2]);
+    // and without one, the spot, as ever
+    const again = h.crew.take(id, { keys: [] });
+    again();
+    expect(h.walk.resumedAt).toEqual(h.walk.eyeOf(id));
+  });
+
   it("the viewer's keys are the top body's: walk's walking, the station's at a station", () => {
     const h = harness();
     h.crew.start();
