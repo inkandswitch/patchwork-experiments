@@ -54,6 +54,11 @@ const CE_HEIGHT = 0.38; // up the luff
 // cross over in CREW_RATE: the whole arm per second, two seconds tack to tack.
 const CREW_FULL_HEEL = 3 * DEG;
 const CREW_RATE = 1;
+// They move for the heel she's coming to, CREW_LEAD ahead by her roll rate,
+// not the heel she has: a crew chasing her heel alone, at their arm a
+// second, lags a dinghy's small roll inertia into a limit cycle (a Laser on
+// a reach in 4–6 m/s rolled ±17° on a 2.7 s period). Still, it's her heel.
+const CREW_LEAD = 0.3;
 // Someone who holds the tiller sits where they choose (`controls.crew`: −1..1
 // of the arm, + starboard), and gets there at CREW_RATE as the wind's crew
 // does. Capsized, a sailor in the water climbs onto her to right her
@@ -775,7 +780,9 @@ export function createShip(input) {
     // to windward (the apparent wind from starboard, ux < 0: starboard),
     // out as far as her heel to leeward asks; a wind from dead ahead keeps them where they are
     const side = ux < -0.1 ? 1 : ux > 0.1 ? -1 : crewAt < 0 ? -1 : 1;
-    crewGoal = side * clamp((side * r3) / sinFullHeel, 0, 1);
+    // her heel CREW_LEAD ahead, by her roll rate (her spin about her bow-to-stern axis)
+    const ahead = r3 + CREW_LEAD * (R[2] * W[0] + R[5] * W[1] + R[8] * W[2]);
+    crewGoal = side * clamp((side * ahead) / sinFullHeel, 0, 1);
   }
 
   /**

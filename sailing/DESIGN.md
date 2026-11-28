@@ -407,6 +407,9 @@ rewrite that table.
   all the way out once she heels 3° to leeward, coming in as she comes
   upright (so she sails upright in light air with them partly in, as §6.6
   says), and cross over at their arm a second (two seconds tack to tack).
+  They move for the heel she is coming to, CREW_LEAD (0.3 s) ahead by her
+  roll rate: a crew chasing her heel alone lags a dinghy's small roll
+  inertia into a limit cycle (the Laser rolled ±17° on a reach in 4–6 m/s).
   The side is the wind's, not the station's: §3.4's "y > 0 is port,
   windward on starboard tack" has the tack backwards (on starboard tack
   the wind is over the starboard side, y < 0), and sailing only reads the
@@ -2317,13 +2320,8 @@ the tiller's head, `tillerStandSpot`).
 
 On a reach in 5 m/s (Laser at sea's air, 85° off it), flat water, the main
 at the contract's trimmed sheet for 10 kn true at 90°, her automatic crew
-hiking: she averages 2.88 m/s and 0.1° of heel over the last 30 s of 90
-(the prediction there: 3.11 m/s, upright), and rolls ±17° on a 2.7 s
-period, her crew going all the way out and back in. That roll is a limit
-cycle of physics.js's crew (they move to where her heel asks at one arm a
-second, and her roll inertia is small enough to outrun them); in 3–6 m/s
-she rolls so at most sheets tried, and in 7.2 m/s, her crew out all the
-time, she is steady (5.1 m/s, 4° of heel). Open.
+hiking: she holds 3.00 m/s and 1.4° of heel, steady, over the last 30 s of
+90 (the prediction there: 3.11 m/s, upright).
 
 ## Traits (in the doc)
 

@@ -343,13 +343,10 @@ describe("sailing her", () => {
   // automatic crew hiking (physics.js: to windward, out as her heel asks), a helmsman holding
   // her course, the main at the contract's trimmed sheet for the nearest predicted point
   // (10 kn true, 90°: 40.0° of 85°), from the template's way (3 m/s), 90 s.
-  // Measured 2026-11-28: the last 30 s average 2.88 m/s and 0.1° of heel (the prediction at
-  // 10 kn, 90°: 3.11 m/s upright), but she rolls ±17° on a 2.7 s period as her crew chase her
-  // heel, all the way out and back in (a limit cycle of physics.js's crew, whose lag her small
-  // roll inertia can't ride out; at 14 kn, out all the time, she is steady). So this holds
-  // only what the template promises: she sails, on her course, at about the predicted speed,
-  // and never goes over.
-  it("on a reach in the template's breeze, her crew hiking, she sails her course at about the predicted speed and never heels past 30°", async () => {
+  // Measured 2026-11-28: the last 30 s steady at 3.00 m/s and 1.4° of heel (the prediction at
+  // 10 kn, 90°: 3.11 m/s upright). Her crew move for the heel she's coming to (physics.js
+  // CREW_LEAD): chasing her heel alone, they rolled her ±17° on a 2.7 s period.
+  it("on a reach in the template's breeze, her crew hiking, she sails her course at about the predicted speed, steady: never rolling more than 2° either way of her mean", async () => {
     const { LASER_AIR, REACH, WAY } = await import("./layout.js");
     const twa = REACH;
     const ship = createShip(spec);
@@ -358,14 +355,15 @@ describe("sailing her", () => {
     let s = ship.rest({ yaw: -twa });
     s.velocity = [Math.sin(twa) * WAY, 0, -Math.cos(twa) * WAY];
     const c = { sail: 1, sheet: 39.9941001 / 85, rudder: 0 };
-    let worst = 0, speed = 0, heel = 0, off = 0, n = 0;
+    let worst = 0, speed = 0, heel = 0, off = 0, n = 0, lo = Infinity, hi = -Infinity;
     for (let i = 0; i < 90 * 30; i++) {
       const d = ship.read(s, c, env);
       c.rudder = Math.max(-1, Math.min(1, 2 * wrap(twa - d.heading) + 4 * s.spin[1]));
       s = ship.step(s, c, env, 1 / 30);
       worst = Math.max(worst, Math.abs(d.heel));
-      if (i >= 60 * 30) (speed += d.speed), (heel += d.heel), (off = Math.max(off, Math.abs(wrap(twa - d.heading)))), n++;
+      if (i >= 60 * 30) (speed += d.speed), (heel += d.heel), (off = Math.max(off, Math.abs(wrap(twa - d.heading)))), (lo = Math.min(lo, d.heel)), (hi = Math.max(hi, d.heel)), n++;
     }
+    expect(hi - lo).toBeLessThan(4 * DEG);
     expect(worst).toBeLessThan(30 * DEG);
     expect(off).toBeLessThan(3 * DEG);
     expect(speed / n / 3.11231101 - 1).toBeGreaterThan(-0.15);
