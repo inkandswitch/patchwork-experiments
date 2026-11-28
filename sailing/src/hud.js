@@ -97,13 +97,16 @@ const list = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", "
 /**
  * One line naming where her stations are and what each works, for someone
  * walking her deck: "Wheel: steer, sheet, hoist · Mainsheet (cockpit): sheet,
- * hoist · Mast: hoist · Windlass: anchor". From ctx.sim.stationsOf (ids, or
- * anything truthy where she has one). Pure; "" when she has none.
+ * hoist · Mast: hoist · Windlass: anchor"; a dinghy's "Tiller: steer, sheet,
+ * hoist, sit out · Mast: hoist". From ctx.sim.stationsOf (ids, or anything
+ * truthy where she has one; `tiller` true when her helm is one). Pure; "" when
+ * she has none.
  */
 export function stationGuide(st) {
   if (!st) return "";
   const out = [];
-  if (st.helm) out.push(st.sail ? "Wheel: steer, sheet, hoist" : "Wheel: steer");
+  if (st.helm && st.tiller) out.push(st.sail ? "Tiller: steer, sheet, hoist, sit out" : "Tiller: steer, sit out");
+  else if (st.helm) out.push(st.sail ? "Wheel: steer, sheet, hoist" : "Wheel: steer");
   if (st.mainsheet && st.sail) out.push("Mainsheet (cockpit): sheet, hoist");
   if (st.sail) out.push(!st.helm && !st.mainsheet ? "Mast: hoist, sheet" : "Mast: hoist");
   if (st.winches?.length && st.jib) out.push("Winches: jib sheet, furl");

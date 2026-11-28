@@ -167,14 +167,31 @@ your body: scene/STAGE.md, "Keys"). Where pointer lock is refused, drag to look.
 | Looking at the mast or the boom | hold R raise or lower the sail |
 | At the windlass | hold F raise the anchor (it says how much chain is out) · F drop it |
 | Looking at the hatch, on the cabin top over the companionway | F slide it open / shut |
+| At a tiller (F), on a dinghy | A / D steer · Q / E haul in / ease out the sheet · hold R raise or lower the sail · W / S hike out / sit in · Space cross the boat · F leave |
+| In the water by a capsized dinghy | F at her centreboard to climb onto it (turned turtle, onto her gunwale) · W / S lean back / come in · F let go. Righted, you're back at the tiller |
 | In the water | WASD swim · F at the ladder to climb aboard |
 
 On a touchscreen nothing locks the pointer: drag to look, and the stage's
 touch pad shows the keys above by what they do (Forward, Back, Left, Right,
 Run, Jump on deck; at a station Steer to port / starboard, Haul in, Ease
-out, Halyard, Furler, Back jib / let fly, Leave). The use prompt's buttons
-are their keys: a finger held on "hold F Raise anchor" winds the chain in
-for as long as it's down (scene/HISTORY.md, TOOLS Decisions 15).
+out, Halyard, Furler, Back jib / let fly, Leave; at a tiller Hike out, Sit
+in, Cross the boat; on the board Lean back, Come in, Let go). The use
+prompt's buttons are their keys: a finger held on "hold F Raise anchor"
+winds the chain in for as long as it's down (scene/HISTORY.md, TOOLS
+Decisions 15).
+
+**Sailing a dinghy.** On a dinghy you are the ballast. At the tiller you sit
+on the windward side deck; hike out (W) as she heels and the wind rises, sit
+in (S) as it drops, and cross the boat (Space) when you tack or gybe: the
+boom comes over and so must you, your weight crossing in about a second.
+Left to leeward, or hiked out with no wind to hold you, she rolls over. Past
+65° of heel you're in the water by her board. Her mast floats and her sail
+lies on the water, so she rests on her side for a few seconds before she
+turns turtle. Swim to her board and climb onto it (F), or onto her upturned
+gunwale if she's turtled, and lean back (W) until she comes up: you scramble
+back in at the tiller. With nobody at the tiller her crew sit out by
+themselves, so a dinghy sailing on her own stays up (DESIGN.md, "A dinghy's
+sailor").
 
 **The companionway**, at the cockpit's forward end, is the way below:
 washboards in the cabin's aft end, and a hatch over them that slides forward

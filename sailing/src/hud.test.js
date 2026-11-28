@@ -145,6 +145,8 @@ describe("the HUD's model", () => {
     // nowhere else to trim: the mast
     expect(stationGuide({ sail: "rig" })).toBe("Mast: hoist, sheet");
     expect(stationGuide({ helm: "wheel" })).toBe("Wheel: steer");
+    expect(stationGuide({ helm: "tiller", tiller: true, sail: "rig", board: "board" })).toBe("Tiller: steer, sheet, hoist, sit out · Mast: hoist");
+    expect(stationGuide({ helm: "tiller", tiller: true })).toBe("Tiller: steer, sit out");
     expect(stationGuide({})).toBe("");
     expect(stationGuide(null)).toBe("");
     const aboard = (me) => hudModel({ me: { playing: true, ...me }, stations: SLOOP }).guide;
