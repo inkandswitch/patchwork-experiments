@@ -21,7 +21,8 @@
 
 import { FIT, HATCH_SPEED, HATCH_TRAVEL, LIFT, STAND, TAGS, jibFit, ladderTop, partGLB, standSpot, winchTrait } from "./ship.js";
 import { DEPTH } from "./sim.js";
-import { ANCHOR, EXIT, FLOAT, HALYARD, HELM, HOOK, JIB, LADDER, MAINSHEET, SAIL, SEA, SHIP, SLIDE, STATION, WALK, WATER_TRAIT, WEATHER, WINCH, isOpenWater } from "./traits.js";
+import { LASER_FIT, LASER_KINDS, LASER_LIFT, LASER_TAGS, laserGLB, tillerStandSpot } from "./laser.js";
+import { ANCHOR, BOARD, EXIT, FLOAT, HALYARD, HELM, HOOK, JIB, LADDER, MAINSHEET, SAIL, SEA, SHIP, SLIDE, STATION, TILLER, WALK, WATER_TRAIT, WEATHER, WINCH, isOpenWater } from "./traits.js";
 import { frameMatrix, frameOf, placeIn } from "./body.js";
 import { apply, eulerFromQuat, invert, matrixOf, mulQ, poseOfMatrix, quatFromEuler, rotateQ, headingOf } from "./frames.js";
 
@@ -70,6 +71,9 @@ export const SEA_CLIP_DEPTH = DEPTH + 1;
 
 /** The box a Sloop part's Sea keeps, centred on her, where the world offers no open water: 60 m square, SEA_CLIP_DEPTH deep. */
 export const SLOOP_CLIP = Object.freeze([60, SEA_CLIP_DEPTH, 60]);
+
+/** The box a Laser part's Sea keeps: 30 m square (she has no anchor to swing to), as deep as every Sea sailing writes. */
+export const LASER_CLIP = Object.freeze([30, SEA_CLIP_DEPTH, 30]);
 
 /** Does a doc have open water (an object with the water trait and no size)? */
 export const hasOpenWater = (d) => Object.values(d?.objects ?? {}).some(isOpenWater);
@@ -172,6 +176,12 @@ export const PIECES = Object.freeze({
   redBuoy: [{ kind: "redBuoy", name: "Red buoy", traits: { [FLOAT]: {} } }],
   greenBuoy: [{ kind: "greenBuoy", name: "Green buoy", traits: { [FLOAT]: {} } }],
   islet: [{ kind: "islet", name: "Islet" }],
+  // the Laser's (laser.js): her mast, boom and main, one piece swinging about the mast
+  laserRig: [{ kind: "laser-rig", name: "Mast and sail", traits: { [SAIL]: { raised: 1, sheet: 0.5 }, [WALK.moves]: { blocks: true } } }],
+  // her helm: whoever steers stands on her cockpit's floor forward of its head, and people come aboard there;
+  // it swings, so walk passes through it rather than baking it into her deck
+  tiller: [{ kind: "tiller", name: "Tiller", traits: { [TILLER]: { angle: 0 }, [WALK.moves]: {}, [WALK.stand]: { at: tillerStandSpot(), claim: STATION }, [WALK.spawn]: {} } }],
+  centreboard: [{ kind: "board", name: "Centreboard", traits: { [BOARD]: {}, [WALK.moves]: {} } }],
 });
 
 /** What goes aboard the sloop, each at the stand her hull has for it (ship.js STAND: her connectors). */
@@ -198,7 +208,7 @@ export const fileKey = (kind) => `sailing/${kind}@${VERSIONS[kind] ?? 1}`;
 
 /** A kind's GLB, as ctx.file makes it: its bytes, and the hint an importer would write. */
 export function makeFile(kind) {
-  const { name, bytes, bounds, triangles } = partGLB(kind);
+  const { name, bytes, bounds, triangles } = LASER_KINDS.includes(kind) ? laserGLB(kind) : partGLB(kind);
   return {
     name: `${name}.glb`,
     bytes,
@@ -258,7 +268,8 @@ export function partObject({ name, url, transform, parent = null, group = null, 
 export function objectsFor(part, place, files, newId, { group = null, locked = false, settings = null, across = FIT.winch.position[0] } = {}) {
   const [first, ...rest] = PIECES[part];
   const root = newId("o");
-  const tags = TAGS[first.kind] ? [TAGS[first.kind]] : undefined;
+  const tag = TAGS[first.kind] ?? LASER_TAGS[first.kind];
+  const tags = tag ? [tag] : undefined;
   const traitsOf = (traits) => {
     if (!traits || !settings) return traits;
     const out = {};
@@ -290,7 +301,7 @@ export function writeObjects(d, objects) {
 
 /** A part standing with its foot at `foot`, turned by `q`, in some frame: its origin is its own height above (LIFT). */
 export function standing(kind, foot, q, scale = 1) {
-  const up = rotateQ(q, [0, (LIFT[kind] ?? 0) * scale, 0]);
+  const up = rotateQ(q, [0, (LIFT[kind] ?? LASER_LIFT[kind] ?? 0) * scale, 0]);
   return { position: tidy(foot.map((v, i) => v + up[i])), rotation: tidy(eulerFromQuat(q)), scale };
 }
 
@@ -404,6 +415,58 @@ export const sloop = {
   },
 };
 
+// ─── the Laser ──────────────────────────────────────────────────────────────
+
+/** What goes aboard the Laser, each at its place on her hull (laser.js LASER_FIT): her rig, her tiller and her centreboard. */
+export const LASER_ABOARD = Object.freeze([
+  ["laserRig", LASER_FIT.rig],
+  ["tiller", LASER_FIT.tiller],
+  ["centreboard", LASER_FIT.board],
+]);
+
+/**
+ * The Laser's objects: her hull, a ship by its trait (her rig's contract says
+ * the rest), and her rig, tiller and centreboard under it where her contract
+ * puts them. No mainsheet, winch, windlass or ladder: her helm is her tiller,
+ * whose station works her sheet too.
+ * @param {{ position: number[], yaw: number }} where  world: her waterline under `position`, her bow turned by `yaw`
+ * @param {object} files  every kind she's made of, filed (laserFiles)
+ * @param {(prefix: string) => string} newId
+ * @param {object} [ship]  her sailing.ship trait ({} at rest; the template gives her way)
+ * @param {{ settings?: { [traitKey]: object } }} [o]  her stations' settings over the parts' own
+ */
+export function laserObjects({ position, yaw }, files, newId, ship = {}, { settings = null } = {}) {
+  const hull = newId("o");
+  const out = [[hull, partObject({ name: "Laser", ...files["laser-hull"], transform: { position: [position[0], 0, position[2]], rotation: [0, yaw, 0] }, traits: { [SHIP]: ship, [WALK.support]: {} } })]];
+  for (const [p, fit] of LASER_ABOARD) out.push(...objectsFor(p, { parent: hull, transform: { position: [...fit.position], rotation: [...fit.rotation], scale: 1 } }, files, newId, { settings }));
+  return out;
+}
+
+/** Every kind the Laser is made of, filed: her hull and what goes aboard. */
+export async function laserFiles(ctx) {
+  return { "laser-hull": await fileFor(ctx, "laser-hull"), ...(await filesFor(ctx, LASER_ABOARD.map(([p]) => p))) };
+}
+
+/**
+ * The Laser as a part: on the water where she's put (at the scene's root),
+ * her bow the way the bin faced her, at rest with her sail up and her board
+ * down. A scene with no open water gets a Sea and the weather with her, the
+ * Sea keeping a 30 m box centred on her where its world offers no open water
+ * (LASER_CLIP).
+ */
+export const laser = {
+  async create(ctx, at) {
+    const files = await laserFiles(ctx);
+    const world = matrixOf(at.world);
+    const objects = laserObjects({ position: [world[12], 0, world[14]], yaw: headingOf(world) }, files, ctx.newId);
+    ctx.change((d) => {
+      bringSea(d, ctx.newId, { clip: LASER_CLIP, position: [world[12], 0, world[14]], yaw: headingOf(world) });
+      writeObjects(d, objects);
+    });
+    return objects[0][0];
+  },
+};
+
 /**
  * A Sea as a part: waves on the scene's open water, or open water with waves
  * on it at the origin's height whatever it was dropped on; and the weather
@@ -429,3 +492,5 @@ export const companionway = part("companionway");
 export const redBuoy = part("redBuoy");
 export const greenBuoy = part("greenBuoy");
 export const islet = part("islet");
+export const tiller = part("tiller");
+export const centreboard = part("centreboard");

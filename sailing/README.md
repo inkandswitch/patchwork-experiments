@@ -1,7 +1,8 @@
 # sailing
 
 A sea you can crew a ship on together, as a kind of scene: open water with
-wind and waves, a 12 m sloop that floats and sails by the forces on it, and
+wind and waves, a 12 m sloop and a Laser dinghy that float and sail by the
+forces on them, and
 first-person play where everyone in the scene walks her deck, takes the
 helm, trims the sail, works the windlass, falls overboard and climbs back up
 the ladder. The sea and the ships run on the scene's world clock (scene
@@ -9,7 +10,7 @@ NATIVE.md, "Native services"): one view computes it, everyone else sees the same
 back smoothly, and takes over if that view goes. Anyone may pause the world
 (the clock chip); nobody present, no time passes.
 
-It is two scene extensions, two templates and parts for the scene tool (see
+It is two scene extensions, three templates and parts for the scene tool (see
 [../scene/STAGE.md](../scene/STAGE.md)), not a tool of its own. How it's
 built, and the conventions its modules share, are in [DESIGN.md](DESIGN.md).
 
@@ -68,6 +69,32 @@ built, and the conventions its modules share, are in [DESIGN.md](DESIGN.md).
   - **Float** on anything that should bob where it's moored.
 
   A ship sails only at the scene's root, and only on a scene with a sea.
+
+## A Laser
+
+- **From the template.** In an empty scene, pick **Laser at sea**: a Laser
+  (ILCA 7) under way on a reach in a 10-knot breeze (5 m/s) from the
+  north-east, past the same buoys and islet as Ship at sea, people starting
+  off her quarter, close in. Click her (or press Enter) to come aboard: you
+  come aboard where her helmsman stands, in her cockpit forward of the
+  tiller.
+- **From the parts bin.** Drag **Laser** onto the view and she's on the
+  water where you dropped her, rigged, her bow away from you (and the
+  scene gets a Sea, a 30 m box of it, and a breeze if it had no open water).
+  She is four pieces: her hull, her mast and sail (one piece, swinging about
+  the mast), her tiller with its rudder, and her centreboard. Her tiller is
+  her one station: her sheet is worked from it, so she has no mainsheet,
+  jib, winch, windlass, anchor, ladder or companionway. **Tiller** and
+  **Centreboard** are parts on their own too, to drag onto any hull (on a
+  Laser each snaps to its place: her rudder stock, her trunk).
+- **What she sails by.** Her rig carries naval's Laser fixture as its
+  contract (`src/laser-rig.js`, all of it but its prediction), restated in
+  her own frame and naming her hull, so it is taken on her hull and on no
+  other: 160 kg with her sailor, her daggerboard and kick-up rudder, her
+  resistance and planing, her one main and her sailor hiking to windward
+  are the fixture's, and she floats on the canoe body it describes, which
+  is the hull drawn. Her cockpit, tiller and extension aren't in the
+  contract: they are drawn at a Laser's size (DESIGN.md, "The Laser").
 
 ## Sailing a hull from another tool
 
@@ -140,6 +167,8 @@ writes them from their descriptions (`src/index.js`).
 | trait `sailing.sail` | `{ raised: 1, sheet: 0.5 }` on the main's object (attached under a ship): hoisted 0..1, sheet 0 in .. 1 out |
 | trait `sailing.jib` | `{ sheet: 0.5, held: null, furl: 0 }` on the jib's object: sheet 0 in .. 1 out; `held` `null` (tends itself), `"port"` or `"starboard"` (made fast there); furled 0 out .. 1 rolled away |
 | trait `sailing.anchor` | `{ down: true, rode: 0 }` on the windlass: the anchor down or up, metres of rode out |
+| trait `sailing.tiller` | `{ angle: 0 }` on a ship's tiller (attached under her): where it was left, −1..1, + turning her bow to starboard. Its origin is on her rudder stock at the tiller's height; it turns about its own Y, the tiller reaching forward along its −Z and the blade aft of the stock |
+| trait `sailing.board` | `{}` on a dinghy's centreboard or daggerboard (attached under her): its origin the board's root where it leaves her bottom, the board reaching down its −Y |
 | part `sailing.sloop` | looked up by id (`registry("scene:part").load("sailing.sloop")`, module `default` or itself): `create(ctx, at)` (scene EDITOR.md, "Parts") puts the rigged 12 m sloop at `at.world`'s x and z, on y = 0 and turned by its heading, her pieces with these traits as made, and a Sea and the weather where the doc has no open water; it returns her hull's id. Terrain's templates moor her this way, writing `sailing.sail.raised`, `sailing.jib.furl` and `sailing.anchor` on what is attached under her |
 | GLB extras `ship` | on a hull GLB's glTF scene, what sailing takes her frame and size from (any field may be missing): `{ forward?: [x, y, z], up?: [x, y, z], origin?: [x, y, z], length?, beam?, draft?, freeboard?, displacement? }`: her bow's and up's directions and her middle on her waterline, in the model's frame; metres; kilograms. camber's hulls and her own say it |
 | GLB extras `sail` | on a sail's GLB (the rig's, the jib's): `{ plan?: { tack: [x, y, z], luff, foot, area }, at?: { position, rotation }, cloth? }`: the lumped sail the physics flies (metres, m²), where the rig's model is fitted on the mast, and the cloth `src/cloth.js` draws. naval's rigs write `plan` |

@@ -10,6 +10,7 @@ import { SLOOP } from "./hull-model.js";
 import { emptyScene, fakeDrop } from "./test/fakes.js";
 
 const fakeScene = (doc, o) => fakeDrop(doc, o);
+const near = (a, b) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i], 9));
 /** The islet's mesh as it is drawn (every primitive: the rock and the lighthouse). */
 const ISLET_MESH = partMeshes("islet").flatMap((m) => m.primitives);
 
@@ -193,6 +194,50 @@ describe("the Ship at anchor template", () => {
     expect(along).toBeGreaterThan(70);
     expect(Math.hypot(islet[0], islet[2])).toBeLessThan(90);
     expect(calls.notices.at(-1).text).toMatch(/at anchor/);
+  });
+});
+
+describe("the Laser at sea template", () => {
+  it("lays out the Laser under way on a reach in her breeze, her Sea's box covering her start and the landmarks, and a home view off her quarter, at her size", async () => {
+    const { laserAtSea } = await import("./template.js");
+    const { LASER_AIR, LASER_QUARTER } = await import("./layout.js");
+    const { LASER } = await import("./laser.js");
+    const doc = emptyScene();
+    const { ctx, calls } = fakeScene(doc);
+    await laserAtSea.create(ctx);
+    // a breeze she sails flat in with her sailor hiking, short of planing (layout.js LASER_AIR)
+    expect(doc.traits.weather).toMatchObject({ wind: LASER_AIR.speed, from: LASER_AIR.from });
+    expect(LASER_AIR.speed).toBeGreaterThanOrEqual(4);
+    expect(LASER_AIR.speed).toBeLessThanOrEqual(5.5);
+    const by = (name) => Object.values(doc.objects).find((o) => o.name === name);
+    const hull = by("Laser");
+    const yaw = hull.transform.rotation[1];
+    expect(yaw).toBeCloseTo(headTo(LASER_AIR.from) + REACH);
+    const bow = turn([0, 0, -1], yaw);
+    near(hull.traits["sailing.ship"].motion.velocity, bow.map((v) => v * WAY));
+    expect(own(by("Mast and sail").traits)).toEqual({ "sailing.sail": { raised: 1, sheet: 0.5 } });
+    expect(own(by("Tiller").traits)).toEqual({ "sailing.tiller": { angle: 0 } });
+    expect(own(by("Centreboard").traits)).toEqual({ "sailing.board": {} });
+    // her parts and the landmarks, nothing of the sloop's
+    expect(Object.keys(doc.assets).sort()).toEqual(["sailing/board@1", "sailing/greenBuoy@1", "sailing/islet@2", "sailing/laser-hull@1", "sailing/laser-rig@1", "sailing/redBuoy@1", "sailing/tiller@1"]);
+    // the Sea keeps the box her layout covers (seaClip at her length)
+    const want = seaClip({ yaw: headTo(LASER_AIR.from), loa: LASER.loa });
+    expect(doc.objects[doc.order[0]]).toMatchObject({ name: "Sea", transform: { position: want.position }, traits: { water: { clip: want.clip } } });
+    // off her starboard quarter, close enough to see her (her mast is 6 m)
+    const { position, target } = doc.view.start.home;
+    near(position, turn(LASER_QUARTER.position, yaw));
+    near(target, turn(LASER_QUARTER.target, yaw));
+    const d = Math.hypot(position[0] - target[0], position[1] - target[1], position[2] - target[2]);
+    expect(d).toBeGreaterThan(6);
+    expect(d).toBeLessThan(12);
+    expect(position[0] * bow[0] + position[2] * bow[2]).toBeLessThan(-3);
+    expect(calls.notices.at(-1).text).toMatch(/come aboard/);
+    const { objects, traits, view } = doc;
+    expect(JSON.parse(JSON.stringify({ objects, traits, view }))).toEqual({ objects, traits, view });
+  });
+
+  it("the Laser has no anchor to lay her out at", async () => {
+    await expect(layOutShip(fakeScene(emptyScene()).ctx, { boat: "laser", anchored: true })).rejects.toThrow(/no anchor/);
   });
 });
 

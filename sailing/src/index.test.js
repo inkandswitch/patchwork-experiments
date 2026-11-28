@@ -8,16 +8,17 @@ import { plugins } from "./index.js";
 import { emptyScene, fakeWorld } from "./test/fakes.js";
 
 const byId = (id) => plugins.find((p) => p.id === id);
-const TRAITS = ["sailing.ship", "sailing.helm", "sailing.sail", "sailing.jib", "sailing.winch", "sailing.anchor", "sailing.mainsheet", "sailing.hook", "sailing.ladder", "sailing.float"];
+const TRAITS = ["sailing.ship", "sailing.helm", "sailing.tiller", "sailing.sail", "sailing.jib", "sailing.winch", "sailing.anchor", "sailing.mainsheet", "sailing.board", "sailing.hook", "sailing.ladder", "sailing.float"];
 
 describe("sailing's plugins", () => {
-  it("are two scene extensions (the sea, the ships), parts for the bin and two templates, and nothing else: the weather is the weather package's", () => {
+  it("are two scene extensions (the sea, the ships), parts for the bin and three templates, and nothing else: the weather is the weather package's", () => {
     expect(plugins.map((p) => [p.type, p.id])).toEqual([
       ["scene:extension", "sailing.sea"],
       ["scene:extension", "sailing"],
-      ...["sea", "sloop", "mast", "wheel", "windlass", "ladder", "mainsheet", "winches", "companionway", "redBuoy", "greenBuoy", "islet"].map((id) => ["scene:part", `sailing.${id}`]),
+      ...["sea", "sloop", "mast", "wheel", "windlass", "ladder", "mainsheet", "winches", "companionway", "laser", "tiller", "centreboard", "redBuoy", "greenBuoy", "islet"].map((id) => ["scene:part", `sailing.${id}`]),
       ["scene:template", "ship-at-sea"],
       ["scene:template", "ship-at-anchor"],
+      ["scene:template", "laser-at-sea"],
     ]);
   });
 
@@ -47,6 +48,9 @@ describe("sailing's plugins", () => {
     expect(byId("sailing.winches").tags).toEqual(["sailing.winch"]);
     expect(byId("sailing.companionway").tags).toEqual(["sailing.companionway"]);
     expect(byId("sailing.companionway").traits).toEqual(["traversal.exit", "joints.slide"]);
+    expect(byId("sailing.tiller").tags).toEqual(["sailing.tiller"]);
+    expect(byId("sailing.centreboard").tags).toEqual(["sailing.board"]);
+    expect(byId("sailing.laser").traits).toEqual(["sailing.ship", "water", "sailing.sea", "weather"]);
     // the Sea and the Sloop bring the weather package's trait, by its key: data, not an import
     expect(byId("sailing.sloop").traits).toEqual(["sailing.ship", "water", "sailing.sea", "weather"]);
     expect(plugins.find((p) => p.type === "scene:part" && p.id === "sailing.sea").traits).toEqual(["water", "sailing.sea", "weather"]);
@@ -83,6 +87,10 @@ describe("sailing's plugins", () => {
     expect(all.map(([k]) => k)).not.toContain("weather");
     const fields = (k) => Object.fromEntries(d[k].fields.map((f) => [f.key, f]));
     expect(fields("sailing.helm").angle).toMatchObject({ kind: "number", default: 0, min: -1, max: 1 });
+    expect(fields("sailing.tiller").angle).toMatchObject({ kind: "number", default: 0, min: -1, max: 1 });
+    // the centreboard is a station with nothing to set
+    expect(d["sailing.board"]).toMatchObject({ name: "Centreboard", on: "object" });
+    expect(d["sailing.board"].fields).toBeUndefined();
     expect(fields("sailing.sail").raised.default).toBe(1);
     expect(fields("sailing.sail").sheet.default).toBe(0.5);
     expect(fields("sailing.anchor").down).toMatchObject({ kind: "boolean", default: true });

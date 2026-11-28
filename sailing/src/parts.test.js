@@ -3,9 +3,10 @@
 // squared to the ship it's put on, and one file per kind per scene.
 import { describe, it, expect, afterEach } from "vitest";
 import * as parts from "./parts.js";
-import { PIECES, fileKey, placement } from "./parts.js";
+import { LASER_CLIP, PIECES, fileKey, placement } from "./parts.js";
+import { LASER_FIT, LASER_LIFT, LASER_STAND, LASER_TAGS, tillerStandSpot } from "./laser.js";
 import { FIT, LIFT, STAND, TAGS, jibDrawing, winchTrait } from "./ship.js";
-import { ANCHOR, FLOAT, HELM, HOOK, JIB, LADDER, SAIL, SEA, SHIP, WEATHER, WINCH, partsOf } from "./traits.js";
+import { ANCHOR, BOARD, FLOAT, HELM, HOOK, JIB, LADDER, SAIL, SEA, SHIP, TILLER, WEATHER, WINCH, partsOf } from "./traits.js";
 import { placeIn } from "./body.js";
 import { apply } from "./frames.js";
 import { DEPTH, createSim } from "./sim.js";
@@ -423,3 +424,72 @@ describe("the ship finds what's aboard her anywhere under her", () => {
   });
 });
 
+
+describe("the Laser", () => {
+  it("puts her whole on the water, at the root, bow away from the viewer: her rig, tiller and centreboard under her, each where her contract puts it, with the traits that make them work", async () => {
+    const doc = emptyScene();
+    const { ctx } = fakeDrop(doc);
+    const id = await parts.laser.create(ctx, { parent: null, transform: { position: [10, 0.3, -4], rotation: [0, 0.8, 0], scale: 1 }, world: { position: [10, 0.3, -4], rotation: [0, 0.8, 0], scale: 1 } });
+    const hull = doc.objects[id];
+    expect(hull).toMatchObject({ name: "Laser", parent: null, transform: { position: [10, 0, -4], rotation: [0, 0.8, 0], scale: 1 } });
+    expect(hull.traits).toEqual({ [SHIP]: {}, "walk.support": {} });
+    expect(hull.sourceUrl).toBe(doc.assets[fileKey("laser-hull")].url);
+    const by = Object.fromEntries(Object.values(doc.objects).filter((o) => o.parent === id).map((o) => [o.name, o]));
+    expect(Object.keys(by).sort()).toEqual(["Centreboard", "Mast and sail", "Tiller"]);
+    expect(by["Mast and sail"].traits).toEqual({ [SAIL]: { raised: 1, sheet: 0.5 }, "walk.moves": { blocks: true } });
+    expect(by.Tiller.traits).toEqual({ [TILLER]: { angle: 0 }, "walk.moves": {}, "walk.stand": { at: tillerStandSpot(), claim: "station" }, "walk.spawn": {} });
+    expect(by.Centreboard.traits).toEqual({ [BOARD]: {}, "walk.moves": {} });
+    expect(by["Mast and sail"].transform).toEqual({ position: [...LASER_FIT.rig.position], rotation: [0, 0, 0], scale: 1 });
+    expect(by.Tiller.transform).toEqual({ position: [...LASER_FIT.tiller.position], rotation: [0, 0, 0], scale: 1 });
+    expect(by.Centreboard.transform).toEqual({ position: [...LASER_FIT.board.position], rotation: [0, 0, 0], scale: 1 });
+    expect(by.Tiller.tags).toEqual(["sailing.tiller"]);
+    expect(by.Centreboard.tags).toEqual(["sailing.board"]);
+    for (const [name, kind] of [["Mast and sail", "laser-rig"], ["Tiller", "tiller"], ["Centreboard", "board"]]) expect(by[name].sourceUrl).toBe(doc.assets[fileKey(kind)].url);
+    // her helm is her tiller, her sail her rig, her board her board; no mainsheet, jib, winch, windlass, ladder or anchor
+    const p = partsOf(fakeWorld(doc).scene(), id);
+    expect(p).toMatchObject({ helm: ids(doc, "Tiller"), tiller: true, sail: ids(doc, "Mast and sail"), board: ids(doc, "Centreboard"), anchor: null, mainsheet: null, jib: null, ladder: null, hook: null, winches: [] });
+    expect(Object.keys(doc.assets).sort()).toEqual(["sailing/board@1", "sailing/laser-hull@1", "sailing/laser-rig@1", "sailing/tiller@1"]);
+  });
+
+  it("brings a Sea (a 30 m box centred on her) and the weather when the scene has no open water, and leaves open water that's there alone", async () => {
+    const doc = emptyScene();
+    const { ctx } = fakeDrop(doc);
+    await parts.laser.create(ctx, { parent: null, transform: {}, world: { position: [3, 0, 2], rotation: [0, 0.5, 0], scale: 1 } });
+    expect(doc.traits[WEATHER]).toMatchObject({ wind: 7, from: 45 });
+    const sea = doc.objects[doc.order[0]];
+    expect(sea.traits).toEqual({ water: { clip: [30, 11, 30] }, [SEA]: { seed: doc.traits[WEATHER].seed, scale: 1 } });
+    expect(LASER_CLIP).toEqual([30, DEPTH + 1, 30]);
+    expect(sea.transform.position).toEqual([3, 0, 2]);
+    expect(sea.transform.rotation[1]).toBeCloseTo(0.5, 12);
+    const other = emptyScene();
+    other.objects.w = { name: "Water", parent: null, transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: 1 }, traits: { water: {} } };
+    other.order.push("w");
+    await parts.laser.create(fakeDrop(other).ctx, { parent: null, transform: {}, world: {} });
+    expect(Object.values(other.objects).filter((o) => o.traits?.water)).toHaveLength(1);
+    expect(other.traits[WEATHER]).toBeUndefined();
+  });
+
+  it("her tiller and centreboard on their own: put on nothing, where the bin said; put on any ship, squared to her and stood on her deck at their own height (the board's root under it)", async () => {
+    for (const [name, kind, trait, lift] of [["tiller", "tiller", TILLER, LASER_LIFT.tiller], ["centreboard", "board", BOARD, LASER_LIFT.board]]) {
+      const loose = emptyScene();
+      const id0 = await parts[name].create(fakeDrop(loose).ctx, { parent: null, transform: { position: [1, 0, 2], rotation: [0, 0.5, 0], scale: 1 } });
+      expect(loose.objects[id0].transform).toEqual({ position: [1, 0, 2], rotation: [0, 0.5, 0], scale: 1 });
+      expect(Object.keys(loose.objects[id0].traits)).toContain(trait);
+      expect(loose.objects[id0].tags).toEqual([LASER_TAGS[kind]]);
+      // on a hull modelled bow +X: squared to her, its foot where it was put, its origin `lift` up her up
+      const doc = withHull({ frame: { rotation: [0, -Math.PI / 2, 0] } });
+      const { ctx } = fakeDrop(doc);
+      const id = await parts[name].create(ctx, { parent: "hull", transform: { position: [-1.5, 0.3, 0], rotation: [0.1, 0.2, 0], scale: 1 } });
+      near(bowIn(doc, id, "hull"), [1, 0, 0]);
+      near(inFrame(doc, id, "hull"), [-1.5, 0.3 + lift, 0]);
+      // and a hull made a ship by hand is walked once she's fitted out
+      expect(doc.objects.hull.traits["walk.support"]).toEqual({});
+    }
+    // at her own stands, they go where her part puts them
+    near(LASER_STAND.tiller.map((v, i) => v + (i === 1 ? LASER_LIFT.tiller : 0)), [...LASER_FIT.tiller.position]);
+    near(LASER_STAND.centreboard.map((v, i) => v + (i === 1 ? LASER_LIFT.board : 0)), [...LASER_FIT.board.position]);
+  });
+});
+
+/** The id of the doc's object with this name. */
+const ids = (doc, name) => Object.keys(doc.objects).find((k) => doc.objects[k].name === name);

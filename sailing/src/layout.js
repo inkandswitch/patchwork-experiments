@@ -10,8 +10,9 @@
 // Everything here takes what it needs ({ file or repo, change, newId }),
 // which a template's context has.
 
-import { PIECES, SEA_CLIP_DEPTH, WIND, bringSea, objectsFor, sloopFiles, sloopObjects, writeObjects, fileFor, partObject } from "./parts.js";
+import { PIECES, SEA_CLIP_DEPTH, WIND, bringSea, laserFiles, laserObjects, objectsFor, sloopFiles, sloopObjects, writeObjects, fileFor, partObject } from "./parts.js";
 import { ISLET_REACH } from "./ship.js";
+import { LASER } from "./laser.js";
 import { ANCHOR, JIB, QUARTER, RODE, SAIL, SEA, SHIP, WEATHER } from "./traits.js";
 import { SLOOP } from "./hull-model.js";
 import { DEPTH } from "./sim.js";
@@ -69,6 +70,25 @@ const ANCHORAGE = [
  * and falls off by herself in about a minute.
  */
 export const ANCHORAGE_AIR = Object.freeze({ speed: 6.5, from: 45 });
+
+/**
+ * The Laser's breeze (speed m/s, from degrees): 5 m/s, about 10 kn, the top
+ * of Beaufort 3. On a reach her one hiking sailor holds her flat in it and she
+ * sails at displacement speed, short of planing (the contract's prediction at
+ * 10 kn true, 90°: 3.1 m/s upright; at 12 kn she is already planing at 4.6
+ * m/s and heeled to her limit by 14 kn), so she can be sailed by someone
+ * learning her, and gusts take her toward planing rather than over.
+ */
+export const LASER_AIR = Object.freeze({ speed: 5, from: 45 });
+
+/** Off the Laser's starboard quarter, in her frame: the Laser at sea's home view, the sloop's QUARTER brought in to her size (her mast is 6 m, the sloop's 15). */
+export const LASER_QUARTER = Object.freeze({ position: Object.freeze([5, 2.8, 7]), target: Object.freeze([0, 1.6, 0]) });
+
+/** What layOutShip puts on the water: her files, her objects, her length (for the Sea's clip) and the view off her quarter. */
+const BOATS = Object.freeze({
+  sloop: { files: sloopFiles, objects: sloopObjects, loa: SLOOP.length, quarter: QUARTER },
+  laser: { files: laserFiles, objects: laserObjects, loa: LASER.loa, quarter: LASER_QUARTER },
+});
 
 /** Her stations at anchor: the main down, the jib rolled away, the anchor down with its rode out. */
 export const AT_ANCHOR = Object.freeze({ [SAIL]: Object.freeze({ raised: 0 }), [JIB]: Object.freeze({ furl: 1 }), [ANCHOR]: Object.freeze({ down: true, rode: RODE }) });
@@ -132,33 +152,39 @@ export function seaClip({ anchored = false, at = [0, 0, 0], yaw = 0, loa = SLOOP
  * `anchored`: lying at anchor instead, head to wind, still, her sail down
  * and her anchor down (AT_ANCHOR), off the islet (ANCHORAGE). Raising the
  * sail and weighing the anchor gets her under way as ever.
+ *
+ * `boat`: "sloop", or "laser" for the Laser part's dinghy (under way only:
+ * she has no anchor), the view off her quarter brought in to her size.
  * @param {{ file?, repo?, change, newId }} ctx
- * @param {{ wind?: { speed, from }, seed?: number, at?: number[], anchored?: boolean }} [opts]
+ * @param {{ wind?: { speed, from }, seed?: number, at?: number[], anchored?: boolean, boat?: "sloop" | "laser" }} [opts]
  * @returns {Promise<string>} the hull's id
  */
-export async function layOutShip(ctx, { wind = WIND, seed = Math.floor(Math.random() * 1e9), at = [0, 0, 0], anchored = false } = {}) {
+export async function layOutShip(ctx, { wind = WIND, seed = Math.floor(Math.random() * 1e9), at = [0, 0, 0], anchored = false, boat = "sloop" } = {}) {
+  const b = BOATS[boat];
+  if (!b) throw new Error(`layOutShip: no boat "${boat}"`);
+  if (anchored && boat !== "sloop") throw new Error(`layOutShip: the ${boat} has no anchor`);
   // the landmarks lie upwind, in the wind's frame; she sails across it (or lies head to it)
   const yaw = headTo(wind.from);
   const course = anchored ? yaw : yaw + REACH;
   const ahead = [-Math.sin(course), 0, -Math.cos(course)];
   const landmarks = anchored ? ANCHORAGE : LANDMARKS;
-  const files = await sloopFiles(ctx);
+  const files = await b.files(ctx);
   for (const l of landmarks) for (const p of PIECES[l.part]) files[p.kind] ??= await fileFor(ctx, p.kind);
 
   const ship = anchored
-    ? sloopObjects({ position: at, yaw: course }, files, ctx.newId, {}, { settings: AT_ANCHOR })
-    : sloopObjects({ position: at, yaw: course }, files, ctx.newId, { motion: { velocity: ahead.map((v) => v * WAY), spin: [0, 0, 0] } });
+    ? b.objects({ position: at, yaw: course }, files, ctx.newId, {}, { settings: AT_ANCHOR })
+    : b.objects({ position: at, yaw: course }, files, ctx.newId, { motion: { velocity: ahead.map((v) => v * WAY), spin: [0, 0, 0] } });
   const group = ctx.newId("g");
   const marks = landmarks.flatMap((l) =>
     objectsFor(l.part, { parent: null, transform: { position: turn(l.at, yaw, at), rotation: [0, yaw + (l.yaw ?? 0), 0] } }, files, ctx.newId, { group, locked: true }),
   );
-  const sea = seaClip({ anchored, at, yaw });
+  const sea = seaClip({ anchored, at, yaw, loa: b.loa });
   ctx.change((d) => {
     bringSea(d, ctx.newId, { wind, seed, clip: sea.clip, position: sea.position, yaw: sea.yaw });
     // people start off her quarter, in Look (no body named: the stage's orbit
     // camera, not the editor), where a click on her comes aboard (crew.js: an
     // untouched camera follows her quarter wherever she has sailed to)
-    d.view.start = { home: { position: turn(QUARTER.position, course, at), target: turn(QUARTER.target, course, at) } };
+    d.view.start = { home: { position: turn(b.quarter.position, course, at), target: turn(b.quarter.target, course, at) } };
     writeObjects(d, ship);
     d.objects[group] = { kind: "group", name: "Landmarks", group: null, visible: true, opacity: 1 };
     d.order.push(group);
