@@ -245,12 +245,12 @@ describe("driving a view with the granular tools", () => {
     }
   }
 
-  async function mount(renderImpl = counter) {
+  async function mount(renderImpl = counter, owner = null) {
     const repo = fakeRepo()
     const url = repo.seedPackage("automerge:package")
     const out = await viewMount.execute(
       { url },
-      { repo, importModule: async () => makeModule((h, e) => renderImpl(live(h), e)) }
+      { repo, session: { url: owner }, importModule: async () => makeModule((h, e) => renderImpl(live(h), e)) }
     )
     const mountId = out.facts.mountId
     return { mountId, out, repo }
@@ -338,6 +338,19 @@ describe("driving a view with the granular tools", () => {
     await expect(viewInspect.execute({ mountId: ids[0] }, {})).rejects.toThrow(/No mount/)
     const newest = await viewInspect.execute({ mountId: ids.at(-1) }, {})
     expect(newest).toContain("count: 0")
+  })
+
+  it("isolates mounting, inspecting, interacting and closing by session", async () => {
+    const a = { session: { url: "session-a" } }
+    const b = { session: { url: "session-b" } }
+    const { mountId } = await mount(counter, a.session.url)
+    for (let i = 0; i < 5; i++) await mount(counter, b.session.url)
+    await expect(viewInspect.execute({ mountId }, b)).rejects.toThrow(/No mount/)
+    await expect(viewInteract.execute({ mountId }, b)).rejects.toThrow(/No mount/)
+    expect(await viewUnmount.execute({ mountId }, b)).toContain("Nothing to close")
+    await viewInteract.execute({ mountId, action: "click" }, a)
+    expect(await viewInspect.execute({ mountId }, a)).toContain("count: 1")
+    expect(await viewUnmount.execute({ mountId }, a)).toMatch(/Cleanup ran/)
   })
 
   it("needs to be told what to open", async () => {

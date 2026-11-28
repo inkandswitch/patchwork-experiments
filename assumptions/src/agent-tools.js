@@ -515,25 +515,30 @@ function scanAndSave(handle, ctx, folderUrl) {
   return checkFolder(handle, ctx.repo, { folderUrl, signal: ctx?.signal ?? null, message: (scan) => message(ctx, scan ? `check: scanned ${scan.read} document${scan.read === 1 ? "" : "s"}, reused ${scan.reused}` : "check") })
 }
 
+/** The action a person runs on a register. A worker calls the same function with its session attribution. */
+export async function checkRegister(handle, repo, options = {}) {
+  const folderUrl = options.folderUrl || handle.doc().scope
+  const { scan, stopped, runs } = await checkFolder(handle, repo, { ...options, folderUrl })
+  if (stopped) return "The check was stopped before it finished; nothing was saved, and the last check stands."
+  if (!scan) handle.change((d) => void settle(d, headsOf(handle)), { message: options.message ?? "check" })
+  const doc = handle.doc()
+  const evaluation = evaluate(doc)
+  const extra = scanProblems(doc, evaluation)
+  const text = checkText(doc, evaluation, extra, {
+    constants: constantsIn(doc.scan, doc.entries),
+    drift: driftIn(doc.scan, doc.entries),
+    exports: exportsIn(doc.scan),
+    pinned: pinnedUrl(handle),
+    heads: headsOf(handle),
+    runs,
+  })
+  return folderUrl ? text : `${text}\n\nThis register has no scope folder, so nothing was scanned; pass \`folder\`.`
+}
+
 export const check = {
   async execute(input, ctx) {
     const handle = await openRegister(ctx, input.register)
-    const folderUrl = input.folder || handle.doc().scope
-    const { scan, stopped, runs } = await scanAndSave(handle, ctx, folderUrl)
-    if (stopped) return "The check was stopped before it finished; nothing was saved, and the last check stands."
-    if (!scan) handle.change((d) => void settle(d, headsOf(handle)), { message: message(ctx, "check") })
-    const doc = handle.doc()
-    const evaluation = evaluate(doc)
-    const extra = scanProblems(doc, evaluation)
-    const text = checkText(doc, evaluation, extra, {
-      constants: constantsIn(doc.scan, doc.entries),
-      drift: driftIn(doc.scan, doc.entries),
-      exports: exportsIn(doc.scan),
-      pinned: pinnedUrl(handle),
-      heads: headsOf(handle),
-      runs,
-    })
-    return folderUrl ? text : `${text}\n\nThis register has no scope folder, so nothing was scanned; pass \`folder\`.`
+    return checkRegister(handle, ctx.repo, { folderUrl: input.folder, signal: ctx.signal, message: message(ctx, "check") })
   },
   summarize(input, output) {
     return `check register · ${String(output ?? "").split("\n")[0].split(" · ").slice(2, 4).join(" · ")}`

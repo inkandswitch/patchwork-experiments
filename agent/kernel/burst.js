@@ -37,6 +37,7 @@
  *     grow.
  */
 
+import { maintainSessionFolder } from "../session/folders.js"
 import { STOP, stopOf, stoppedFromOutside } from "../session/status.js"
 import { settleDebris, markReconnecting } from "../session/recovery.js"
 import { makeTurn, noticeBlock } from "../session/blocks.js"
@@ -281,6 +282,7 @@ export async function runBurst(ctx, opts) {
     const base = { events: recordingEvents(), ...(opts.context ?? {}), repo }
     const fullCtx = fullContext(base, guarded, { record })
     const built = await prepareRun(store.doc(), { ctx: base, store: guarded, fullCtx, builtins: opts.builtins ?? [], plugins: opts.plugins ?? (async () => []), buildToolset: opts.buildToolset ?? null })
+    if (!store.doc().scope && base.rootFolderUrl) await maintainSessionFolder(repo, guarded, base.rootFolderUrl)
     const provider = await opts.getProvider()
     let modelInfo = null
     if (opts.getModelInfo) {

@@ -240,7 +240,11 @@ describe("a worker step calling a package's tool declared for a worker", () => {
     plan.change((d) => {
       d.steps[0].sessionUrl = store.url
     })
-    const provider = makeMock([[{ type: "call", id: "c1", name: "assumptions_set", input: { register: "automerge:r" } }], [{ type: "text", delta: "done" }]])
+    const provider = makeMock([
+      [{ type: "call", id: "lookup", name: "registry_list", input: { query: "assumptions_set" } }],
+      [{ type: "call", id: "c1", name: "assumptions_set", input: { register: "automerge:r" } }],
+      [{ type: "text", delta: "done" }],
+    ])
     const burst = burstRunner({
       store,
       runnerUrl: "burst",
@@ -249,7 +253,7 @@ describe("a worker step calling a package's tool declared for a worker", () => {
       getProvider: async () => provider,
     })
     expect((await burst.tick()).outcome).toBe("idle")
-    expect(provider.requests[0].tools.map((t) => t.id ?? t.name)).toContain("assumptions_set")
+    expect(provider.requests[1].tools.map((t) => t.id ?? t.name)).toContain("assumptions_set")
     expect(findCall(store.doc(), "c1").block.where).toBe("worker")
     expect(ran).toEqual(["burst"])
     expect(store.doc().turns.at(-1).blocks[0].text).toBe("done")

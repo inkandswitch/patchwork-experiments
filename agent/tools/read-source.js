@@ -121,6 +121,58 @@ export function pdfWithoutText(doc, url, name, mine) {
   return { text: `${lead}. The PDF itself is attached to this result, in case you can read page images; otherwise open it in Patchwork.`, file: { url, name: doc.name ?? "document.pdf", mimeType: "application/pdf" } }
 }
 
+/** Page or search an already opened source, preserving its pinned handle. */
+export async function readSourceHandle(handle, input) {
+  const doc = handle.doc()
+  const url = handle.url
+  const name = titleOf(doc)
+  let text = readable(doc)
+  let marks = Array.isArray(doc.marks) ? doc.marks : []
+  if (text == null) {
+    // What was kept with no text beside it: read it as what it is (documents/files.js).
+    const kind = fileKind(doc)
+    if (kind?.kind === "image") {
+      const shown = await imageForModel(doc.content, kind.type)
+      if (shown) return { text: `'${name}' (${url}) — an image (${kind.type}, ${bytes(doc.content.byteLength)}), attached to this result.`, image: shown.url }
+    }
+    if (kind?.kind === "pdf") {
+      // No text was kept beside it (the reader refused, or an older copy):
+      // read it from its bytes, which is the same text every time.
+      const mine = await pdfOf(doc, url)
+      if (mine.text == null) return pdfWithoutText(doc, url, name, mine)
+      text = mine.text
+      marks = mine.marks
+    }
+    if (kind?.kind === "office") text = await officeText(doc.content, kind.format).catch(() => null)
+    if (kind?.kind === "text") text = kind.text
+  }
+  if (text == null) {
+    const content = doc.content
+    const kind = (content && formatOf(content)) ?? doc.mimeType ?? "binary"
+    const size = content?.byteLength != null ? `, ${bytes(content.byteLength)}` : ""
+    return `This is binary (${kind}${size}) with no text kept; open it in Patchwork.`
+  }
+
+  const find = String(input.find ?? "")
+  if (find.trim()) {
+    const { count, matches } = findAll(text, find)
+    if (!count) {
+      return `'${name}' (${url}) — no match for "${find}" in ${text.length} characters.${outline(marks) ? `\n${outline(marks)}` : ""}`
+    }
+    const lines = [
+      `'${name}' (${url}) — ${count} match${count === 1 ? "" : "es"} for "${find}"${count > matches.length ? `, first ${matches.length} shown` : ""}. Read around one with ${readOn(url, matches[0].at)}.`,
+      ...matches.map(({ at }) => `${at} · ${headingAt(marks, at)?.label ?? "(top)"} · ${around(text, at, find.length)}`),
+    ]
+    return lines.join("\n")
+  }
+
+  const part = slice(text, input.offset ?? 0, input.limit ?? READ_LIMIT)
+  const under = headingAt(marks, part.start)
+  const header = `'${name}' (${url}) — characters ${part.start}–${part.end} of ${part.total}${under ? ` · under "${under.label}"` : ""}`
+  const after = part.next == null ? "That is the end." : `${part.total - part.end} remaining; next: offset ${part.next}.`
+  return `${header}\n${after}\n\n${part.text}`
+}
+
 export const sourceRead = {
   id: "source_read",
   present: {
@@ -154,54 +206,7 @@ export const sourceRead = {
 
   async execute(input, ctx) {
     const handle = await openDocument(input.source, ctx.repo)
-    const doc = handle.doc()
-    const url = handle.url
-    const name = titleOf(doc)
-    let text = readable(doc)
-    let marks = Array.isArray(doc.marks) ? doc.marks : []
-    if (text == null) {
-      // What was kept with no text beside it: read it as what it is (documents/files.js).
-      const kind = fileKind(doc)
-      if (kind?.kind === "image") {
-        const shown = await imageForModel(doc.content, kind.type)
-        if (shown) return { text: `'${name}' (${url}) — an image (${kind.type}, ${bytes(doc.content.byteLength)}), attached to this result.`, image: shown.url }
-      }
-      if (kind?.kind === "pdf") {
-        // No text was kept beside it (the reader refused, or an older copy):
-        // read it from its bytes, which is the same text every time.
-        const mine = await pdfOf(doc, url)
-        if (mine.text == null) return pdfWithoutText(doc, url, name, mine)
-        text = mine.text
-        marks = mine.marks
-      }
-      if (kind?.kind === "office") text = await officeText(doc.content, kind.format).catch(() => null)
-      if (kind?.kind === "text") text = kind.text
-    }
-    if (text == null) {
-      const content = doc.content
-      const kind = (content && formatOf(content)) ?? doc.mimeType ?? "binary"
-      const size = content?.byteLength != null ? `, ${bytes(content.byteLength)}` : ""
-      return `This is binary (${kind}${size}) with no text kept; open it in Patchwork.`
-    }
-
-    const find = String(input.find ?? "")
-    if (find.trim()) {
-      const { count, matches } = findAll(text, find)
-      if (!count) {
-        return `'${name}' (${url}) — no match for "${find}" in ${text.length} characters.${outline(marks) ? `\n${outline(marks)}` : ""}`
-      }
-      const lines = [
-        `'${name}' (${url}) — ${count} match${count === 1 ? "" : "es"} for "${find}"${count > matches.length ? `, first ${matches.length} shown` : ""}. Read around one with ${readOn(url, matches[0].at)}.`,
-        ...matches.map(({ at }) => `${at} · ${headingAt(marks, at)?.label ?? "(top)"} · ${around(text, at, find.length)}`),
-      ]
-      return lines.join("\n")
-    }
-
-    const part = slice(text, input.offset ?? 0, input.limit ?? READ_LIMIT)
-    const under = headingAt(marks, part.start)
-    const header = `'${name}' (${url}) — characters ${part.start}–${part.end} of ${part.total}${under ? ` · under "${under.label}"` : ""}`
-    const after = part.next == null ? "That is the end." : `${part.total - part.end} remaining; next: offset ${part.next}.`
-    return `${header}\n${after}\n\n${part.text}`
+    return readSourceHandle(handle, input)
   },
 
   summarize(input, output) {

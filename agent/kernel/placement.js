@@ -31,6 +31,7 @@ export function fitsPlacement(tool, placement) {
  * records that on the call when it parks, so the runner that can is the one
  * that sees work in it (kernel/loop.js executeCalls, kernel/runner.js needsWork).
  */
-export function callNeeds(call, tool) {
-  return call?.where === HOST || tool?.where === HOST ? HOST : (tool?.where ?? call?.where ?? WORKER)
+export function callNeeds(call, tool, placement) {
+  const where = placement === WORKER ? tool?.where : tool?.whereFor?.(call?.input) ?? tool?.where
+  return call?.where === HOST || where === HOST ? HOST : (where ?? call?.where ?? WORKER)
 }

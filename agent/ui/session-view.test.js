@@ -741,8 +741,7 @@ describe("what a call made or opened, inline", () => {
     ],
   }
 
-  function sessionWith(callId, input, output, doc = null) {
-    const handle = fakeHandle()
+  function sessionWith(callId, input, output, doc = null, handle = fakeHandle()) {
     handle.change((d) => {
       d.turns.push(makeTurn("assistant", [callBlock("view_mount", input, { id: callId, status: CALL.done })]))
       const said = typeof output === "string" ? { text: output } : output
@@ -755,13 +754,14 @@ describe("what a call made or opened, inline", () => {
 
   it("adopts the agent's live mount beside its call, keeps it across re-renders, and parks it on cleanup", async () => {
     const repo = packageRepo()
-    const out = await viewMount.execute({ url: "automerge:package", screenshot: false }, { repo, importModule: async () => module })
+    const handle = fakeHandle()
+    const out = await viewMount.execute({ url: "automerge:package", screenshot: false }, { repo, session: { url: handle.url }, importModule: async () => module })
     const mountId = out.facts.mountId
     const container = document.body.querySelector(".agent-mount-holder .agent-mount")
     expect(container).toBeTruthy()
     expect(container.querySelector("button").textContent).toBe("roll")
 
-    const handle = sessionWith("c1", { url: "automerge:package" }, out)
+    sessionWith("c1", { url: "automerge:package" }, out, null, handle)
     const { element, cleanup } = mount(handle, { repo })
 
     const view = element.querySelector('.agent-view[data-kind="mount"]')

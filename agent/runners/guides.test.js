@@ -238,9 +238,9 @@ describe("the prompt and people", () => {
     expect(await guidesSection({ repo: w.repo })).toBeNull()
   })
 
-  it("the notes prompt sends package knowledge to guides", async () => {
+  it("the library contributes no prompt text until the workspace has one", async () => {
     const w = await world()
-    expect(await notesSection(w.ctx())).toMatch(/guide_write/)
+    expect(await notesSection(w.ctx())).toBeNull()
   })
 
   it("an overview says each guide's state in words, never hashes", async () => {

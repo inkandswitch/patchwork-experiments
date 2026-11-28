@@ -40,9 +40,9 @@ decides anything about a tool.
 
 `kernel/toolset.js` decides, from the declarations and the session document:
 
-- A **full-access session** is offered every built-in not marked `scoped:
-  "only"`, and every plugin, less what its `tools.enabled` / `tools.disabled`
-  leave out.
+- A **full-access session** can call its enabled built-ins and plugins. By default,
+  each model request describes the everyday operations and actions discovered or used
+  since the last user turn. An explicit `tools.enabled` list supplies its schemas directly.
 - A **research step** (`session.scope`) is offered the built-ins that declare
   `scoped`, and the plugins that declare `scoped: true` and `where: "worker"`.
   What the session says about its tools is not consulted.
@@ -80,7 +80,7 @@ in a document.
 | `ctx.signal` | aborted when the person stops the run, or its task is cancelled or taken by another run |
 | `ctx.events` | how to tell the session something later (*Waking the session*). In a burst it only records: what is opened there delivers nothing |
 | `ctx.recall` | earlier results of this session, in full |
-| `ctx.hasTool(id)` | whether the session was offered a tool |
+| `ctx.hasTool(id)`, `ctx.findActions(query)` | availability by ID, or (in discovery tools) up to six matching action names and IDs |
 | `ctx.fetchImpl` | the only way to the network: a guarded fetch (`net/guard.js`). There is no fallback to the platform's |
 | `ctx.search`, `ctx.direct` | web search, with the key from the task's input or the page, and whether fetches reach sites directly (a Node host, or the relay) |
 | `ctx.rootFolderUrl`, `ctx.sensitiveDocs` | the account's root folder, and the documents that always ask |

@@ -23,12 +23,14 @@ import { addUsage, costOf, dollars } from "../session/usage.js"
 import { resultsToKeepWhole, pinResult, rejectSentImages, toRequest, estimateInput, compactionWindow, DENIED_RESULT } from "../session/request.js"
 import { makeTurn, textBlock, contextBlock, reasoningBlock, callBlock, resultBlock, summaryBlock, attachmentBlock, noticeBlock, carryOf } from "../session/blocks.js"
 import { unansweredCalls, callsAwaitingApproval, questionsAwaitingAnswer, runnableCalls, findCall, findResult, move, results as landed } from "../session/calls.js"
+import { maintainSessionFolder } from "../session/folders.js"
 import { recordArtifact } from "../session/made.js"
 import { markReconnecting, speak } from "../session/recovery.js"
 import { batchedAppender } from "./store.js"
 import { presentCall, runTool } from "./tool.js"
 import { withFileData } from "../documents/files.js"
 import { isInterruption } from "../net/network.js"
+import { discoveryContext, requestSchemas } from "./toolset.js"
 import { callNeeds } from "./placement.js"
 
 /**
@@ -455,7 +457,7 @@ async function maybeCompact(settings) {
   const context = settings.contextWindow
   const threshold = Math.min(doc.config?.compactAt ?? DEFAULT_COMPACT_AT, Math.floor(context * 0.75))
   const built = toRequest(doc, { system })
-  const estimate = estimateInput({ ...built, tools: settings.toolset.schemas })
+  const estimate = estimateInput({ ...built, tools: requestSchemas(settings.toolset, doc) })
   const last = settings.inputUsage
   const overhead = last && last.model === model ? Math.max(0, last.actual - last.estimated) : 0
   if (estimate + overhead < threshold) return false
@@ -535,7 +537,7 @@ async function streamTurn(opts) {
   built.messages = await withFileData(built.messages, opts.ctx?.repo ?? null)
   const request = {
     ...built,
-    tools: toolset.schemas,
+    tools: requestSchemas(toolset, store.doc()),
     model: store.doc().config?.model,
     params: { ...(store.doc().config?.params ?? {}), ...(opts.paramsOverride ?? {}) },
     capabilities: opts.capabilities ?? null,
@@ -773,7 +775,7 @@ async function streamTurn(opts) {
         t.blocks.push(
           callBlock(call.name, call.input, {
             id: call.id,
-            where: tool?.where ?? WHERE.worker,
+            where: callNeeds(call, tool, d.tools?.where),
             status,
             ask: status === CALL.pending ? ask : null,
             shown: presentCall(tool, call.input, opts.subject ?? null),
@@ -823,7 +825,7 @@ async function executeCalls(opts) {
     if (!stillOurs()) return { outcome: OUTCOME.aborted, reason: NOT_OURS }
 
     const tool = toolset.get(call.tool)
-    const where = callNeeds(call, tool)
+    const where = callNeeds(call, tool, store.doc().tools?.where)
 
     // A call this run cannot execute parks the session rather than failing
     // it: a call that needs a page waits for one (runners/page.js), it does
@@ -859,7 +861,7 @@ async function executeCalls(opts) {
     // added for this call alone, so no other tool ever holds it.
     // `hasTool`: which tools this session has, so a result can point to one
     // that is here (web_fetch to web_capture) and never to one that is not.
-    const outcome = await runTool(tool, call.input, { ...ctx, ...privileged(tool), signal, events, recall: storeRecall(store), hasTool: (id) => !!toolset.get(id) })
+    const outcome = await runTool(tool, call.input, { ...ctx, ...privileged(tool), signal, events, recall: storeRecall(store), hasTool: (id) => !!toolset.get(id), ...discoveryContext(toolset, tool) })
 
     // The network went away under it. A tool says so only when its call had
     // no effect (net/network.js), so the call goes back to waiting to run, exactly
@@ -921,8 +923,9 @@ async function executeCalls(opts) {
           d.turns.push(turn)
         }
       }
-      for (const ref of made) recordArtifact(d, ref)
+      for (const ref of made) recordArtifact(d, ref, { file: !!ctx.rootFolderUrl })
     })
+    if (made.length && ctx.rootFolderUrl && stillOurs()) await maintainSessionFolder(ctx.repo, store, ctx.rootFolderUrl)
   }
   return null
 }
@@ -1211,7 +1214,7 @@ export function say(store, text, author = null, context = null, attachments = []
       blocks.push(attachmentBlock(attachment))
       // A file kept from the computer or a paste is something this session
       // made: it is listed with the rest, so it can be found again.
-      if (attachment.kept) recordArtifact(d, { url: attachment.url, name: attachment.name, kind: "file" })
+      if (attachment.kept) recordArtifact(d, { url: attachment.url, name: attachment.name, kind: "file" }, { file: !!d.folderUrl })
     }
     // Speaking to a session that was stopped is deciding it should carry on:
     // a user turn after the stop is what ends it (session/status.js stopOf),

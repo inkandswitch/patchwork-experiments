@@ -38,6 +38,7 @@ export const plugins = [
     type: "patchwork:datatype",
     id: "assumptions",
     name: "Assumptions",
+    description: "Track estimates, quantities, assumptions and their supporting evidence or sources.",
     icon: "ListChecks",
     async load() {
       return (await import("./src/datatype.js")).AssumptionsDatatype
@@ -52,6 +53,17 @@ export const plugins = [
     async load() {
       const { AssumptionsView } = await import("./src/view.js")
       return (handle, element) => AssumptionsView(handle, element)
+    },
+  },
+  {
+    type: "patchwork:action",
+    id: "assumptions_check",
+    name: "Check the folder",
+    icon: "ListChecks",
+    supportedDatatypes: ["assumptions"],
+    async load() {
+      const { checkRegister } = await import("./src/agent-tools.js")
+      return { default: (handle, repo) => checkRegister(handle, repo) }
     },
   },
   {

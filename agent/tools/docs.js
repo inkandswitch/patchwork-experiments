@@ -10,6 +10,7 @@
  * what it is looking at.
  */
 
+import { matchingActions } from "../kernel/toolset.js"
 import { hostImport } from "../host/import.js"
 import { applyOps, opLabel, valueAtOrThrow, OP_NAMES } from "../documents/ops.js"
 import { isBytes, isLines, textForm, textOf, valueAt } from "../documents/values.js"
@@ -21,7 +22,7 @@ import { isSensitive } from "../session/grants.js"
 import { isInterruption } from "../net/network.js"
 import { entriesOf, isDirectory, isFile, isFolder, treeNode, treeLink } from "../documents/tree.js"
 import { imageForModel } from "../documents/images.js"
-import { findAll, MAX_MATCHES, pdfOf, pdfWithoutText } from "./read-source.js"
+import { readSourceHandle, findAll, MAX_MATCHES, pdfOf, pdfWithoutText } from "./read-source.js"
 import { fileKind, officeText, describeFile } from "../documents/files.js"
 import { shortDoc, pathLabel, describeOps } from "../documents/labels.js"
 
@@ -212,15 +213,7 @@ export const docRead = {
   },
   name: "Read document",
   target: { fields: ["url"], fallback: "subject", multiple: true },
-  description: [
-    "Read an automerge document, or one path inside it. Defaults to the document this session is attached to. A file is read in the form you can use: an image is shown to you, a PDF gives its text, each page under a `[Page N]` line to cite (a scan with no text layer is handed to you whole), a Word, Excel or PowerPoint file gives its text, and text stored as bytes is decoded — read it, rather than opening it in a view to screenshot.",
-    "",
-    "Point `path` at text — a string, an ImmutableString, or a notebook cell's list of lines — and it is shown as itself, not JSON-escaped, so you can quote it exactly as a doc_edit anchor. Up to 8000 characters come at once; page on with `offset` and `limit`, and the result says how much is left. Inside a bigger value, long strings and byte arrays are summarized. For a page, PDF or response a fetch kept, source_read is better: it searches, and knows the headings.",
-    "",
-    "For a comparison, pass up to eight URLs in url, or use query to find and read up to three documents by name. The same path, find, and range apply to each document. Combined results are capped at 6000 characters.",
-    "",
-    "To find something without reading everything, pass `find`: it lists each match as its string's path and line (in a PDF, its page too), then the line exactly as written — the `path` and the anchor text doc_edit takes. Read around one with `path` and `offset`.",
-  ].join("\n"),
+  description: "Read one or several Automerge documents, files, or captured sources. Omit url for the attached document. Give a URL, or a name query for up to three documents. Narrow with a field path, text to find, or an offset and limit. A source read preserves headings and citation locations. Use shapeOnly for field names.",
   where: "worker",
   risk: "read",
   input_schema: {
@@ -257,8 +250,9 @@ export const docRead = {
   async execute(input, ctx) {
     if (Array.isArray(input.url) || input.query != null) return readDocuments(input, ctx)
     const url = targetUrl(input, ctx)
-    const { doc } = await findDoc(url, ctx)
+    const { handle, doc } = await findDoc(url, ctx)
     const path = input.path ?? []
+    if (!path.length && !input.shapeOnly && doc.source && (doc.text != null || doc.marks || doc.engine)) return readSourceHandle(handle, input)
     const value = valueAt(doc, path)
 
     if (value === undefined) {
@@ -504,25 +498,20 @@ export const docEdit = {
 
 export const docCreate = {
   id: "doc_create",
+  discoversActions: true,
   present: { verb: "create", detail: (i) => i.title || i.datatype || null },
   name: "Create document",
   // A new document is about no existing one. Keyed on the subject, its card
   // offered "this document", which was not what it was going to touch.
   target: "none",
-  description: [
-    "Create a new document of an installed datatype, and return its URL. This is how to make something for the person — a table, a board, a list, a sketch — so it opens in a real tool and merges field by field, instead of keeping it as a file.",
-    "",
-    "Use registry_list to find the datatype id first — this fails on one that is not installed, and the id is rarely what you would guess.",
-    "",
-    "Pass `folder` (a folder's automerge: URL) to file it there; without one it is listed only in this session's panel of what it made. Then doc_read it to see the shape the datatype starts with, and fill it in with doc_edit.",
-  ].join("\n"),
+  description: "Create a native Patchwork document by installed datatype, optionally in a folder. If you know the intended use but not the datatype, pass query to see matching types and package actions. A query only lists choices.",
   // Host tier: it needs the datatype from the page's plugin registry.
   where: "host",
   risk: "edit",
   input_schema: {
     type: "object",
-    required: ["datatype"],
     properties: {
+      query: { type: "string", description: "Describe the document you want, for example estimates and evidence." },
       datatype: { type: "string", description: "Datatype id, e.g. 'folder' or 'chitterchatter'. Get one from registry_list." },
       title: { type: "string", description: "What to call it. Give it one — an untitled document is hard for the user to find later." },
       folder: { type: "string", description: "automerge: URL of the folder to file it in, under its title." },
@@ -530,26 +519,38 @@ export const docCreate = {
   },
   async execute(input, ctx) {
     const { getRegistry, createDocOfDatatype2 } = await hostImport("plugins")
-    const datatype = await getRegistry("patchwork:datatype").load(input.datatype)
-    if (!datatype) throw new Error(`No datatype '${input.datatype}' is installed.`)
-
+    const types = getRegistry("patchwork:datatype")
+    const datatype = !input.query && input.datatype ? await types.load(input.datatype) : null
+    if (!datatype) {
+      const query = input.query ?? input.datatype ?? ""
+      const choices = matchingActions(types.all(), query)
+      const actions = ctx.findActions?.(query) ?? []
+      const lines = [...choices.map((p) => "Datatype " + p.id + " — " + (p.name ?? p.id)), ...actions.map((p) => p.id + " — " + p.name)]
+      return { text: lines.length ? "Available choices (nothing created):\n" + lines.join("\n") : "No matching datatype or action. Try a shorter query.", facts: { offeredTools: actions.map((p) => p.id) } }
+    }
+    // Check the destination before creating a document that might otherwise be orphaned.
+    if (input.folder && !treeNode(await ctx.repo.find(input.folder))) throw new Error("The destination is not a folder.")
     const handle = await createDocOfDatatype2(datatype, ctx.repo, (doc) => {
       if (input.title && datatype.module.setTitle) datatype.module.setTitle(doc, input.title)
       else if (input.title) doc.title = input.title
+      if (input.folder) datatype.module.setFolder?.(doc, input.folder)
     })
 
     const filed = input.folder ? await fileInFolder(ctx.repo, input.folder, { name: input.title || input.datatype, type: input.datatype, url: handle.url }) : null
 
+    const actions = ctx.findActions?.(input.datatype) ?? []
+    const next = actions.length ? "\nRelated actions: " + actions.map((p) => p.id).join(", ") : ""
     return {
-      text: `Created ${input.datatype} document: ${handle.url}${filed ? ` — filed in ${filed}` : ""}. doc_read it to see its shape, then fill it in with doc_edit.`,
+      text: `Created ${input.datatype} document: ${handle.url}${filed ? ` — filed in ${filed}` : ""}. doc_read it to see its shape, then fill it in with doc_edit.` + next,
       // Without this the new document is reachable from this one line of the
       // transcript and nowhere else — the shortest path to losing the thing the
       // user just asked for.
       doc: { url: handle.url, name: input.title || input.datatype, kind: input.datatype },
-      facts: { plugins: [{ type: "patchwork:datatype", id: input.datatype }] },
+      facts: { plugins: [{ type: "patchwork:datatype", id: input.datatype }], offeredTools: actions.map((p) => p.id) },
     }
   },
   summarize(input, output) {
+    if (input?.query || !input?.datatype) return "matching document types"
     return `created ${input?.datatype} · ${String(output ?? "").split(": ")[1] ?? ""}`
   },
 }

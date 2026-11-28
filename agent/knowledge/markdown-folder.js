@@ -47,7 +47,7 @@ async function nodeAt(repo, url) {
  * context names it outright, `marker` the field set on the folder document,
  * and `readme` the README written into a new folder.
  */
-export function markdownFolder({ name, parent, given = () => null, marker = null, readme = null }) {
+export function markdownFolder({ name, parent, given = () => null, marker = null, readme = null, reference = null }) {
   const remembered = (ctx) => found.get(ctx)?.get(name) ?? null
   const remember = (ctx, url) => {
     if (!found.has(ctx)) found.set(ctx, new Map())
@@ -64,6 +64,8 @@ export function markdownFolder({ name, parent, given = () => null, marker = null
     const home = await nodeAt(ctx.repo, parentUrl)
     if (!home) return null
 
+    const referenced = reference && home.handle.doc()?.[reference]
+    if (referenced) return String(referenced)
     const folders = treeEntries(home).filter((entry) => entry.type === "folder" && entry.url)
     let url = folders.find((entry) => entry.name === name)?.url ?? null
     if (!url && marker) {
@@ -82,9 +84,15 @@ export function markdownFolder({ name, parent, given = () => null, marker = null
     if (!url && create) {
       const made = await createFolder(ctx.repo, name)
       if (marker) made.change((d) => { d[marker] = true })
-      treeLink(home, { name, type: "folder", url: made.url })
-      url = made.url
       if (readme) await writeFile(ctx.repo, treeNode(made), README, readme, ctx.splice)
+      if (reference) {
+        // A discoverable workspace folder can exist independently of a visible sidebar link.
+        home.handle.change((doc) => { if (!doc[reference]) doc[reference] = made.url })
+        url = String(home.handle.doc()[reference])
+      } else {
+        treeLink(home, { name, type: "folder", url: made.url })
+        url = made.url
+      }
     }
 
     if (url) remember(ctx, url)

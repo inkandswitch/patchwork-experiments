@@ -65,6 +65,7 @@ import { createEvents } from "../kernel/events.js"
 import { stopOf } from "../session/status.js"
 import { findCall, findResult, move, runnableCalls, results, callsAwaitingApproval, questionsAwaitingAnswer } from "../session/calls.js"
 import { makeTurn, resultBlock } from "../session/blocks.js"
+import { maintainSessionFolder } from "../session/folders.js"
 import { recordArtifact } from "../session/made.js"
 import { INTERRUPTED, hasDebris } from "../session/recovery.js"
 import { WHERE, unknownBlocks, versionStanding } from "../session/schema.js"
@@ -76,6 +77,7 @@ import { readKey, readRelay, freshCredential, refuseCredential, SEARCH_KEY_ID } 
 import { relayFetch } from "../net/relay.js"
 import { guardedFetch, SYNC_SERVERS, pageOriginFetch } from "../net/guard.js"
 import { hostImport, taskClient, clientHere, _holdClient } from "../host/import.js"
+import { discoveryContext } from "../kernel/toolset.js"
 import { getMount } from "../tools/checking.js"
 import { braveSearch } from "../tools/web.js"
 import { restoreWatches } from "../tools/watch.js"
@@ -206,7 +208,7 @@ export async function pageContext(handle, { repo, events = null, view = { elemen
     // Which package a plugin came from, for usage guides (knowledge/guides.js).
     packageOf,
     // So view_screenshot can photograph a view that view_mount opened.
-    getMount,
+    getMount: (id) => getMount(id, handle.url),
     fetchImpl,
     // With a relay a page reaches pages as a Node host does, so it keeps
     // them as one does: the PDF or the page itself, with its text beside it.
@@ -724,10 +726,11 @@ export function pageCalls(handle, opts) {
             if (!d.turns) d.turns = []
             d.turns.push(makeTurn("tool", [outcome.result]))
           }
-          for (const ref of outcome.made) recordArtifact(d, ref)
+          for (const ref of outcome.made) recordArtifact(d, ref, { file: !!context.rootFolderUrl })
         }
         if (d.burst?.run === id) d.burst = null
       })
+      if (moved && outcome.made.length && context.rootFolderUrl) await maintainSessionFolder(context.repo, store, context.rootFolderUrl)
       // 4. Never under a stop.
       return moved && !stopOf(handle.doc())
     } finally {
@@ -764,6 +767,7 @@ export function pageCalls(handle, opts) {
         events,
         recall: storeRecall(guarded),
         hasTool: (id) => !!prepared.toolset.get(id),
+        ...discoveryContext(prepared.toolset, tool),
       })
       // A page does not wait for the network: what the tool could not do is
       // its answer, and the model may ask again.

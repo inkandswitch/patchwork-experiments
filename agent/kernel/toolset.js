@@ -20,6 +20,57 @@ import { sessionCapabilities } from "../session/capabilities.js"
 import { fitsPlacement, WORKER } from "./placement.js"
 import { toSchema } from "./tool.js"
 
+/** Rank installed descriptions, without loading the packages. An exact ID always wins. */
+export function matchingActions(entries, query, limit = 6) {
+  const terms = String(query ?? "").toLowerCase().match(/[a-z0-9_]+/g) ?? []
+  const words = [...new Set(terms.filter((word) => !["the", "for", "and", "with", "from", "that", "this", "what", "make"].includes(word)))]
+  const scored = []
+  for (const entry of entries) {
+    const label = [entry.id, entry.name, ...[].concat(entry.supportedDatatypes ?? [])].join(" ").toLowerCase()
+    const detail = String(entry.description ?? "").toLowerCase()
+    let score = entry.id === query ? 1000 : 0
+    for (const word of words) score += label.includes(word) ? 4 : detail.includes(word) ? 1 : 0
+    if (score || !terms.length) scored.push({ entry, score })
+  }
+  return scored.sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id)).slice(0, limit).map(({ entry }) => entry)
+}
+
+const EVERYDAY = new Set(["doc_read", "doc_search", "doc_tree", "doc_edit", "doc_create", "registry_list", "ask_user"])
+
+/** Only descriptions sent to the model change. Pending calls keep the same executor and scope. */
+export function requestSchemas(toolset, doc) {
+  if (!toolset.get("registry_list") || Array.isArray(doc.tools?.enabled)) return toolset.schemas
+  const turns = doc.turns ?? []
+  let start = turns.length
+  while (start > 0 && turns[start - 1].role !== "user") start--
+  const discovered = new Set()
+  for (let i = start; i < turns.length; i++) {
+    for (const block of turns[i].blocks ?? []) {
+      if (block.type === "call") discovered.add(block.tool)
+      if (block.type === "result" && Array.isArray(block.facts?.offeredTools)) {
+        for (const id of block.facts.offeredTools) discovered.add(id)
+      }
+    }
+  }
+  // Keep the existing schema prefix byte-stable as the task discovers more actions.
+  const schemas = toolset.schemas.filter((schema) => EVERYDAY.has(schema.id))
+  const byId = new Map(toolset.schemas.map((schema) => [schema.id, schema]))
+  for (const id of discovered) {
+    if (!EVERYDAY.has(id) && byId.has(id)) schemas.push(byId.get(id))
+  }
+  return schemas
+}
+
+/** Descriptions are safe to pass to tool discovery. Never pass executable tool objects. */
+export function discoveryContext(toolset, tool) {
+  if (!tool?.discoversActions) return {}
+  return { findActions: (query) => findActions(toolset, query) }
+}
+
+export function findActions(toolset, query) {
+  return matchingActions(toolset.tools, query).map(({ id, name }) => ({ id, name }))
+}
+
 /** Tools as a toolset: what the loop is given, and what a view asks about calls. */
 export function toolsetOf(tools) {
   const byId = new Map(tools.map((tool) => [tool.id, tool]))

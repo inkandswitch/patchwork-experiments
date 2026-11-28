@@ -22,6 +22,8 @@
  *   ui/transcript.js       the conversation, with ui/views.js inline
  */
 
+import { fileSessionArtifacts } from "../session/folders.js"
+import { notesFolder } from "../knowledge/notes.js"
 import { handleStore } from "../kernel/store.js"
 import { decide, answerQuestion } from "../kernel/loop.js"
 import { accountContext, follow, askFor, followWorkFor, stopFor, takeOverFor, letGo } from "../runners/page.js"
@@ -214,6 +216,27 @@ export function AgentTool(handle, element, options = {}) {
   const guides = createGuidesButton({ repo, rootFolderUrl: accountContext().rootFolderUrl, openDoc })
   guides.refresh()
   const header = sessionHeader(guides)
+  const rootFolderUrl = accountContext().rootFolderUrl
+  if (repo && rootFolderUrl && !handle.doc()?.scope && !handle.doc()?.workflow?.planUrl) {
+    for (const [label, resolve] of [
+      ["Session folder", () => fileSessionArtifacts(repo, store, rootFolderUrl)],
+      ["Agent Library", () => notesFolder({ repo, rootFolderUrl }, { create: true })],
+    ]) {
+      const button = el("button", "agent-folder-link", label)
+      button.addEventListener("click", async () => {
+        button.disabled = true
+        try {
+          const url = await resolve()
+          if (url) openDoc(url)
+        } catch (error) {
+          button.title = String(error?.message ?? error)
+        } finally {
+          button.disabled = false
+        }
+      })
+      header.element.insertBefore(button, header.model)
+    }
+  }
   const standingLine = el("div", "agent-standing")
   standingLine.hidden = true
   const strip = el("div", "agent-waiting")
@@ -251,7 +274,7 @@ export function AgentTool(handle, element, options = {}) {
   // A person's own mount goes through the same loader as the agent's, with a
   // context of its own — it needs a repo and a page, nothing of the runner's.
   const views = createInlineViews({
-    getMount,
+    getMount: (id) => getMount(id, handle.url),
     parkMount,
     mountForPerson: (input) => mountForPerson(input, { repo, element: root }),
     openDoc,

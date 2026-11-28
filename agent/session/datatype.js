@@ -28,6 +28,10 @@ export const AgentSessionDatatype = {
   },
 
   markCopy(doc) {
+    delete doc.folderUrl
+    delete doc.pendingFiles
+    delete doc.folderNeedsLink
+    delete doc.filingError
     doc.title = `Copy of ${this.getTitle(doc)}`
     // A copied session must not inherit the burst mark: the run named in it
     // works on the original. Its marks are debris for the copy's first burst.

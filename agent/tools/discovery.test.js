@@ -137,6 +137,12 @@ describe("doc_search", () => {
     expect(found).toContain("remember the milk")
   })
 
+  it("finds a native field by path and returns a locator for doc_read", async () => {
+    const input = { query: "eek", type: "recipe", path: ["ingredients", 0], root: "automerge:recipes", content: true }
+    const result = JSON.parse(await docSearch.execute({ ...input, query: "eeks" }, ctx))
+    expect(result.results[0]).toMatchObject({ field: ["ingredients", 0], offset: 1, context: "leeks" })
+  })
+
   it("treats an invalid regex as a literal instead of throwing", async () => {
     const out = await docSearch.execute({ query: "Leek (Soup" }, ctx)
     expect(out).toMatch(/No documents matched/)
