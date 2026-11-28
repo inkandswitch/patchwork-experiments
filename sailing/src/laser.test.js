@@ -1,16 +1,19 @@
 // The Laser (laser.js): her rig contract is naval's Laser fixture in every
 // part sailing reads, taken on her own hull and nowhere else; her pieces as
 // GLBs, each drawn in her body frame where her contract puts what it states;
-// and her spec, from her part's own files as the sim reads them, floating
-// level at her waterline. Sailing her on a reach is laser.slow.test.js.
-import { describe, it, expect } from "vitest";
+// her spec, from her part's own files as the sim reads them, floating level
+// at her waterline; and sailing her on a reach, and on a stage.
+import { describe, it, expect, vi } from "vitest";
 import { parseGLB } from "./glb.js";
 import KEPT from "./laser-rig.js";
 import { LASER, LASER_COCKPIT, LASER_FIT, LASER_GLB_KEY, LASER_KINDS, LASER_LIFT, LASER_STAND, laserCloth, laserContract, laserDeckAt, laserGLB, laserMeshes, tillerStandSpot } from "./laser.js";
 import { bodyRig, checkSource, contractOn, rigContract, rigFrame, toBody } from "./rig-contract.js";
 import { meshVolumeBelow } from "./hull-model.js";
 import { createShip } from "./physics.js";
-import { specFor } from "./sim.js";
+import { createSim, specFor } from "./sim.js";
+import { createSeaView } from "./sea-view.js";
+import { layOutShip } from "./layout.js";
+import { emptyScene, fakeDrop, fakeNode, fakeWorld } from "./test/fakes.js";
 import { frameOf, placeIn } from "./body.js";
 import { apply } from "./frames.js";
 import { fileKey } from "./parts.js";
@@ -328,5 +331,76 @@ describe("her spec, from her part's own files as the sim reads them", () => {
     expect(Math.abs(d.heel)).toBeLessThan(0.5 * DEG);
     expect(Math.abs(d.pitch)).toBeLessThan(0.5 * DEG);
     expect(Math.hypot(...s.velocity)).toBeLessThan(0.01);
+  });
+});
+
+describe("sailing her", () => {
+  const placed = placeIn({ objects: { h: { traits: { [SHIP]: {} } }, r: { parent: "h", transform: { position: [...LASER_FIT.rig.position] }, traits: { [SAIL]: {} } } } }, "r", "h");
+  const spec = specFor(hull, undefined, 1, { frame: frameOf({}, hull, contractOn(rig.rig, fileKey("laser-hull"))), rig: { matrix: placed, sail: rig.sail, contract: rig.rig }, hullUrl: "automerge:madeUpLaserHull", hullKey: fileKey("laser-hull") });
+
+  // The template's air and course (LASER_AIR: 5 m/s; REACH: 85° off it) on flat water, her
+  // automatic crew hiking (physics.js: to windward, out as her heel asks), a helmsman holding
+  // her course, the main at the contract's trimmed sheet for the nearest predicted point
+  // (10 kn true, 90°: 40.0° of 85°), from the template's way (3 m/s), 90 s.
+  // Measured 2026-11-28: the last 30 s average 2.88 m/s and 0.1° of heel (the prediction at
+  // 10 kn, 90°: 3.11 m/s upright), but she rolls ±17° on a 2.7 s period as her crew chase her
+  // heel, all the way out and back in (a limit cycle of physics.js's crew, whose lag her small
+  // roll inertia can't ride out; at 14 kn, out all the time, she is steady). So this holds
+  // only what the template promises: she sails, on her course, at about the predicted speed,
+  // and never goes over.
+  it("on a reach in the template's breeze, her crew hiking, she sails her course at about the predicted speed and never heels past 30°", async () => {
+    const { LASER_AIR, REACH, WAY } = await import("./layout.js");
+    const twa = REACH;
+    const ship = createShip(spec);
+    const env = { water: { heightAt: () => 0, normalAt: () => [0, 1, 0], velocityAt: () => [0, 0, 0] }, wind: { at: (x, z, t, out = [0, 0]) => ((out[0] = 0), (out[1] = LASER_AIR.speed), out) } };
+    const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+    let s = ship.rest({ yaw: -twa });
+    s.velocity = [Math.sin(twa) * WAY, 0, -Math.cos(twa) * WAY];
+    const c = { sail: 1, sheet: 39.9941001 / 85, rudder: 0 };
+    let worst = 0, speed = 0, heel = 0, off = 0, n = 0;
+    for (let i = 0; i < 90 * 30; i++) {
+      const d = ship.read(s, c, env);
+      c.rudder = Math.max(-1, Math.min(1, 2 * wrap(twa - d.heading) + 4 * s.spin[1]));
+      s = ship.step(s, c, env, 1 / 30);
+      worst = Math.max(worst, Math.abs(d.heel));
+      if (i >= 60 * 30) (speed += d.speed), (heel += d.heel), (off = Math.max(off, Math.abs(wrap(twa - d.heading)))), n++;
+    }
+    expect(worst).toBeLessThan(30 * DEG);
+    expect(off).toBeLessThan(3 * DEG);
+    expect(speed / n / 3.11231101 - 1).toBeGreaterThan(-0.15);
+    expect(speed / n / 3.11231101 - 1).toBeLessThan(0.15);
+    expect(Math.abs(heel / n)).toBeLessThan(5 * DEG);
+  });
+
+  it("the Laser at sea on a stage: her contract taken on her hull (her rig's one main, no jib), nothing to warn of, and she sails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const doc = emptyScene();
+      const id = await layOutShip(fakeDrop(doc).ctx, { boat: "laser", wind: { speed: 5, from: 45 }, seed: 3 });
+      const rigId = Object.keys(doc.objects).find((k) => doc.objects[k].name === "Mast and sail");
+      const content = {
+        [id]: { loaded: true, box: hull.box, extras: hull.extras, root: fakeNode() },
+        [rigId]: { loaded: true, box: null, extras: rig, root: fakeNode({ Sail: fakeNode() }) },
+      };
+      const w = fakeWorld(doc, { content });
+      const api = w.join("A");
+      const ctx = {};
+      ctx.sea = createSeaView(api);
+      ctx.sim = createSim(api, ctx);
+      api.loop(() => {
+        ctx.sea.tick();
+        ctx.sim.tick();
+      });
+      w.tick(1 / 60, 120);
+      const r = ctx.sim.read(id);
+      expect(r).not.toBeNull();
+      expect(r.jib).toBeUndefined();
+      expect(Object.keys(ctx.sim.sailModels(id))).toEqual(["main"]);
+      expect(r.speed).toBeGreaterThan(1);
+      expect(warn).not.toHaveBeenCalled();
+      w.done();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
