@@ -63,7 +63,7 @@ import { runTool } from "../kernel/tool.js"
 import { storeRecall } from "../kernel/loop.js"
 import { createEvents } from "../kernel/events.js"
 import { stopOf } from "../session/status.js"
-import { findCall, findResult, move, runnableCalls, results, callsAwaitingApproval, questionsAwaitingAnswer } from "../session/calls.js"
+import { findCall, findResult, move, runnableCalls, results, questionsAwaitingAnswer } from "../session/calls.js"
 import { makeTurn, resultBlock } from "../session/blocks.js"
 import { maintainSessionFolder } from "../session/folders.js"
 import { recordArtifact } from "../session/made.js"
@@ -569,14 +569,14 @@ export const BEAT_MS = 2000
 /**
  * The call a page would take now: none under a stop or a `burst`, none while
  * a mark is left with `burst` null (debris, a burst's to settle first), none
- * while the session waits on a person (an approval or a question, as
- * needsWork says), and only when the first runnable call needs a page.
+ * while the session waits for an answer, and only when the first cleared
+ * call needs a page. Other calls can still be waiting for approval.
  */
 export function pageCall(doc) {
   if (!doc || stopOf(doc) || doc.burst != null) return null
   // Debris first, as needsWork orders it: a burst settles it, then parks.
   if (hasDebris(doc, null)) return null
-  if (callsAwaitingApproval(doc).length || questionsAwaitingAnswer(doc).length) return null
+  if (questionsAwaitingAnswer(doc).length) return null
   const first = runnableCalls(doc)[0]
   return first && first.where === WHERE.host ? first : null
 }

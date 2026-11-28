@@ -95,6 +95,19 @@ describe("the registry, listed", () => {
     expect(out).toContain("openscad")
   })
 
+  it("keeps native datatypes and providers visible even when many tools match", () => {
+    const installed = new Map([
+      ["patchwork:tool", registry(many)],
+      ["patchwork:datatype", registry([{ id: "camber", description: "Design a boat hull" }])],
+      ["scene:source", registry([{ id: "camber-hull", supportedDatatypes: ["camber"] }])],
+    ])
+    const out = listRegistries(installed, { search: "tool|boat|hull", limit: 3 })
+    expect(out).toContain("tool-0")
+    expect(out).toContain("  camber\n")
+    expect(out).toContain("camber-hull (for camber)")
+    expect(out).not.toContain("tool-1")
+  })
+
   it("matches the datatypes a tool is for, and the registry type", () => {
     expect(listRegistries(registries, { search: "type-12$" })).toContain("tool-12")
     expect(listRegistries(registries, { search: "datatype" })).toMatch(/^2 plugins/)

@@ -550,7 +550,7 @@ export const docCreate = {
     const actions = ctx.findActions?.(input.datatype) ?? []
     const next = actions.length ? "\nRelated actions: " + actions.map((p) => p.id).join(", ") : ""
     return {
-      text: `Created ${input.datatype} document: ${handle.url}${filed ? ` — filed in ${filed}` : ""}. doc_read it to see its shape, then fill it in with doc_edit.` + next,
+      text: `Created ${input.datatype} document: ${handle.url}${filed ? ` — filed in ${filed}` : ""}. Use its native actions where available, or doc_read the fields you need to edit.` + next,
       // Without this the new document is reachable from this one line of the
       // transcript and nowhere else — the shortest path to losing the thing the
       // user just asked for.

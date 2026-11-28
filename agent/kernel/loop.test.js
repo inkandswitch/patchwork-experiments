@@ -220,6 +220,23 @@ describe("tool calls", () => {
 })
 
 describe("approvals", () => {
+  it("runs a cleared sibling before waiting and sends the model both results after the decision", async () => {
+    const store = session()
+    const provider = makeMock([
+      [{ type: "call", id: "w", name: "doc_edit", input: {} }, { type: "call", id: "r", name: "doc_read", input: {} }],
+      [{ type: "text", delta: "done" }],
+    ])
+    const opts = { store, provider, toolset: fakeToolset([readTool(), writeTool()]), runnerUrl: "run", flushMs: 0 }
+    expect((await run(opts)).outcome).toBe(OUTCOME.awaitingApproval)
+    const results = () => transcript(store).filter((b) => b.type === "result").map((b) => b.callId)
+    expect(results()).toEqual(["r"])
+    expect(needsWork(store.doc())).toBe(false)
+    expect(provider.requests).toHaveLength(1)
+    decide(store, "w", "once")
+    expect((await run(opts)).outcome).toBe(OUTCOME.idle)
+    expect(results()).toEqual(["r", "w"])
+  })
+
   it("stops before running a write tool and records why", async () => {
     const store = session()
     let ran = 0

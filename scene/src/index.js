@@ -29,6 +29,38 @@ const UP_AXES = [
 
 export const plugins = [
   {
+    type: "agent:tool",
+    id: "scene_add_object",
+    name: "Place a source document in a 3D scene",
+    description: "Place a CAD model, geometry file or linked scene using its installed scene:source provider. Creates the render document when the provider needs one. Open the scene to build and inspect the result.",
+    where: "host",
+    risk: "edit",
+    target: { fields: ["scene"] },
+    input_schema: {
+      type: "object",
+      required: ["scene", "source"],
+      properties: {
+        scene: { type: "string", description: "Destination scene document URL." },
+        source: { type: "string", description: "Source document URL, optionally at fixed heads." },
+        name: { type: "string" },
+        providerId: { type: "string", description: "Override the best matching provider." },
+        id: { type: "string", description: "Optional unique object ID." },
+        parent: { type: "string", description: "Optional parent object ID." },
+        transform: {
+          type: "object",
+          properties: {
+            position: { type: "array", items: { type: "number" }, description: "Local XYZ in metres." },
+            rotation: { type: "array", items: { type: "number" }, description: "Local XYZ Euler angles in radians." },
+            scale: { type: "number", description: "Uniform scale." },
+          },
+        },
+      },
+    },
+    async load() {
+      return (await import("./content/add-action.js")).default;
+    },
+  },
+  {
     type: "patchwork:datatype",
     id: "scene",
     name: "Scene",

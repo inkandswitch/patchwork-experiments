@@ -53,7 +53,7 @@ export function knownUrls(store) {
  * needs a page (`canRun`), so such a call is a page's work, not a run's
  * (runners/page.js): asking a run for it would park it again for ever.
  *
- * Deliberately conservative otherwise: a session with a pending approval is not
+ * Deliberately conservative otherwise: a session with only pending approvals is not
  * work, and neither is one whose last word was the agent's or the harness's.
  * That is what stops a run spinning on a failed session: the failure is said
  * in a notice (session/blocks.js), an assistant-role turn, so the next look
@@ -76,12 +76,12 @@ export function needsWork(doc, canRun = () => true, holder = undefined) {
   // A call or a reply whose run went away mid-flight has to be settled
   // before anything else can happen, whatever else the session waits on.
   if (hasDebris(doc, holder === undefined ? (doc.burst?.run ?? null) : holder)) return true
-  if (callsAwaitingApproval(doc).length) return false
   // A question the agent asked is work for a person, not for a run.
   if (questionsAwaitingAnswer(doc).length) return false
 
   const runnable = runnableCalls(doc)
   if (runnable.length) return runnable.some((call) => canRun(call.where ?? "worker"))
+  if (callsAwaitingApproval(doc).length) return false
 
   const last = lastTurn(doc)
   if (!last) return false

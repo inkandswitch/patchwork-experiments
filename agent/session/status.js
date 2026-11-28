@@ -95,11 +95,12 @@ export function stoppedFromOutside(doc) {
 export function statusOf(doc) {
   if (!doc) return STATUS.idle
   if (questionsAwaitingAnswer(doc).length) return STATUS.awaitingAnswer
-  if (callsAwaitingApproval(doc).length) return STATUS.awaitingApproval
+  const runnable = runnableCalls(doc)
+  if (!runnable.length && callsAwaitingApproval(doc).length) return STATUS.awaitingApproval
   const stop = stopOf(doc)
   if (stop) return stop.kind === STOP.error ? STATUS.error : STATUS.idle
   if (doc.reconnecting) return STATUS.reconnecting
   if (doc.burst != null) return STATUS.running
-  if (runnableCalls(doc).some((call) => call.where === WHERE.host)) return STATUS.parked
+  if (runnable.some((call) => call.where === WHERE.host)) return STATUS.parked
   return STATUS.idle
 }

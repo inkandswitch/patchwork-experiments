@@ -246,6 +246,7 @@ export function placeObject({ id, name, sourceUrl, providerId, renderUrl, at = n
   const [h, f, a] = [copy(hint), copy(fields), copy(at)];
   return planned(
     (d) => {
+      if (d.objects[id]) throw new Error("This scene already has an object “" + id + "”.");
       const parent = wantParent && d.objects[wantParent] && !isGroup(d.objects[wantParent]) ? wantParent : null;
       const groupWanted = wantGroup !== undefined ? wantGroup : parent ? (resolveGroups(d.objects).get(parent) ?? null) : null;
       const group = groupWanted && isGroup(d.objects[groupWanted]) ? groupWanted : null;

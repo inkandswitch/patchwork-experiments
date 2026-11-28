@@ -50,6 +50,7 @@ import { elementOf, keyOf, parseKey } from "./paths.js";
 import { lookChain } from "./key-order.js";
 import { commandState, distanceTo } from "./commands.js";
 import * as ops from "../shared/ops.js";
+import { planObject } from "../content/prepare-object.js";
 import { createContent } from "../content/content.js";
 import { modelOf, snapshotOf } from "./model.js";
 import { createDisplay } from "./display.js";
@@ -220,6 +221,7 @@ export function createStage({ handle: given, view, n, path = [], frame = () => n
     doc,
     selected: () => viewValue().selected ?? null,
     writable,
+    change: (fn) => { if (writable()) handle.change(fn, { message: stamp({ kernel: "content" }) }); },
     onStatus: statusChanged,
     onDrawn: displayChanged,
     // the sources changed: what each object's content routes to may have too
@@ -526,11 +528,7 @@ export function createStage({ handle: given, view, n, path = [], frame = () => n
    * it writes); refused when the scene has it. Rejects with a sentence to show.
    */
   async function addObject(input, o = {}) {
-    const made = await content.make(input, o);
-    if (dead) throw new Error("The scene was closed.");
-    const id = typeof o.id === "string" && o.id ? o.id : newId("o");
-    if (doc().objects?.[id]) throw new Error(`This scene already has an object “${id}”.`);
-    return ops.placeObject({ ...made, id, parent: o.parent ?? null, group: o.group, before: o.before ?? null, transform: o.transform ?? null, hint: o.hint ?? null, fields: o.fields ?? null });
+    return planObject(content.make, doc, input, o);
   }
 
   /**

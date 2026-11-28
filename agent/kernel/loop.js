@@ -209,15 +209,14 @@ export async function run(opts) {
     // person answers "yes, docs.python.org" and the other two go on waiting.
     releaseNowPermitted(settings)
 
-    const pending = callsAwaitingApproval(store.doc())
-    if (pending.length) return finish(store, OUTCOME.awaitingApproval, emit)
-
     const runnable = runnableCalls(store.doc())
     if (runnable.length) {
       const result = await executeCalls(settings)
       if (result) return result
       continue // results landed; go straight back to the model
     }
+
+    if (callsAwaitingApproval(store.doc()).length) return finish(store, OUTCOME.awaitingApproval, emit)
 
     // ---- 2. Compact first if the conversation has outgrown the window.
     try {
@@ -390,11 +389,9 @@ export async function run(opts) {
       return finish(store, OUTCOME.awaitingAnswer, emit)
     }
 
-    const nowPending = callsAwaitingApproval(store.doc())
-    if (nowPending.length) return finish(store, OUTCOME.awaitingApproval, emit)
-
     const result = await executeCalls(settings)
     if (result) return result
+    if (callsAwaitingApproval(store.doc()).length) return finish(store, OUTCOME.awaitingApproval, emit)
   }
 
   return finish(store, OUTCOME.budgetExhausted, emit)
@@ -436,9 +433,10 @@ export const DEFAULT_COMPACT_AT = 80000
 const COMPACT_PROMPT = `Summarize the conversation above for your own future reference. You are about to lose the detail, so keep what you would need to carry on:
 
 - what the user asked for, in their terms
-- what you did, and what the results were
+- which requested outcomes were verified, how, and which are still missing
+- observed failures and useful native actions, including ones discovered but not yet tried
 - every document URL, tool name and decision that still matters, written out exactly
-- what is still outstanding
+- the next action toward the outstanding user goal. Preserve the scope of examples and label untested inferences
 
 Write it as notes to yourself, not as a message to the user. Be specific and complete rather than brief — this replaces the conversation.`
 

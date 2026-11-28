@@ -180,7 +180,7 @@ describe("content is routed at sync by its provider's kind (STAGE.md, “Views, 
   const tracked = () => s.debug.manager.ids();
   const api = () => s.facet("scene.add");
 
-  it("each object by the kind its provider makes: a file to the queue, a render doc to the manager, a source that builds with no render doc nowhere (and nothing said); content(id) says which", async () => {
+  it("each object by the kind its provider makes: a file to the queue, a render doc to the manager, a built source missing its render is repaired; content(id) says which", async () => {
     const glb = glbFile();
     const gltf = glbFile("part.gltf", "gltf");
     const stl = repo.add({ "@patchwork": { type: "file" }, name: "x.stl", extension: "stl", content: STL });
@@ -200,7 +200,7 @@ describe("content is routed at sync by its provider's kind (STAGE.md, “Views, 
       ["a", true, false, { content: "file" }],
       ["c", true, false, { content: "file" }],
       ["b", false, true, { content: "built" }],
-      ["y", false, false, { content: null }],
+      ["y", false, true, { content: "built" }],
       ["g", false, false, null],
       ["nope", false, false, null],
     ];
@@ -208,10 +208,42 @@ describe("content is routed at sync by its provider's kind (STAGE.md, “Views, 
       const got = api().content(id);
       expect([id, queued().includes(id), tracked().includes(id), got && { content: got.route }]).toEqual([id, inQueue, inManager, load]);
     }
-    expect(api().content("y")).toMatchObject({ route: null, state: null });
-    expect(s.local.get().status.y).toBeUndefined();
+    const repaired = s.doc().objects.y.renderUrl;
+    expect(repaired).toBeTruthy();
+    expect((await repo.find(repaired)).doc()).toMatchObject({ parent: stl.url, providerId: "file-stl", params: { unit: "mm" } });
+    expect(s.doc().objects.b.renderUrl).toBe(render.url);
+    expect(s.doc().objects.a.renderUrl).toBeFalsy();
   });
 
+
+  it("a pinned scene reports a missing render without creating or linking anything", async () => {
+    const source = repo.add({ "@patchwork": { type: "file" }, name: "part.stl", extension: "stl", content: STL });
+    s = await mountStage({ repo, extensions: EXTS });
+    s.unmount();
+    const live = repo.add(emptyScene({ objects: { a: object({ sourceUrl: source.url, providerId: "file-stl" }) }, order: ["a"] }));
+    const creations = repo.created.length;
+    s = await mountStage({ repo, handle: live.view(live.heads()) });
+    await settle();
+    expect(s.local.get().status.a.title).toMatch(/writable view/i);
+    expect(repo.created).toHaveLength(creations);
+    expect(live.doc().objects.a.renderUrl).toBeFalsy();
+  });
+
+  it("the registered placement action uses the editor's provider and protects an occupied ID", async () => {
+    s = await mountStage({ repo, extensions: EXTS });
+    const file = repo.add({ "@patchwork": { type: "file" }, name: "part.stl", extension: "stl", content: STL });
+    const action = await plugins.find((p) => p.id === "scene_add_object").load();
+    const input = { scene: s.handle.url, source: file.url, id: "part" };
+    const out = await action.execute(input, { repo });
+    const placed = s.doc().objects.part;
+    expect(placed.providerId).toBe("file-stl");
+    expect((await repo.find(placed.renderUrl)).doc().parent).toBe(file.url);
+    expect(out.text).toContain(placed.renderUrl);
+    const count = repo.created.length;
+    await expect(action.execute(input, { repo })).rejects.toThrow(/already has/);
+    expect(repo.created).toHaveLength(count);
+    expect(s.doc().order).toEqual(["part"]);
+  });
 
   it("an object whose provider isn't here loads nothing and says so; it loads once a source of that id arrives, by the kind it makes", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

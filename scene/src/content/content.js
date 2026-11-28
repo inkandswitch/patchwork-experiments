@@ -10,10 +10,9 @@ import { createRenderManager } from "./render-manager.js";
 import { createGLBQueue } from "./glb-queue.js";
 import { contentState, statusOf } from "./state.js";
 import { isGroup } from "../shared/groups.js";
-import { contentOf, describeForHumans, describeSource, matchProviders, routeOf, showsContent } from "./providers.js";
-import { newRenderDoc, seededRenderDoc } from "../shared/datatype.js";
-import { defaultParams } from "../shared/params.js";
-import { parseAutomergeLink, parseAutomergeUrl } from "../shared/dnd.js";
+import { contentOf, routeOf, showsContent } from "./providers.js";
+import { prepareObject } from "./prepare-object.js";
+import { parseAutomergeUrl } from "../shared/dnd.js";
 import { fileBytes } from "../shared/file-content.js";
 import { CONTEXT_EVENT, REBUILD_EVENT } from "../shared/embed.js";
 
@@ -46,14 +45,16 @@ function hintVolume(o) {
  *   doc: () => object,
  *   selected: () => string | null,     // this stage's element of the viewer's selection: it loads first
  *   writable: () => boolean,
+ *   change: (fn: Function) => void,  // guarded write to the live scene
  *   onStatus: () => void,              // an object's state changed
  *   onDrawn: () => void,               // something new is drawn (a GLB arrived)
  *   onSources: () => void,             // the sources changed: place every object again
  *   onProviders: () => void,           // which provider a render doc names is known, or changed
  * }} o
  */
-export function createContent({ repo, time, readOnly, announce, root, scope, sources, registry, doc, selected, writable, onStatus, onDrawn, onSources, onProviders }) {
+export function createContent({ repo, time, readOnly, announce, root, scope, sources, registry, doc, selected, writable, change, onStatus, onDrawn, onSources, onProviders }) {
   let dead = false;
+  const repairs = new Map(); // one attempt per object and source until it changes or is retried
   const routes = new Map(); // id → where its content was routed at the last place: "built", "file", "scene" or null
   // id → what is known of its content, by route: { content: "built", ...what the manager said },
   // { content: "file", file: the queue's word }, { content: null, missing: a provider id }
@@ -68,7 +69,7 @@ export function createContent({ repo, time, readOnly, announce, root, scope, sou
   function stateOf(id) {
     const s = objState.get(id);
     if (!s) return null;
-    if (s.content === "built") return s.state;
+    if (s.state) return s.state;
     return contentState({ route: s.content, file: s.file, missing: s.missing });
   }
 
@@ -202,6 +203,30 @@ export function createContent({ repo, time, readOnly, announce, root, scope, sou
     queue.remove(id);
   }
 
+  function missingRender(id, o) {
+    const fail = (error) => ({ state: "failed", in: "load", error, retrying: false });
+    if (!writable() || !o.sourceUrl) {
+      const error = o.sourceUrl ? "Missing render document. Open a writable view to repair this object." : "Missing source document for this built object.";
+      if (objState.get(id)?.state?.error !== error) setState(id, { content: null, state: fail(error) });
+      return;
+    }
+    const { sourceUrl, providerId } = o;
+    const previous = repairs.get(id);
+    if (previous?.sourceUrl === sourceUrl && previous.providerId === providerId) return;
+    const attempt = { sourceUrl, providerId };
+    repairs.set(id, attempt);
+    setState(id, { content: null, state: { state: "loading" } });
+    const current = (obj) => !dead && repairs.get(id) === attempt && obj?.sourceUrl === sourceUrl && obj.providerId === providerId && !obj.renderUrl;
+    make(sourceUrl, { providerId, name: o.name }).then(({ renderUrl }) => {
+      if (!renderUrl || !current(doc().objects?.[id])) return;
+      change((d) => {
+        if (current(d.objects?.[id])) d.objects[id].renderUrl = renderUrl;
+      });
+    }).catch((err) => {
+      if (current(doc().objects?.[id])) setState(id, { content: null, state: fail(String(err?.message ?? err)) });
+    });
+  }
+
   /**
    * Draw object `id` as the doc and the display say: `o` as it is in the doc,
    * `shown` whether it's visible, `show` what an extension displays as its
@@ -212,6 +237,8 @@ export function createContent({ repo, time, readOnly, announce, root, scope, sou
   function place(id, o, { shown, show = undefined, opened = false }) {
     placed.set(id, o);
     const route = typeof show === "string" ? "file" : routeOf(o, kindOf);
+    const needsRender = route == null && o.providerId && kindOf(o.providerId) === "built";
+    if (!needsRender) repairs.delete(id);
     const moved = routes.has(id) && routes.get(id) !== route;
     routes.set(id, route);
     // what was said about content of another kind no longer applies
@@ -263,13 +290,15 @@ export function createContent({ repo, time, readOnly, announce, root, scope, sou
     unload(id);
     applyHint(id, o.hint?.bounds);
     const want = typeof o.providerId === "string" && o.providerId && !sources.has(o.providerId) ? o.providerId : null;
-    if (!want) clearState(id);
+    if (needsRender) missingRender(id, o);
+    else if (!want) clearState(id);
     else if (objState.get(id)?.missing !== want) setState(id, { content: null, missing: want });
     return moved;
   }
 
   /** Object `id` is gone, or is a group: nothing of it loads or is said. */
   function forget(id) {
+    repairs.delete(id);
     unload(id);
     routes.delete(id);
     placed.delete(id);
@@ -298,64 +327,24 @@ export function createContent({ repo, time, readOnly, announce, root, scope, sou
     return true;
   }
 
-  async function titleOf(sourceDoc, datatype) {
-    try {
-      const reg = datatype ? await registry("patchwork:datatype") : null;
-      const dt = reg ? await reg.load(datatype) : null;
-      const t = dt?.module?.getTitle?.(sourceDoc);
-      if (t) return String(t);
-    } catch {
-      // fall back below
+  async function make(input, opts) {
+    function check() {
+      if (dead) throw new Error("The scene was closed.");
+      if (!writable()) throw new Error("This scene is read-only here.");
     }
-    return String(sourceDoc?.title || sourceDoc?.name || datatype || "Object");
-  }
-
-  /**
-   * What adding a document to the scene as an object needs of content: its
-   * provider (`providerId`, else the best match) and, when the provider's
-   * content is "built", a render doc of its own (none when it is "file").
-   * Writing the object is the caller's (ops.js placeObject).
-   * @param {string} input  an automerge URL (or anything parseAutomergeLink reads)
-   * @param {{ providerId?, name?, heads?, render? }} [opts]  heads (or heads in the URL): fixed at that
-   *   version; render: a render doc to start the new one from (a copy's: transfer.js renderSeed)
-   * @returns {Promise<{ name, sourceUrl, providerId, renderUrl, at }>} rejects with a sentence to show
-   */
-  async function make(input, opts = {}) {
-    if (!writable()) throw new Error("This scene is read-only here.");
-    const link = parseAutomergeLink(input);
-    if (!link) throw new Error("That doesn't look like an automerge URL.");
-    const url = link.url;
-    const heads = opts.heads?.length ? opts.heads : link.heads;
-    let source;
-    try {
-      source = await repo.find(url);
-    } catch (err) {
-      throw new Error(`Couldn't open that document: ${err?.message ?? err}`);
-    }
-    const sourceDoc = source.doc();
-    const info = describeSource(sourceDoc);
-    if (dead) throw new Error("The scene was closed.");
-    const providers = matchProviders(listProviders(), info);
-    const provider = opts.providerId ? (providers.find((p) => p.id === opts.providerId) ?? null) : (providers[0] ?? null);
-    if (!provider) {
-      if (opts.providerId) throw new Error(`The provider “${opts.providerId}” can't show ${describeForHumans(info)}.`);
-      throw new Error(`No scene provider is installed for ${describeForHumans(info)}.`);
-    }
-    const name = opts.name || (await titleOf(sourceDoc, info.datatype));
-    // A "file" provider's source already is a GLB: no render doc, no copy (README.md, "`scene` — the composition").
-    const renderHandle = contentOf(provider) !== "built" ? null : await repo.create2(seededRenderDoc(newRenderDoc({ title: name, parent: url, providerId: provider.id, params: defaultParams(provider.params) }), opts.render));
-    if (renderHandle) createdHere.add(renderHandle.url);
-    if (dead) throw new Error("The scene was closed.");
-    // A URL with heads names a version: show that one. (A file object is
-    // shown straight from its file, so it has nothing to fix.) A link with
-    // heads is a pinned value of that scene (native/links.js).
-    const at = heads?.length && (renderHandle || contentOf(provider) === "scene") ? { heads: [...heads] } : null;
-    return { name, sourceUrl: url, providerId: provider.id, renderUrl: renderHandle?.url ?? null, at };
+    const made = await prepareObject({ repo, registry, check }, input, opts);
+    if (made.renderUrl) createdHere.add(made.renderUrl);
+    return made;
   }
 
   /** Build an object's render doc now (loading it first if it's hidden). @returns {boolean} whether there was one */
   function rebuild(id) {
     const o = doc().objects?.[id];
+    if (o?.providerId && !o.renderUrl && writable() && kindOf(o.providerId) === "built") {
+      repairs.delete(id);
+      missingRender(id, o);
+      return true;
+    }
     if (!o?.renderUrl) return false;
     if (manager.has(id)) {
       manager.rebuild(id);
