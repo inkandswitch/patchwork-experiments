@@ -133,6 +133,10 @@ export function toOpenAIMessages(system, messages, { dropImages = false } = {}) 
         content: typeof r.output === "string" ? r.output : JSON.stringify(r.output),
       })
 
+    }
+
+    // Keep every tool result in this batch adjacent to the assistant call.
+    for (const r of results) {
       // A tool message may only carry text, so a screenshot follows as its own
       // user message. This is the standard workaround and every vision model
       // reads it the same way — and a model that is not one rejects the whole
@@ -140,13 +144,13 @@ export function toOpenAIMessages(system, messages, { dropImages = false } = {}) 
       // A file a tool handed over (a PDF) follows as its own user message, as
       // an image does: a tool message carries text only.
       if (r.file?.data) {
-        out.push({ role: "user", content: [{ type: "text", text: "File from the tool call above:" }, fileContent(r.file)] })
+        out.push({ role: "user", content: [{ type: "text", text: results.length === 1 ? "File from the tool call above:" : `File from tool call ${r.callId}:` }, fileContent(r.file)] })
       }
       if (r.image && !dropImages) {
         out.push({
           role: "user",
           content: [
-            { type: "text", text: "Image from the tool call above:" },
+            { type: "text", text: results.length === 1 ? "Image from the tool call above:" : `Image from tool call ${r.callId}:` },
             { type: "image_url", image_url: { url: r.image } },
           ],
         })

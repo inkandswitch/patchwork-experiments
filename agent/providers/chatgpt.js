@@ -688,6 +688,7 @@ export default {
   id,
   name,
   signIn,
+  limits: { outputCap: false, sessionTokens: 1_000_000 },
   stream,
   models,
   describeModel,

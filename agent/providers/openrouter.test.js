@@ -26,6 +26,21 @@ const collect = async (iterable) => {
 }
 
 describe("toOpenAIMessages", () => {
+  it("keeps parallel results consecutive when the first contains media", () => {
+    const out = toOpenAIMessages("", [
+      { role: "assistant", content: [
+        { type: "call", id: "first", name: "screenshot" },
+        { type: "call", id: "second", name: "read" },
+      ] },
+      { role: "tool", content: [
+        { type: "result", callId: "first", output: "screenshot", image: "data:image/png;base64,AA" },
+        { type: "result", callId: "second", output: "text" },
+      ] },
+    ])
+    expect(out.map((message) => message.role)).toEqual(["assistant", "tool", "tool", "user"])
+    expect(out[3].content[0].text).toContain("first")
+  })
+
   it("keeps a turn's text parts apart, so a URL never runs into the words after it", () => {
     const note = "[Workspace when this message was sent]\nFocused: \"board\" — automerge:xaDNcJdLK5n9ia6BqPQebwR4xnU"
     const [user] = toOpenAIMessages(null, [{ role: "user", content: [{ type: "text", text: note }, { type: "text", text: "okay, the board" }] }])

@@ -358,13 +358,46 @@ function isPdfAttachment(block) {
 }
 
 /**
- * Rough size of what would be sent, in tokens.
- *
- * Four characters per token is crude, but it is provider-neutral and free,
- * which a real tokenizer is neither. It only has to be good enough to decide
- * *when* to compact.
+ * Estimate model input rather than transport bytes. Media costs are provisional
+ * until the provider reports usage. Encrypted replay is opaque on the wire.
  */
-export function estimateTokens(doc, system = "") {
-  const request = toRequest(doc, { system })
-  return Math.ceil((system.length + JSON.stringify(request.messages).length) / 4)
+export function estimateInput({ system = "", messages, tools = [] }) {
+  let tokens = Math.ceil((system.length + JSON.stringify(tools).length) / 4)
+  for (const { content } of messages) {
+    tokens += 4
+    for (const part of content) {
+      const { image, file, data, ...text } = part
+      tokens += Math.ceil(JSON.stringify(text).length / 4)
+      if (image) tokens += 1024
+      if (file || part.type === "file") tokens += 8192
+    }
+  }
+  return tokens
+}
+
+export function estimateTokens(doc, system = "", tools = []) {
+  return estimateInput({ ...toRequest(doc, { system }), tools })
+}
+
+/** Leave complete tool exchanges on one side of the summary boundary. */
+export function compactionWindow(turns, keep) {
+  const summary = turns.findLast((turn) => turn.blocks?.some((block) => block.type === "summary"))
+  const prior = summary?.blocks.find((block) => block.type === "summary")
+  const priorEnd = prior ? turns.findIndex((turn) => turn.id === prior.upToTurnId) : -1
+  const first = prior && priorEnd < 0 ? turns.indexOf(summary) + 1 : priorEnd + 1
+  let cut = turns.length - keep
+  const resultTurns = new Map()
+  for (const [index, turn] of turns.entries()) {
+    for (const block of turn.blocks ?? []) {
+      if (block.type === "result") resultTurns.set(block.callId, index)
+    }
+  }
+  for (let index = cut - 1; index >= first; index--) {
+    if (turns[index].blocks?.some((block) => block.type === "call" && resultTurns.get(block.id) >= cut)) cut = index
+  }
+  if (cut <= first) return null
+
+  const prefix = turns.slice(0, cut)
+  if (summary && !prefix.includes(summary)) prefix.push(summary)
+  return { turns: prefix, upTo: turns[cut - 1] }
 }

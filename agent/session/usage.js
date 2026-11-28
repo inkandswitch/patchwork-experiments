@@ -21,6 +21,7 @@ export function addUsage(doc, usage) {
   doc.usage.turns += 1
   // Input tokens served from the prompt cache, at a fraction of the price.
   if (usage?.cached) doc.usage.cached = (doc.usage.cached ?? 0) + usage.cached
+  if (usage?.reasoning) doc.usage.reasoning = (doc.usage.reasoning ?? 0) + usage.reasoning
   if (typeof usage?.cost === "number" && Number.isFinite(usage.cost)) {
     doc.usage.cost = (doc.usage.cost ?? 0) + usage.cost
     if (usage.estimated) doc.usage.costEstimated = true

@@ -20,7 +20,7 @@ import { CALL, WHERE } from "../session/schema.js"
 import { STOP, stopOf, stoppedFromOutside } from "../session/status.js"
 import { askOf, covered, needsApproval, ownGrant } from "../session/grants.js"
 import { addUsage, costOf, dollars } from "../session/usage.js"
-import { resultsToKeepWhole, pinResult, rejectSentImages, toRequest, estimateTokens, DENIED_RESULT } from "../session/request.js"
+import { resultsToKeepWhole, pinResult, rejectSentImages, toRequest, estimateInput, compactionWindow, DENIED_RESULT } from "../session/request.js"
 import { makeTurn, textBlock, contextBlock, reasoningBlock, callBlock, resultBlock, summaryBlock, attachmentBlock, noticeBlock, carryOf } from "../session/blocks.js"
 import { unansweredCalls, callsAwaitingApproval, questionsAwaitingAnswer, runnableCalls, findCall, findResult, move, results as landed } from "../session/calls.js"
 import { recordArtifact } from "../session/made.js"
@@ -150,6 +150,8 @@ export async function run(opts) {
       : null,
     // List prices, for estimating a request's cost when the provider does not
     // report one.
+    contextWindow: modelInfo?.context ?? Infinity,
+    defaultEffort: modelInfo?.defaultEffort ?? null,
     prices: modelInfo ? { promptPerM: modelInfo.promptPerM ?? null, completionPerM: modelInfo.completionPerM ?? null } : null,
     repeatWindow: opts.repeatWindow ?? REPEAT_WINDOW,
     sessionUrl: opts.sessionUrl ?? null,
@@ -189,8 +191,8 @@ export async function run(opts) {
       const ended = await opts.boundary()
       if (ended) return ended
     }
-    const spent = spentBudget(store.doc())
-    if (spent) return stopForBudget(store, spent, emit)
+    const budgetStop = checkBudget(settings)
+    if (budgetStop) return budgetStop
 
     // ---- 1. Anything already pending decides what happens before we call out.
     //
@@ -217,7 +219,11 @@ export async function run(opts) {
 
     // ---- 2. Compact first if the conversation has outgrown the window.
     try {
-      await maybeCompact(settings)
+      if (await maybeCompact(settings)) {
+        if (signal?.aborted || !stillOurs() || stopOf(store.doc())) return stopped()
+        const budgetStop = checkBudget(settings)
+        if (budgetStop) return budgetStop
+      }
     } catch (err) {
       if (signal?.aborted) return stopped()
       if (isInterruption(err)) return reconnect(store, err, emit)
@@ -281,15 +287,13 @@ export async function run(opts) {
           settings.capabilities?.maxOutput ?? Infinity,
           (settings.paramsOverride?.maxTokens ?? store.doc().config?.params?.maxTokens ?? 8192) * 2
         )
-        settings.paramsOverride = { ...(settings.paramsOverride ?? {}), maxTokens }
-        // A turn that was mostly thinking will only think longer with more
-        // room. Turn the thinking down as well, a step each time. Mostly, not
-        // wholly: a turn that thinks at length and then has its long write
-        // cut off would otherwise keep the same thinking and run out the same
-        // way every time.
-        if (mostlyThinking(turnById(store.doc(), assistant.turnId), assistant.broken)) {
+        const outputCap = provider.limits?.outputCap !== false
+        settings.paramsOverride = { ...settings.paramsOverride }
+        if (outputCap) settings.paramsOverride.maxTokens = maxTokens
+        if (!outputCap || mostlyThinking(turnById(store.doc(), assistant.turnId), assistant.broken)) {
           const current = settings.paramsOverride.reasoning ?? store.doc().config?.params?.reasoning ?? null
-          settings.paramsOverride.reasoning = quieterReasoning(current, settings.capabilities, maxTokens)
+          const quieter = quieterReasoning(current, { ...settings.capabilities, defaultEffort: settings.defaultEffort }, outputCap ? maxTokens : null)
+          if (quieter) settings.paramsOverride.reasoning = outputCap ? quieter : { ...current, ...quieter }
         }
         nudge(
           store,
@@ -306,9 +310,11 @@ export async function run(opts) {
       return fail(
         store,
         `Cut off by the model's output limit ${truncations} times. ` +
-          "It is spending its output budget on thinking before it acts. Raise `params.maxTokens` in this " +
-          "session's config, cap the thinking with `params.reasoning` (e.g. { effort: \"low\" } or " +
-          "{ max_tokens: 1024 }), or pick a model that reasons less.",
+          (provider.limits?.outputCap === false
+            ? "Try a lower reasoning effort or split the task into smaller steps."
+            : "It is spending its output budget on thinking before it acts. Raise `params.maxTokens` in this " +
+              "session's config, cap the thinking with `params.reasoning` (e.g. { effort: \"low\" } or " +
+              "{ max_tokens: 1024 }), or pick a model that reasons less."),
         OUTCOME.truncated,
         emit,
         "output limit"
@@ -443,50 +449,62 @@ Write it as notes to yourself, not as a message to the user. Be specific and com
  * failing — a large request is better than no request.
  */
 async function maybeCompact(settings) {
-  const { store, provider, system, key, signal, emit, capabilities } = settings
+  const { store, provider, system, key, signal, emit, capabilities, stillOurs } = settings
   const doc = store.doc()
-  const threshold = doc.config?.compactAt ?? DEFAULT_COMPACT_AT
+  const model = doc.config?.model
+  const context = settings.contextWindow
+  const threshold = Math.min(doc.config?.compactAt ?? DEFAULT_COMPACT_AT, Math.floor(context * 0.75))
+  const built = toRequest(doc, { system })
+  const estimate = estimateInput({ ...built, tools: settings.toolset.schemas })
+  const last = settings.inputUsage
+  const overhead = last && last.model === model ? Math.max(0, last.actual - last.estimated) : 0
+  if (estimate + overhead < threshold) return false
 
-  if (estimateTokens(doc, system) < threshold) return false
+  const window = compactionWindow(doc.turns ?? [], 6)
+  if (!window || settings.lastCompaction === window.upTo.id) return false
+  const { upTo } = window
+  settings.lastCompaction = upTo.id
+  emit({ type: "compacting", upToTurnId: upTo.id })
 
-  const turns = doc.turns ?? []
-  // Keep the most recent exchanges intact; they are what the next turn is
-  // actually about. Summarize everything before them.
-  const keep = 6
-  if (turns.length <= keep + 1) return false
-  const upTo = turns[turns.length - keep - 1]
-
-  emit({ type: "compacting", turns: turns.length - keep })
-
-  const window = { ...doc, turns: turns.slice(0, turns.length - keep) }
-  const request = toRequest(window, { system })
+  const request = toRequest({ ...doc, turns: window.turns }, { system })
+  request.messages = await withFileData(request.messages, settings.ctx?.repo)
   request.messages.push({ role: "user", content: [{ type: "text", text: COMPACT_PROMPT }] })
 
   let text = ""
+  let stop = null
   try {
     for await (const event of provider.stream({
       ...request,
       tools: [],
-      model: doc.config?.model,
-      params: { ...(doc.config?.params ?? {}), maxTokens: 4000 },
+      model,
+      params: provider.limits?.outputCap === false
+        ? doc.config?.params ?? {}
+        : { ...doc.config?.params, maxTokens: Math.min(4000, capabilities?.maxOutput ?? Infinity) },
       capabilities: capabilities ?? null,
+      cacheKey: sessionKey(settings.sessionUrl),
       key,
       signal,
     })) {
+      if (event.type === "usage") recordUsage(settings, event)
       if (event.type === "text") text += event.delta
+      if (event.type === "stop") stop = event.reason
     }
   } catch (err) {
-    // No network is no network for the turn after it either: wait for it.
     if (isInterruption(err)) throw err
     emit({ type: "compact-failed", error: String(err?.message ?? err) })
-    return false
+    return true
   }
 
-  if (!text.trim()) return false
+  if (signal?.aborted || !stillOurs() || stopOf(store.doc())) return true
+  if (!text.trim() || (stop !== "end" && stop !== "stop")) {
+    emit({ type: "compact-failed", error: `Summary did not complete (${stop ?? "no stop reason"})` })
+    return true
+  }
 
   store.change((d) => {
     d.turns.push(makeTurn("user", [summaryBlock(text, upTo.id)]))
   })
+  settings.inputUsage = null
   emit({ type: "compacted", supersededUpTo: upTo.id, summaryChars: text.length })
   return true
 }
@@ -501,6 +519,12 @@ async function maybeCompact(settings) {
  * block — and text is appended through a batching appender so a long answer
  * is not one automerge change per token.
  */
+function recordUsage(settings, event) {
+  const priced = { ...event, ...costOf(event, settings.prices) }
+  settings.store.change((doc) => addUsage(doc, priced))
+  settings.emit({ type: "usage", ...priced })
+}
+
 async function streamTurn(opts) {
   const { store, provider, toolset, signal, system, flushMs = 120, emit, stillOurs } = opts
 
@@ -655,9 +679,8 @@ async function streamTurn(opts) {
       } else if (event.type === "carry") {
         carry = event.data ?? null
       } else if (event.type === "usage") {
-        const priced = { ...event, ...costOf(event, opts.prices) }
-        store.change((d) => addUsage(d, priced))
-        emit({ type: "usage", ...priced })
+        recordUsage(opts, event)
+        if (event.in > 0) opts.inputUsage = { model: request.model, actual: event.in, estimated: estimateInput(request) }
       } else if (event.type === "stop") {
         stopReason = event.reason
       }
@@ -1041,8 +1064,22 @@ export function quieterReasoning(current, capabilities, maxTokens) {
     const lower = allowed.find((e) => EFFORTS.indexOf(e) > (from < 0 ? 1 : from))
     if (lower) return { effort: lower }
   }
+  if (maxTokens == null) return null
   const cap = current?.max_tokens ? Math.floor(current.max_tokens / 2) : Math.floor(maxTokens / 4)
   return { max_tokens: Math.max(512, cap) }
+}
+
+function checkBudget({ store, provider, emit }) {
+  const doc = store.doc()
+  if (provider.limits?.sessionTokens != null) {
+    const configured = doc.config?.tokenBudget
+    const limit = Number.isFinite(configured) && configured >= 0 ? configured : provider.limits.sessionTokens
+    const spent = (doc.usage?.in ?? 0) + (doc.usage?.out ?? 0)
+    if (spent < limit) return null
+    return fail(store, `Stopped after using ${spent} tokens. Raise config.tokenBudget above ${spent} (current limit ${limit}) to continue.`, OUTCOME.budgetExhausted, emit, "token-budget")
+  }
+  const spent = spentBudget(doc)
+  return spent ? stopForBudget(store, spent, emit) : null
 }
 
 /**
