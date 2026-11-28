@@ -1,11 +1,11 @@
 // Plugin metadata only. This module runs in a worker: no imports, no DOM, and
 // every field except load() must survive structuredClone.
 //
-// Sailing is not a datatype or a tool. It is scene extensions, parts and two
+// Sailing is not a datatype or a tool. It is scene extensions, parts and three
 // templates (see the scene package's STAGE.md). The wind it sails in is the
 // world's `wind` ambient, which the weather package offers from the scene
 // trait `weather` (weather/WEATHER.md); sailing offers no ambient, and its
-// Sea and Sloop write a `weather` where a scene has none, as data:
+// Sea, Sloop and Laser write a `weather` where a scene has none, as data:
 // - "sailing.sea" runs in a scene with an object carrying the sea trait: a
 //   behaviour put on a water body (the water package's `water` object
 //   trait), it makes that body's waves from the world's wind and gives them
@@ -21,17 +21,18 @@
 //   object with a sea on it) under the weather, seen from her quarter
 //   (view.start's home), so a click on her comes aboard; "ship-at-anchor"
 //   lays her out lying at anchor off an islet, sail down, in a moderate
-//   breeze;
+//   breeze; "laser-at-sea" lays out a Laser dinghy under way on a reach;
 // - parts for the editor's parts bin (scene:part): a Sea, the sloop whole
-//   (she brings a Sea and the weather where the scene has no open water),
-//   and her mast and sail, wheel, windlass and anchor, ladder, mainsheet,
-//   jib winches and companionway on their own, to drag onto any hull (one
+//   and the Laser whole (each brings a Sea and the weather where the scene
+//   has no open water), and the sloop's mast and sail, wheel, windlass and
+//   anchor, ladder, mainsheet, jib winches and companionway, and the Laser's
+//   tiller and centreboard, on their own, to drag onto any hull (one
 //   modelled elsewhere, with Ship on it); and buoys and an islet to sail
 //   past.
 // A sea, a ship or a station by hand comes from the inspector's "Add
 // behaviour…", which reads `describes`.
 
-const TRAITS = ["sailing.ship", "sailing.helm", "sailing.sail", "sailing.jib", "sailing.winch", "sailing.anchor", "sailing.mainsheet", "sailing.hook", "sailing.ladder", "sailing.float"];
+const TRAITS = ["sailing.ship", "sailing.helm", "sailing.tiller", "sailing.sail", "sailing.jib", "sailing.winch", "sailing.anchor", "sailing.mainsheet", "sailing.board", "sailing.hook", "sailing.ladder", "sailing.float"];
 
 // what the traits are, for the scene's inspector ("Add behaviour…"), so a
 // ship can be rigged without a script. Who's at a station is a claim, and
@@ -55,6 +56,12 @@ const DESCRIBES = {
     name: "Helm",
     on: "object",
     blurb: "A station that steers the ship it's attached to; turns about its own Z axis to show the rudder",
+    fields: [{ key: "angle", label: "Angle", kind: "number", default: 0, min: -1, max: 1, step: 0.01 }],
+  },
+  "sailing.tiller": {
+    name: "Tiller",
+    on: "object",
+    blurb: "A station that steers the ship it's attached to by a tiller: turns about its own Y axis (the rudder stock), the blade aft of it swinging the other way from the tiller. Whoever holds it sits on her side deck, works her sheet, and is her crew's weight",
     fields: [{ key: "angle", label: "Angle", kind: "number", default: 0, min: -1, max: 1, step: 0.01 }],
   },
   "sailing.sail": {
@@ -94,6 +101,11 @@ const DESCRIBES = {
     name: "Mainsheet",
     on: "object",
     blurb: "A station in the cockpit for the ship's sail: stand at it to trim the sheet (Q / E) and hoist or lower the sail (hold R)",
+  },
+  "sailing.board": {
+    name: "Centreboard",
+    on: "object",
+    blurb: "The ship's centreboard or daggerboard, reaching down from where it leaves her bottom (its own −Y): capsized, a sailor in the water climbs onto it and leans back to right her",
   },
   "sailing.hook": {
     name: "Anchor (the hook)",
@@ -157,6 +169,9 @@ export const plugins = [
     { id: "mainsheet", name: "Mainsheet", icon: "Sailboat", description: "A traveller and block for the cockpit, under the boom's end: stand at it to trim and hoist the sail", tags: ["sailing.mainsheet"], traits: ["sailing.mainsheet"] },
     { id: "winches", name: "Jib winches", icon: "Sailboat", description: "A winch either side of the cockpit for the jib's sheets: stand at one to trim the jib, back it and furl it", tags: ["sailing.winch"], traits: ["sailing.winch"] },
     { id: "companionway", name: "Companionway", icon: "DoorOpen", description: "The way below, at the forward end of the cockpit: washboards, and a hatch that slides open along the cabin top", tags: ["sailing.companionway"], traits: ["traversal.exit", "joints.slide"] },
+    { id: "laser", name: "Laser", icon: "Sailboat", description: "A Laser (ILCA 7) dinghy, rigged and ready for one sailor: hull, mast and sail, tiller and centreboard. Brings a Sea and the weather if the scene has no open water", traits: ["sailing.ship", "water", "sailing.sea", "weather"] },
+    { id: "tiller", name: "Tiller", icon: "Sailboat", description: "A tiller and its rudder, hung on her transom: take it to steer, and work her sheet from it", tags: ["sailing.tiller"], traits: ["sailing.tiller"] },
+    { id: "centreboard", name: "Centreboard", icon: "Sailboat", description: "A dinghy's daggerboard, down through her trunk: what she sails against, and what a capsized sailor climbs onto to right her", tags: ["sailing.board"], traits: ["sailing.board"] },
     { id: "redBuoy", name: "Red buoy", icon: "Circle", description: "A channel marker that rides the waves", traits: ["sailing.float"] },
     { id: "greenBuoy", name: "Green buoy", icon: "Circle", description: "A channel marker that rides the waves", traits: ["sailing.float"] },
     { id: "islet", name: "Islet", icon: "Mountain", description: "A rock with a little grass, to sail round" },
@@ -187,6 +202,16 @@ export const plugins = [
     description: "A sloop lying at anchor off an islet in a moderate breeze, sail down: somewhere to set things up aboard, and to get under way from",
     async load() {
       return (await import("./template.js")).atAnchor;
+    },
+  },
+  {
+    type: "scene:template",
+    id: "laser-at-sea",
+    name: "Laser at sea",
+    icon: "Sailboat",
+    description: "A Laser dinghy under way on a reach in a 10-knot breeze, ready for one sailor",
+    async load() {
+      return (await import("./template.js")).laserAtSea;
     },
   },
 ];
