@@ -13,20 +13,24 @@
 //     of world time small);
 //  2. A comes aboard (a click on her) at her helmsman's spot, looks at her
 //     tiller and F takes it: A's station is the tiller, the doc's station
-//     claim names A, the hint names steering, hiking and Space cross;
+//     claim names A, the hint names steering, hiking and Space cross; A sits
+//     on the windward side deck, and the view looks forward over her; Q
+//     trims the template's luffing main until it draws, and a balancing
+//     sailor (S / W on her heel and its rate: balance()) keeps her up;
 //  3. D turns the tiller to port (her bow to starboard) as drawn, and she
-//     turns to starboard; A the other way;
+//     turns to starboard; A the other way (a small push each way: at full
+//     helm a Laser tacks in a second and a half);
 //  4. W hikes: the hint says hiked, the tiller's live `crew` goes toward ±1
-//     and her heel goes to windward against sitting on the side deck; S sits
-//     in;
+//     and her heel goes to windward; S sits in;
 //  5. Space crosses: `crew` changes sign, and the eye goes across her in
 //     about a second;
-//  6. she's capsized (crossed to leeward and hiked out there, the sheet
-//     hauled in, heading up): past 65° A is in the water, the tiller's claim
-//     gone; how long she lies on her side before she turns turtle;
-//  7. from the water by her board, the prompt offers to climb onto it (or
-//     onto her, turned turtle); F takes it, W leans back, she comes up within
-//     about 10 s of world time and A is back at the tiller;
+//  6. crossed to leeward with the main drawing, she goes over: past 65° A
+//     is in the water (where, against her board), the tiller's claim gone;
+//     how long she lies on her side before she turns turtle;
+//  7. from the water by her board, the prompt offers to climb onto her
+//     (turned turtle); F takes it, W leans back, she comes up within about
+//     10 s of world time and A is back at the tiller, and stays up;
+//     7b. over again, and righted from her side ("Climb onto the board");
 //  8. nothing threw (walk's invariant asserted on every step: the page's
 //     __WALK_ASSERT__), nothing warned.
 // Headless Chrome refuses pointer lock, so A plays without it (drag to look),
@@ -76,6 +80,13 @@ const apply = (m, [x, y, z]) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * 
 /** How far her mast points up (1 upright, 0 flat, −1 turned turtle). */
 const upOf = (m) => m[5] / Math.hypot(m[4], m[5], m[6]);
 const T0 = Date.now();
+/** The view's camera: its eye in her frame, and its look's yaw off her bow (+ to port) and pitch, in degrees. */
+const camLook = async () => {
+  const m = await P(`worldOf('${report.ids.hull}', 'a')`);
+  const c = await P("cam('a')");
+  const yp = await P("yawPitch('a')");
+  return { eyeLocal: r3(toLocal(m, c.position)), yawOffBowDeg: deg(wrap(yp.yaw - headingOf(m))), pitchDeg: deg(yp.pitch) };
+};
 const section = (name) => console.error(`---- ${name} at ${((Date.now() - T0) / 1000).toFixed(0)} s`);
 
 // keys, each waited for until the page has seen it (cdp.mjs keySent's count), so no frame passes before it lands
@@ -89,6 +100,54 @@ async function keySent(params) {
 const keyDown = (k) => keySent({ type: "keyDown", key: KEY[k][0], code: KEY[k][1], windowsVirtualKeyCode: KEY[k][2], ...(k.length === 1 ? { text: k } : {}) });
 const keyUp = (k) => keySent({ type: "keyUp", key: KEY[k][0], code: KEY[k][1], windowsVirtualKeyCode: KEY[k][2] });
 async function press(k, ms = 60) { await keyDown(k); await b.rest(ms); await keyUp(k); await b.rest(60); }
+
+/** A key held down until another is wanted (one holder per hand). */
+function holder() {
+  let held = null;
+  return {
+    async to(k) { if (held === k) return; if (held) await keyUp(held); held = k; if (k) await keyDown(k); },
+    get held() { return held; },
+  };
+}
+/**
+ * The sailor's balance at the tiller, one look: her heel half a second on (from its rate) toward the side A sits
+ * on (to windward) past 2° → S (sit in); to leeward past 8° → W (hike out); else neither.
+ */
+function balancer(ids) {
+  let prev = null;
+  return async (hand) => {
+    const heel = (await P(`read('${ids.hull}', 'a')`)).heel;
+    const t = await P("clock('a')");
+    const crew = (await P(`value('${ids.tiller}', 'a')`)).crew;
+    const rate = prev && t - prev.t > 1e-3 ? (heel - prev.heel) / (t - prev.t) : 0;
+    prev = { t, heel };
+    const ahead = (Math.sign(crew) || 1) * (heel + 0.5 * rate);
+    await hand.to(ahead > (2 * Math.PI) / 180 ? "s" : ahead < (-8 * Math.PI) / 180 ? "w" : null);
+    return { heel, crew };
+  };
+}
+/**
+ * A sailor keeping her up at the tiller for `ms` of the page's clock (balancer()). Stops if A leaves the
+ * tiller. → { aboard, rows: [t, heel°, crew] every 0.4 s }
+ */
+async function balance(ids, ms) {
+  const hand = holder();
+  const look = balancer(ids);
+  const rows = [];
+  const t0 = await P("clock('a')");
+  let aboard = true;
+  try {
+    for (let i = 0; i * 100 < ms; i++) {
+      if ((await P("me('a')")).station !== ids.tiller) { aboard = false; break; }
+      const { heel, crew } = await look(hand);
+      if (i % 4 === 0) rows.push([n2((await P("clock('a')")) - t0), deg(heel), n2(crew)]);
+      await b.rest(100);
+    }
+  } finally {
+    await hand.to(null);
+  }
+  return { aboard, rows };
+}
 
 async function pointAt(id) {
   const at = await P(`aimAt('${id}', 'a')`);
@@ -105,6 +164,29 @@ async function pointNearest(id) {
   await b.move(at.x, at.y);
   await b.rest(150);
   return at;
+}
+/**
+ * Point at `id` where the view's look lands on it too: the pick (aimNearest's) sees through the sea, which the
+ * look doesn't (from the water, part of her board is under it). Candidates from a grid of picks, nearest first,
+ * each tried until the view's hovered is it.
+ */
+async function pointVisible(id) {
+  const cands = await js(`(() => {
+    const p = window.__p, v = p.A.viewport, r = v.canvas.getBoundingClientRect(), parents = p.A.scene().parents;
+    const under = (h) => { for (let x = h, n = 0; x != null && n < 32; x = parents.get(x), n++) if (x === '${id}') return true; return false; };
+    const out = [];
+    for (let y = 4; y < r.height - 4; y += 6) for (let x = 4; x < r.width - 4; x += 6) { const hit = v.pick(x, y); if (hit && under(hit.id)) out.push({ x: r.left + x, y: r.top + y, distance: hit.distance }); }
+    out.sort((a, c) => a.distance - c.distance);
+    // spread out: every few, up the screen first (above the water)
+    return out.filter((_, i) => i % Math.max(1, Math.floor(out.length / 10)) === 0).sort((a, c) => a.y - c.y).slice(0, 10).map((c) => ({ ...c, of: out.length }));
+  })()`);
+  for (const c of cands) {
+    await b.move(c.x + 1, c.y);
+    await b.move(c.x, c.y);
+    await b.rest(50);
+    if (await P(`lookIsAt('${id}', 'a')`)) return c;
+  }
+  return null;
 }
 
 try {
@@ -159,7 +241,7 @@ try {
   const mH0 = await P(`worldOf('${hull}', 'a')`);
   const standW = apply(mT0, stand.at);
   const standL = toLocal(mH0, standW);
-  const feetL = meAboard.position ? toLocal(mH0, meAboard.position) : null;
+  const feetL = meAboard.position; // walk's feet, aboard: in her frame
   report.measured.aboard = { stand, standLocal: r3(standL), feetLocal: r3(feetL), me: meAboard };
   check("a click on her comes aboard, standing at her helmsman's spot (the tiller's stand spot, on her cockpit floor)", !!boarded && meAboard.on === hull && feetL && Math.hypot(feetL[0] - standL[0], feetL[2] - standL[2]) < 0.4, report.measured.aboard);
   // look at the tiller: from her helmsman's spot, down at it (a few looks, the first whose prompt offers the helm)
@@ -173,6 +255,9 @@ try {
     if (verbsT.some((v) => v.command === "helm" && !v.disabled)) { report.measured.tillerLook = { yaw: n2(yaw), pitch, aim: aimT }; break; }
   }
   check("looking at her tiller, the prompt offers to take the helm (F)", verbsT.some((v) => v.command === "helm" && !v.disabled), { aimT, verbsT, hovered: await P("hovered('a')") });
+  // where her own crew sat, sailing herself (the physics' crew, −1..1 of the arm: her last step's state)
+  const crewOf = () => js(`window.__p.ctx('a').sim.stepped('${hull}')?.state?.crew ?? null`);
+  const autoCrew = await crewOf();
   await press("f");
   await b.rest(300);
   const atTiller = await P("me('a')");
@@ -187,8 +272,23 @@ try {
   const windSide = (rd0?.apparentWind?.angle ?? 1) >= 0 ? 1 : -1; // +1 the wind from starboard
   report.measured.windSide = windSide > 0 ? "starboard" : "port";
   check("taking it, A sits on her windward side deck: the live crew on the windward side, at the seat", Number.isFinite(cv0) && Math.sign(cv0) === windSide && Math.abs(cv0) > 0.4, { crew: cv0, apparentWind: rd0?.apparentWind });
-  // look forward from the seat for the picture
+  // where the seat's eye is (her frame) and which way it looks (yaw from her bow, + to port; pitch)
+  report.measured.seatLook = await camLook();
+  check("at the tiller the view looks forward over her (within 100° of her bow), not out astern", Math.abs(report.measured.seatLook.yawOffBowDeg) < 100, report.measured.seatLook);
+  report.measured.seat = { autoCrewBefore: n3(autoCrew), crewTaken: n3(cv0), physicsCrewAfter: n3(await crewOf()), main: (await P("text('[data-k=\"main\"]', 'a')"))[0] ?? null };
   await shot("2-seat");
+  // the template leaves her sheet at 50%, which the HUD calls luffing: no heeling force to sit out against. A sailor
+  // trims first (Q until the HUD's main row says drawing) and sits in or hikes to keep her up (balance())
+  const mainRow = async () => (await P("text('[data-k=\"main\"]', 'a')"))[0] ?? "";
+  const trim = { before: await mainRow(), heelBefore: deg((await P(`read('${hull}', 'a')`)).heel) };
+  await keyDown("q");
+  await until(`/drawing|stalled/.test(window.__p.text('[data-k="main"]', 'a')[0] ?? "")`, 4000);
+  await keyUp("q");
+  trim.after = await mainRow();
+  trim.sheet = n3((await P(`value('${rig}', 'a')`)).sheet);
+  trim.balanced = await balance(ids, 6000);
+  report.measured.trim = trim;
+  check("trimmed in (Q) until the main draws, and kept up by sitting in / hiking (S / W) for 6 s: still at the tiller, heel within ±30°", trim.balanced.aboard && /drawing|soft/.test(trim.after) && trim.balanced.rows.every(([, h]) => Math.abs(h) < 30), trim);
 
   // ─── 3. steering ──────────────────────────────────────────────────────────
   section("steer");
@@ -198,55 +298,70 @@ try {
     const fwd = [-mT[8], -mT[9], -mT[10]]; // the tiller reaches along its −Z
     return n3(dot(unit(fwd), unit([mH[0], mH[1], mH[2]])));
   };
-  const steerWay = async (k) => {
+  /** Push the tiller with k to `to` (−1..1), read it there, bring it straight back amidships, then 1 s, kept up all the while (balancer()): the tiller as drawn, and how far she turned. */
+  const steerTo = async (k, to, name) => {
+    const back = k === "d" ? "a" : "d";
     const h0 = compassOf(await P(`worldOf('${hull}', 'a')`));
+    const t0 = await P("clock('a')");
     const across0 = await tillerAcross();
-    await keyDown(k);
-    await b.rest(1200);
-    const live = await P(`value('${tiller}', 'a')`);
-    const across = await tillerAcross();
-    await shotMaybe(k);
-    await b.rest(1300);
-    await keyUp(k);
+    const helm = holder(), hand = holder(), look = balancer(ids);
+    let phase = 0, at = null, settled = null;
+    try {
+      for (let i = 0; i < 100; i++) {
+        if ((await P("me('a')")).station !== tiller) break;
+        await look(hand);
+        const angle = (await P(`value('${tiller}', 'a')`)).angle;
+        if (phase === 0) { await helm.to(k); if (to > 0 ? angle >= to : angle <= to) phase = 1; }
+        if (phase === 1) {
+          await helm.to(null);
+          at = { angle: n3(angle), across: await tillerAcross(), blade: await rudderAcross(), hint: (await P("me('a')")).hint?.match(/tiller \S+ \d+%/)?.[0] ?? null };
+          if (name) await shot(name);
+          phase = 2;
+        }
+        if (phase === 2) { await helm.to(back); if (to > 0 ? angle <= 0.02 : angle >= -0.02) { await helm.to(null); phase = 3; settled = await P("clock('a')"); } }
+        if (phase === 3 && (await P("clock('a')")) - settled > 1) break;
+        await b.rest(100);
+      }
+    } finally {
+      await helm.to(null);
+      await hand.to(null);
+    }
     const h1 = compassOf(await P(`worldOf('${hull}', 'a')`));
-    return { angle: n3(live.angle), across0, across, turned: deg(wrap(h1 - h0)) };
+    return { key: k, angle: at?.angle ?? null, hint: at?.hint ?? null, tillerArmAcross0: across0, tillerArmAcross: at?.across ?? null, bladeAcross: at?.blade ?? null, turnedDeg: deg(wrap(h1 - h0)), overSeconds: n2((await P("clock('a')")) - t0), angleAfter: n3((await P(`value('${tiller}', 'a')`))?.angle), station: (await P("me('a')")).station === tiller };
   };
-  let shotTaken = false;
-  const shotMaybe = async (k) => { if (!shotTaken && k === "d") { shotTaken = true; await shot("3-tiller-to-port"); } };
-  // look down aft at the tiller for that picture
-  await b.rest(100);
-  const steerD = await steerWay("d");
-  // back amidships and the other way
-  const backA = await steerWay("a");
-  report.measured.steer = { d: steerD, a: backA };
-  check("D: the tiller goes to port (its arm points to port, as drawn) for her bow to starboard, and she turns to starboard", steerD.angle > 0.3 && steerD.across < -0.1 && steerD.turned > 3, steerD);
-  check("A: the tiller back over to starboard, and she turns to port", backA.angle < steerD.angle - 0.3 && backA.turned < -3, backA);
-  // tiller amidships again (A was held as long as D)
-  {
-    const a = (await P(`value('${tiller}', 'a')`)).angle;
-    if (Math.abs(a) > 0.05) { await keyDown(a > 0 ? "a" : "d"); await until(`Math.abs(window.__p.value('${tiller}', 'a').angle) < 0.05`, 3000); await keyUp(a > 0 ? "a" : "d"); }
-    report.measured.steer.after = n3((await P(`value('${tiller}', 'a')`)).angle);
-  }
+  /** The blade, aft of the stock: the tiller piece's +Z, across her (+ starboard). */
+  const rudderAcross = async () => {
+    const mT = await P(`worldOf('${tiller}', 'a')`), mH = await P(`worldOf('${hull}', 'a')`);
+    return n3(dot(unit([mT[8], mT[9], mT[10]]), unit([mH[0], mH[1], mH[2]])));
+  };
+  // (a dinghy answers fast: 1.5 s at full helm tacks her, so a small push each way)
+  const steerD = await steerTo("d", 0.4, "3-tiller-to-port");
+  await balance(ids, 2000);
+  const steerA = await steerTo("a", -0.4, null);
+  report.measured.steer = { d: steerD, a: steerA };
+  check("D: the tiller goes to port (its arm to port, the blade to starboard, the hint ◀) and she turns to starboard", steerD.angle >= 0.4 && steerD.tillerArmAcross < -0.1 && steerD.bladeAcross > 0.1 && /◀/.test(steerD.hint ?? "") && steerD.turnedDeg > 2 && steerD.station, steerD);
+  check("A: the tiller goes to starboard (the hint ▶) and she turns to port", steerA.angle <= -0.4 && steerA.tillerArmAcross > 0.1 && steerA.bladeAcross < -0.1 && /▶/.test(steerA.hint ?? "") && steerA.turnedDeg < -2 && steerA.station, steerA);
 
   // ─── 4. hiking ────────────────────────────────────────────────────────────
   section("hike");
   const heelOver = async (ms) => { const hs = []; for (let t = 0; t < ms; t += 200) { hs.push((await P(`read('${hull}', 'a')`)).heel); await b.rest(200); } return hs; };
   // sitting on the side deck (S down to it from wherever: S sits in toward the centreline, so stop at the seat)
   const crewNow = async () => (await P(`value('${tiller}', 'a')`)).crew;
-  await b.rest(2000);
-  const sitting = await heelOver(3000);
+  report.measured.beforeHike = await balance(ids, 3000);
+  const sitting = await heelOver(1500);
   const crewSit = await crewNow();
+  // hiked part way (to 0.85 of the arm, from the side deck's 0.56): in this breeze she's over to windward in a few
+  // seconds hiked right out with the main barely drawing (README, "Sailing a dinghy": hiked out with no wind to hold you)
   await keyDown("w");
-  await b.rest(1200);
-  const hintHiking = (await P("text('[data-k=\"hint\"]', 'a')"))[0] ?? "";
-  await b.rest(800);
-  const crewHiked = await crewNow();
-  const hiked = await heelOver(3000);
+  await until(`Math.abs(window.__p.value('${tiller}', 'a').crew) >= Math.min(1, ${Math.abs(crewSit)} + 0.35)`, 2000);
   await keyUp("w");
+  const hintHiking = (await P("text('[data-k=\"hint\"]', 'a')"))[0] ?? "";
+  const crewHiked = await crewNow();
+  const hiked = await heelOver(1500);
   await shot("4-hiked");
   const eyeHiked = await P("me('a')");
   await keyDown("s");
-  await b.rest(1000);
+  await b.rest(400);
   await keyUp("s");
   const crewIn = await crewNow();
   const hintIn = (await P("text('[data-k=\"hint\"]', 'a')"))[0] ?? "";
@@ -254,48 +369,46 @@ try {
   // heel + to starboard: toward the side A sits on is to windward
   const toWindward = { sitting: deg(side * mean(sitting)), hiked: deg(side * mean(hiked)) };
   report.measured.hike = { crewSit: n3(crewSit), crewHiked: n3(crewHiked), crewIn: n3(crewIn), hintHiking, hintIn, heelToWindwardDeg: toWindward, sittingRangeDeg: [deg(Math.min(...sitting)), deg(Math.max(...sitting))], hikedRangeDeg: [deg(Math.min(...hiked)), deg(Math.max(...hiked))], eyeLocal: r3(toLocal(await P(`worldOf('${hull}', 'a')`), eyeHiked.eye)) };
-  check("W hikes out: the hint says hiked, and the live crew goes out toward ±1 on her windward side", /hiked \d+%/.test(hintHiking) && Math.sign(crewHiked) === side && Math.abs(crewHiked) > Math.abs(crewSit) + 0.3, report.measured.hike);
-  check("hiked, her heel goes to windward against sitting on the side deck (mean over 3 s)", toWindward.hiked > toWindward.sitting + 0.5, report.measured.hike);
+  check("W hikes out: the hint says hiked, and the live crew goes out toward ±1 on her windward side", /hiked \d+%/.test(hintHiking) && Math.sign(crewHiked) === side && Math.abs(crewHiked) > Math.abs(crewSit) + 0.3 && Math.abs(crewHiked) > 0.6, report.measured.hike);
+  check("hiked, her heel goes to windward against where she was (mean over 1.5 s each)", toWindward.hiked > toWindward.sitting + 0.5, report.measured.hike);
   check("S sits in: the crew comes in", Math.abs(crewIn) < Math.abs(crewHiked) - 0.3, report.measured.hike);
 
   // ─── 5. crossing ──────────────────────────────────────────────────────────
   section("cross");
-  // the sheet eased right out first, so the cross to leeward doesn't put her over before it's measured
-  await keyDown("e");
-  await b.rest(2500);
-  await keyUp("e");
-  const sheetOut = (await P(`value('${rig}', 'a')`)).sheet;
-  // back to the side deck (W, a little)
-  await keyDown("w");
-  await until(`Math.abs(window.__p.value('${tiller}', 'a').crew) >= 0.55`, 2000);
-  await keyUp("w");
+  // kept up a while first; then to leeward, with the main drawing: this is how she goes over (step 6 carries on from it)
+  report.measured.beforeCross = await balance(ids, 4000);
   const before = await crewNow();
   const eyeTrace = [];
   const tc0 = await P("clock('a')");
   await press(" ", 30);
   const crossed = await crewNow();
   for (let i = 0; i < 30; i++) {
+    const me = await P("me('a')");
+    if (me.station !== tiller) break;
     const m = await P(`worldOf('${hull}', 'a')`);
-    const e = (await P("me('a')")).eye;
-    eyeTrace.push([n2((await P("clock('a')")) - tc0), n3(toLocal(m, e)[0])]);
+    eyeTrace.push([n2((await P("clock('a')")) - tc0), n3(toLocal(m, me.eye)[0]), deg((await P(`read('${hull}', 'a')`)).heel)]);
+    if (i === 5) await shot("5-crossing");
     await b.rest(100);
   }
-  const x0 = eyeTrace[0][1], x1 = eyeTrace.at(-1)[1];
-  const at90 = eyeTrace.find(([, x]) => Math.abs(x - x1) <= 0.1 * Math.abs(x1 - x0));
-  report.measured.cross = { sheetOut: n3(sheetOut), before: n3(before), crossed: n3(crossed), eyeX: { from: x0, to: x1 }, seconds90: at90?.[0] ?? null, trace: eyeTrace.filter((_, i) => i % 3 === 0), heelDeg: deg((await P(`read('${hull}', 'a')`)).heel) };
+  const x0 = eyeTrace[0]?.[1], x1 = eyeTrace.at(-1)?.[1];
+  // where the eye comes to rest on the other side (dinghy.js seatedEye: over the weight, crossed to the seat)
+  const goal = x1;
+  const at90 = eyeTrace.find(([, x]) => Math.abs(x - goal) <= 0.1 * Math.abs(goal - x0));
+  report.measured.cross = { before: n3(before), crossed: n3(crossed), eyeX: { from: x0, last: x1, goal: n3(goal) }, seconds90: at90?.[0] ?? null, trace: eyeTrace, rows: "[t, eye x in her frame (+ starboard), heel°]" };
   check("Space crosses: the live crew changes sign", Math.sign(crossed) === -Math.sign(before) && Math.abs(crossed) > 0.4, report.measured.cross);
-  check("and the eye goes across her (over a metre), 90% of the way in 0.6–2 s of world time", Math.sign(x1) === Math.sign(crossed) && Math.abs(x1 - x0) > 1 && at90 && at90[0] >= 0.6 && at90[0] <= 2, report.measured.cross);
-  await shot("5-crossed");
+  const rested = eyeTrace.length > 3 && Math.abs(eyeTrace.at(-1)[1] - eyeTrace.at(-2)[1]) < 0.01;
+  check("and the eye goes across her (from where A sat to the other side deck, over 0.8 m), 90% of the way in 0.6–2 s of world time", rested && Math.sign(x1) === Math.sign(crossed) && Math.abs(x1 - x0) > 0.8 && at90 && at90[0] >= 0.6 && at90[0] <= 2, report.measured.cross);
 
   // ─── 6. capsize ───────────────────────────────────────────────────────────
   section("capsize");
   // A is to leeward now: hike out there (W), haul the sheet in (Q) and head up (her bow toward the wind)
   const headUp = windSide > 0 ? "d" : "a";
-  const cap = { how: `crossed to leeward, W (hike out to leeward), Q (sheet in) held; after 8 s also ${headUp} (head up)`, trace: [] };
+  const cap = { how: `crossed to leeward with the main drawing, then W (hike out to leeward) and Q (sheet in) held; after 8 s also ${headUp} (head up)`, trace: [], fromCross: null };
   const tcap = await P("clock('a')");
-  await keyDown("w");
-  await keyDown("q");
-  let headingUp = false, over = null;
+  cap.fromCross = n2(tcap - tc0);
+  const stillAt = (await P("me('a')")).station === tiller;
+  if (stillAt) { await keyDown("w"); await keyDown("q"); }
+  let headingUp = !stillAt, over = null;
   for (let i = 0; i < 400; i++) {
     const t = (await P("clock('a')")) - tcap;
     if (!headingUp && t > 8) { await keyDown(headUp); headingUp = true; }
@@ -303,7 +416,7 @@ try {
     const rd = await P(`read('${hull}', 'a')`);
     const m = await P("me('a')");
     if (i % 4 === 0) cap.trace.push([n2(t), deg(rd.heel), n2(rd.speed), m.station === tiller ? "tiller" : m.swimming ? "swim" : m.station ?? "walk"]);
-    if (m.swimming || m.station !== tiller) { over = { t: n2(t), heelDeg: deg(rd.heel), me: m }; break; }
+    if (m.swimming || m.station !== tiller) { over = { t: n2(t), clock: await P("clock('a')"), sinceCross: n2(t + cap.fromCross), heelDeg: deg(rd.heel), me: m }; break; }
     if (t > 45) break;
     await b.rest(100);
   }
@@ -318,28 +431,37 @@ try {
     const e = over.me.eye;
     const water = await js(`window.__p.ctx('a').sea.oceanAt([${e[0]}, null, ${e[2]}], '${hull}')?.heightAt(${e[0]}, ${e[2]}, window.__p.clock('a'))`);
     const mB = await P(`worldOf('${board}', 'a')`);
-    cap.inWater = { eyeOverWater: n3(e[1] - (water ?? 0)), toBoardRoot: n2(Math.hypot(e[0] - mB[12], e[2] - mB[14])), eyeLocal: r3(toLocal(mH, e)) };
+    cap.inWater = { eyeOverWater: n3(e[1] - (water ?? 0)), toBoardRoot: n2(Math.hypot(e[0] - mB[12], e[2] - mB[14])), eyeLocal: r3(toLocal(mH, e)), boardRootLocal: r3(toLocal(mH, [mB[12], mB[13], mB[14]])) };
     check("over the side, A's eye is at the water (within 0.5 m over it) by her board (within 2.5 m of its root)", Math.abs(cap.inWater.eyeOverWater) < 0.5 && cap.inWater.toBoardRoot < 2.5, cap.inWater);
   }
-  await b.rest(200);
+  // from where A came up, without swimming: looking at the board, is it in reach (the prompt's Climb)?
+  if (over) {
+    const aimLand = await pointVisible(board);
+    const hov = await P("hovered('a')");
+    cap.fromLanding = { aim: aimLand, verbs: await P("verbs('a')"), hovered: hov, hoveredIs: hov === tiller ? "tiller" : hov === board ? "board" : hov === hull ? "hull" : hov === rig ? "rig" : hov, pointer: aimLand ? "on the board" : "where it was left (looking at the tiller from her cockpit)", look: await camLook(), up: n3(upOf(await P(`worldOf('${hull}', 'a')`))) };
+    check("where A comes up, the board is in reach: looking at it, the prompt offers to climb onto it", cap.fromLanding.verbs.some((v) => v.command === "board"), cap.fromLanding);
+  }
   await shot("6-capsized");
-  // how long she lies on her side before she turns turtle
-  const side0 = await P("clock('a')");
+  // how long she lies on her side before she turns turtle: from going over, when she's down to 80° (flat: her
+  // mast within 10° of the water) and when past 135° (turtle), each in world time since A went over
+  const tOver = over?.clock ?? (await P("clock('a')"));
   const lying = [];
-  let turtle = null;
-  for (let i = 0; i < 300; i++) {
+  let flat = null, turtle = null, nearFlat = 0, last = null;
+  for (let i = 0; i < 400; i++) {
     const m = await P(`worldOf('${hull}', 'a')`);
-    const t = (await P("clock('a')")) - side0;
+    const t = (await P("clock('a')")) - tOver;
     const up = upOf(m);
-    if (i % 5 === 0) lying.push([n2(t), n3(up)]);
+    if (last && Math.abs(up) < Math.sin((15 * Math.PI) / 180)) nearFlat += t - last;
+    last = t;
+    if (i % 3 === 0) lying.push([n2(t), n3(up), n2((await P(`read('${hull}', 'a')`)).speed)]);
+    if (flat == null && up <= Math.cos((80 * Math.PI) / 180)) flat = n2(t);
     if (up < -Math.SQRT1_2) { turtle = n2(t); break; }
     if (t > 40) break;
     await b.rest(100);
   }
-  cap.lying = lying;
-  cap.turtleAfter = turtle;
+  cap.lying = { rows: "[t since overboard, mast up (1 upright, 0 flat, −1 turtle), speed m/s]", trace: lying, flatAt: flat, turtleAt: turtle, onSide: flat != null && turtle != null ? n2(turtle - flat) : null, within15degOfFlat: n2(nearFlat) };
   report.measured.capsize = cap;
-  check("left alone she lies on her side a few seconds (2–30 s of world time) and then turns turtle", turtle != null && turtle >= 2 && turtle <= 30, { turtleAfter: turtle, lying });
+  check("left alone she lies on her side a few seconds (from 80° of heel to turtle: 2–30 s of world time) and then turns turtle", cap.lying.onSide != null && cap.lying.onSide >= 2 && cap.lying.onSide <= 30, cap.lying);
   await shot("6-turtle");
 
   // ─── 7. righting ──────────────────────────────────────────────────────────
@@ -355,19 +477,35 @@ try {
     let p = [mB[12] + s * 1.2 * X[0], 0, mB[14] + s * 1.2 * X[2]];
     // turned turtle or on her side, her X lies along the water: beside her bottom is along her down (−Y) flattened
     const down = [-mH[4], 0, -mH[6]];
-    if (Math.hypot(down[0], down[2]) > 0.5) { const u = unit(down); p = [mB[12] + 1.2 * u[0], 0, mB[14] + 1.2 * u[2]]; }
+    // (and on her side, 0.6 m aft of the board along her, clear of it: it lies along the water there)
+    if (Math.hypot(down[0], down[2]) > 0.5) { const u = unit(down); const Z = unit([mH[8], 0, mH[10]]); p = [mB[12] + 1.2 * u[0] + 0.6 * Z[0], 0, mB[14] + 1.2 * u[2] + 0.6 * Z[2]]; }
     const look = Math.atan2(-(mB[12] - p[0]), -(mB[14] - p[2]));
-    await P(`place('a', null, ${JSON.stringify(p)}, ${look}, 0.2)`);
-    await b.rest(300);
+    const placed = await P(`place('a', null, ${JSON.stringify(p)}, ${look}, 0.2)`);
+    await b.rest(100);
+    const mB2 = await P(`worldOf('${board}', 'a')`);
+    const me = await P("me('a')");
+    return { placed, at: r3(p), root: r3([mB[12], mB[13], mB[14]]), down: r3(down), rootNow: r3([mB2[12], mB2[13], mB2[14]]), eyeNow: r3(me.eye), swimming: me.swimming };
   };
-  await goToBoard();
-  const upAtBoard = upOf(await P(`worldOf('${hull}', 'a')`));
-  let aimB = await pointNearest(board);
-  let verbsB = await P("verbs('a')");
-  if (!verbsB.some((v) => v.command === "board")) { await goToBoard(); aimB = (await pointNearest(board)) ?? (await pointAt(board)); verbsB = await P("verbs('a')"); }
+  /** Swim to her board (goToBoard) and look at it, again until the prompt offers the board's verb (she drifts and rolls meanwhile). */
+  const reachBoard = async () => {
+    const tries = [];
+    // (she carries her way on her side, a couple of m/s: placed beside her board, she may be past it by the look)
+    for (let i = 0; i < 16; i++) {
+      const went = await goToBoard();
+      const aim = await pointVisible(board);
+      const verbs = await P("verbs('a')");
+      const up = upOf(await P(`worldOf('${hull}', 'a')`));
+      const hov = await P("hovered('a')");
+      tries.push({ went, aim, up: n3(up), verbs, hovered: hov === board ? "board" : hov === hull ? "hull" : hov === rig ? "rig" : hov === tiller ? "tiller" : hov, swimming: (await P("me('a')")).swimming });
+      if (verbs.some((v) => v.command === "board" && !v.disabled)) return { aim, verbs, up, tries: tries.length, last: tries.at(-1) };
+    }
+    return { aim: null, verbs: tries.at(-1)?.verbs ?? [], up: tries.at(-1)?.up ?? null, tries: tries.length, all: tries };
+  };
+  const reached = await reachBoard();
+  const upAtBoard = reached.up, verbsB = reached.verbs, aimB = reached.aim;
   const boardVerb = verbsB.find((v) => v.command === "board");
   const want = upAtBoard < -Math.SQRT1_2 ? "Climb onto her and right her" : "Climb onto the board";
-  report.measured.right = { upAtBoard: n3(upAtBoard), verbs: verbsB, aim: aimB, me: await P("me('a')") };
+  report.measured.right = { upAtBoard: n3(upAtBoard), verbs: verbsB, aim: aimB, tries: reached.tries, me: await P("me('a')") };
   check(`swimming by her board, the prompt offers "${want}" (F)`, !!boardVerb && !boardVerb.disabled && boardVerb.name === want, report.measured.right);
   await shot("7-at-board");
   await press("f");
@@ -385,7 +523,11 @@ try {
     const m = await P(`worldOf('${hull}', 'a')`);
     const me = await P("me('a')");
     const v = me.station === board ? await P(`value('${board}', 'a')`) : null;
-    if (i % 3 === 0) righting.push([n2(t), n3(upOf(m)), v ? n2(v.lean) : null, me.station === board ? "board" : me.station === tiller ? "tiller" : me.swimming ? "swim" : me.station]);
+    {
+      const c = (await P("cam('a')")).position;
+      const wh = await js(`window.__p.ctx('a').sea.oceanAt([${c[0]}, null, ${c[2]}], '${hull}')?.heightAt(${c[0]}, ${c[2]}, window.__p.clock('a'))`);
+      righting.push([n2(t), n3(upOf(m)), v ? n2(v.lean) : null, me.station === board ? "board" : me.station === tiller ? "tiller" : me.swimming ? "swim" : me.station, n2(c[1] - (wh ?? 0))]);
+    }
     if (!leanShot && t > 1.5) { leanShot = true; await shot("7-leaning"); }
     if (up25 == null && upOf(m) >= Math.cos((25 * Math.PI) / 180)) up25 = n2(t);
     if (me.station !== board) { back = { t: n2(t), me }; break; }
@@ -402,9 +544,67 @@ try {
   report.measured.right.after = { station: after.station, swimming: after.swimming, hint: after.hint, claimT2, heelDeg: deg((await P(`read('${hull}', 'a')`)).heel), crew: (await P(`value('${tiller}', 'a')`)).crew };
   check("leaning back (W held), she comes up within 10 s of world time", up25 != null && up25 <= 10, { up25, righting: righting.slice(-10) });
   check("righted, A is back at the tiller (station and claim)", after.station === tiller && claimT2?.session === sessA, report.measured.right.after);
-  await b.rest(1500);
+  report.measured.right.lookOnBoard = righting.length ? "rows: [t, up, lean, station, camera over water m]" : null;
   await shot("7-righted");
-  report.measured.right.settled = { heelDeg: deg((await P(`read('${hull}', 'a')`)).heel), speed: n2((await P(`read('${hull}', 'a')`)).speed), up: n3(upOf(await P(`worldOf('${hull}', 'a')`))) };
+  // and then: A sails her as at the start (sits in or hikes to keep her up: balance()), 8 s of world time: does she stay up?
+  const afterRight = await balance(ids, 8000);
+  report.measured.right.afterwards = { aboard: afterRight.aboard, rows: "[t, heel°, crew]", trace: afterRight.rows, me: await P("me('a')") };
+  await shot("7-after-righting");
+  check("righted, A sitting in / hiking to keep her up, she stays up 8 s with A at the tiller", afterRight.aboard, report.measured.right.afterwards);
+
+  // ─── 7b. over again, and righted from her side before she turns turtle ──
+  section("again");
+  {
+    const again = { how: "Space (to leeward, the main drawing), then W and Q held if she's still up after 1 s" };
+    await press(" ", 30);
+    const t0 = await P("clock('a')");
+    let pressed = false;
+    for (let i = 0; i < 80; i++) {
+      if ((await P("me('a')")).swimming) break;
+      if (!pressed && (await P("clock('a')")) - t0 > 1) { await keyDown("w"); await keyDown("q"); pressed = true; }
+      await b.rest(100);
+    }
+    if (pressed) { await keyUp("w"); await keyUp("q"); }
+    again.overAfter = n2((await P("clock('a')")) - t0);
+    again.swimming = (await P("me('a')")).swimming;
+    again.upAtOverboard = n3(upOf(await P(`worldOf('${hull}', 'a')`)));
+    const r = await reachBoard();
+    again.up = n3(r.up);
+    again.sinceOverboard = n2((await P("clock('a')")) - t0 - again.overAfter);
+    again.aim = r.aim;
+    again.tries = r.tries;
+    if (r.all) again.all = r.all.map((x) => ({ ...x, verbs: x.verbs.map((v) => `${v.command}${v.disabled ? " (greyed)" : ""}`) }));
+    again.verbs = r.verbs;
+    const verb = again.verbs.find((v) => v.command === "board");
+    check("over again (Space to leeward): swimming by her board, the prompt offers \"Climb onto the board\" if she's still on her side (else turned turtle, \"Climb onto her and right her\")", again.swimming && verb?.name === (again.up > -Math.SQRT1_2 ? "Climb onto the board" : "Climb onto her and right her") && !verb.disabled, again);
+    again.label = verb?.name ?? null;
+    await shot("8-board-on-her-side");
+    await press("f");
+    await b.rest(200);
+    again.onBoard = { station: (await P("me('a')")).station === board, hint: (await P("me('a')")).hint };
+    const tr = await P("clock('a')");
+    const rows = [];
+    await keyDown("w");
+    let up25 = null;
+    for (let i = 0; i < 200; i++) {
+      const t = (await P("clock('a')")) - tr;
+      const m = await P(`worldOf('${hull}', 'a')`);
+      const me = await P("me('a')");
+      if (i % 2 === 0) rows.push([n2(t), n3(upOf(m)), me.station === board ? "board" : me.station === tiller ? "tiller" : me.swimming ? "swim" : me.station]);
+      if (i === 10) await shot("8-leaning-on-board");
+      if (up25 == null && upOf(m) >= Math.cos((25 * Math.PI) / 180)) up25 = n2(t);
+      if (me.station !== board) break;
+      if (t > 20) break;
+      await b.rest(100);
+    }
+    await keyUp("w");
+    again.trace = rows;
+    again.upIn = up25;
+    again.after = (await P("me('a')")).station === tiller ? "tiller" : (await P("me('a')")).swimming ? "swimming" : (await P("me('a')")).station;
+    again.kept = await balance(ids, 6000);
+    report.measured.again = again;
+    check("on the board (F), W held: she comes up within 10 s, A back at the tiller, and kept up 6 s more", again.onBoard.station && up25 != null && up25 <= 10 && again.after === "tiller" && again.kept.aboard, again);
+  }
 
   // ─── 8. errors ────────────────────────────────────────────────────────────
   check("nothing threw or warned (walk's invariant asserted on every step)", (await errorsNow()).length === 0, (await errorsNow()).slice(0, 10));
