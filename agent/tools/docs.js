@@ -538,16 +538,17 @@ export const docCreate = {
       return { text: lines.length ? "Available choices (nothing created):\n" + lines.join("\n") : "No matching datatype or action. Try a shorter query.", facts: { offeredTools: actions.map((p) => p.id) } }
     }
     // Check the destination before creating a document that might otherwise be orphaned.
-    const folder = input.folder === "root" ? ctx.rootFolderUrl : input.folder
-    if (input.folder === "root" && !folder) throw new Error("The workspace root is unavailable here. Pass a destination folder URL.")
-    if (folder && !treeNode(await ctx.repo.find(folder))) throw new Error("The destination is not a folder.")
+    const destination = input.folder === "root" ? ctx.rootFolderUrl : input.folder
+    if (input.folder === "root" && !destination) throw new Error("The workspace root is unavailable here. Pass a destination folder URL.")
+    const folder = destination ? await ctx.repo.find(destination) : null
+    if (folder && !treeNode(folder)) throw new Error("The destination is not a folder.")
     const handle = await createDocOfDatatype2(datatype, ctx.repo, (doc) => {
       if (input.title && datatype.module.setTitle) datatype.module.setTitle(doc, input.title)
       else if (input.title) doc.title = input.title
-      if (folder) datatype.module.setFolder?.(doc, folder)
+      if (folder) datatype.module.setFolder?.(doc, folder.url)
     })
 
-    const filed = folder ? await fileInFolder(ctx.repo, folder, { name: input.title || input.datatype, type: input.datatype, url: handle.url }) : null
+    const filed = folder ? await fileInFolder(ctx.repo, folder.url, { name: input.title || input.datatype, type: input.datatype, url: handle.url }) : null
 
     const actions = ctx.findActions?.(input.datatype) ?? []
     const next = actions.length ? "\nRelated actions: " + actions.map((p) => p.id).join(", ") : ""

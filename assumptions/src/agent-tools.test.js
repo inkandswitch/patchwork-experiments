@@ -40,6 +40,14 @@ const sheet = () =>
   })
 
 describe("set", () => {
+  it("keeps the resolved folder URL when the session corrects a reference", async () => {
+    const corrected = { find: async (url) => url === "mistyped-folder" ? folder : repo.find(url), create2: () => repo.create2() }
+    const out = await create.execute({ folder: "mistyped-folder", title: "Design inputs" }, { ...ctx, repo: corrected })
+    expect((await repo.find(out.doc.url)).doc().scope).toBe(folder.url)
+    expect(folder.doc().docs.some((entry) => entry.url === out.doc.url)).toBe(true)
+    expect(out.text).toContain("filed in " + folder.url)
+  })
+
   it("verifies quotes, reads their qualifiers, and computes support", async () => {
     const register = await newRegister()
     const source = sheet().url

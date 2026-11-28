@@ -62,9 +62,13 @@ async function newDoc(ctx) {
   return typeof ctx.repo.create2 === "function" ? await ctx.repo.create2() : ctx.repo.create()
 }
 
-async function fileInFolder(ctx, folderUrl, { name, type, url }) {
+async function openFolder(ctx, folderUrl) {
   const folder = await ctx.repo.find(String(folderUrl).trim())
-  if (!Array.isArray(folder.doc()?.docs)) throw new Error(`${folderUrl} is not a folder; the document was made but not filed (${url}).`)
+  if (!Array.isArray(folder.doc()?.docs)) throw new Error(`${folderUrl} is not a folder.`)
+  return folder
+}
+
+function fileInFolder(folder, { name, type, url }) {
   folder.change((d) => {
     d.docs.push({ name, type, url })
   })
@@ -111,19 +115,20 @@ async function sourceOnce(ctx, source, cache) {
 export const create = {
   async execute(input, ctx) {
     if (!input.folder) throw new Error("Pass `folder`: the task folder this register serves. Where-used and the checks look there.")
+    const folder = await openFolder(ctx, input.folder)
     const title = String(input.title ?? "").trim() || "Assumptions"
     const handle = await newDoc(ctx)
     handle.change(
       (d) => {
         AssumptionsDatatype.init(d)
         d.title = title
-        d.scope = String(input.folder).trim()
+        d.scope = folder.url
       },
       { message: message(ctx, `make the register '${title}'`) },
     )
-    await fileInFolder(ctx, input.folder, { name: title, type: ASSUMPTIONS, url: handle.url })
+    fileInFolder(folder, { name: title, type: ASSUMPTIONS, url: handle.url })
     return {
-      text: `Created the assumptions register '${title}': ${handle.url}, filed in ${input.folder}. Add entries with assumptions_set; check it with assumptions_check before you finish.`,
+      text: `Created the assumptions register '${title}': ${handle.url}, filed in ${folder.url}. Add entries with assumptions_set; check it with assumptions_check before you finish.`,
       doc: { url: handle.url, name: title, kind: ASSUMPTIONS },
     }
   },
@@ -609,9 +614,9 @@ export const exportTool = {
 
     let target = input.into ? await ctx.repo.find(String(input.into).trim()) : null
     const folderUrl = input.folder || doc.scope
-    if (!target && folderUrl) {
-      const folder = (await ctx.repo.find(String(folderUrl).trim())).doc()
-      const same = (folder?.docs ?? []).find((d) => d.name === name)
+    const folder = !target && folderUrl ? await openFolder(ctx, folderUrl) : null
+    if (folder) {
+      const same = folder.doc().docs.find((d) => d.name === name)
       if (same) target = await ctx.repo.find(same.url)
     }
     let made = false
@@ -631,7 +636,7 @@ export const exportTool = {
       },
       { message: message(ctx, `export the register as ${format}`) },
     )
-    if (made) await fileInFolder(ctx, folderUrl, { name, type: "file", url: target.url })
+    if (made) fileInFolder(folder, { name, type: "file", url: target.url })
     return {
       text: `${made ? "Exported" : "Updated"} '${name}' (${target.url}) from ${Object.keys(entries).length} entries. Models read their numbers from it by entry id; export again after the register changes.`,
       doc: { url: target.url, name, kind: "file" },
