@@ -1938,7 +1938,9 @@ What the replay shows:
   windlass turned, and the pull slowed her.
 - **Two of the three seas that fail in Chrome fail on the HUD's
   instantaneous gate.** At the frame the anchor comes up, B's HUD advises
-  backing the jib on six seas of seven, all but sea 5. When the probe reads
+  backing the jib on five seas of seven, all but sea 5 and sea 696349617
+  (whose verdict is the instant's: with her crew moving for the heel she's
+  coming to, CREW_LEAD, it comes a moment later). When the probe reads
   it 1.25 s later, sea 2 is 37–38° off (in irons is within 35°) and sea
   696349617 is going 0.66 m/s ahead (luffing is under 0.5), and backed
   anyway, as the probe does whatever the gate says, she passed 45° in 9 s
@@ -1991,7 +1993,7 @@ What the replay shows:
 
   | the HUD advises backing the jib | at breakout | when the probe reads it |
   |---|---|---|
-  | today | 6 of 7 seas | 4 of 7 (as in Chrome) |
+  | today | 5 of 7 seas | 4 of 7 (as in Chrome) |
   | all three candidate fixes | 2 of 7 | 5 of 7 |
 
   So the candidate is worse at breakout and better 1.25 s later. Raised or

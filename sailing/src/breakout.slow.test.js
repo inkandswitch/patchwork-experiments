@@ -43,7 +43,7 @@ const SEAS = {
   4: { at: [-11.791, -0.334, -13.559], up: true, leave: true, pulled: false },
   5: { at: [-14.107, -0.671, -16.692], up: false, leave: false, pulled: true },
   383967344: { at: [-14.173, -0.289, -15.715], up: true, leave: true, pulled: true },
-  696349617: { at: [-13.18, -0.225, -13.502], up: true, leave: false, pulled: true },
+  696349617: { at: [-13.18, -0.225, -13.502], up: false, leave: false, pulled: true },
 };
 
 /** The least chain her rode has to spare from `from` until the windlass is held, and whether it is taut at any frame while weighing. */
@@ -59,7 +59,8 @@ const rodeWatch = (from) => {
 };
 
 describe("accepted (the lead, 2026-11-17): leaving the anchor in waves on sailing-run's timeline, main up, she breaks out head to wind on some seas and off it on others (DESIGN.md, \"Leaving the anchor\")", () => {
-  // The HUD advises backing the jib on six seas of seven at the frame the anchor comes up, and on four when the
+  // The HUD advises backing the jib on five seas of seven at the frame the anchor comes up (696349617 lost it to
+  // her crew moving for the heel she's coming to, physics.js CREW_LEAD: the instant's verdict), and on four when the
   // probe reads it 1.25 s later, as in Chrome (sailing-run's BREAKOUT copies `leave`). The plan's "on every sea"
   // was not taken up: off the wind she simply sails off.
   for (const [seaKey, want] of Object.entries(SEAS)) {
