@@ -237,8 +237,9 @@ describe("her rig: mast, boom and main, swinging about the mast", () => {
     for (let r = 0; r < n; r++) poly.push([0.852 - cloth.luff[3 * r + 2], 0, 0.85 + cloth.luff[3 * r + 1]]);
     for (let r = n - 1; r >= 0; r--) poly.push([0.852 - cloth.leech[3 * r + 2], 0, 0.85 + cloth.leech[3 * r + 1]]);
     const { area, centroid } = polygonAreaCentroid(poly);
-    expect(area / main.areaM2 - 1).toBeCloseTo(0, 3);
-    near(centroid, main.ceM, 0.005);
+    // to the leech's resampling: measured 0.001% and 0.01 mm
+    expect(Math.abs(area / main.areaM2 - 1)).toBeLessThan(1e-4);
+    near(centroid, main.ceM, 1e-4);
   });
 
   it("blocks walking where it's drawn and is the ship's sail: its part's piece carries those (parts.js)", () => {

@@ -41,9 +41,10 @@ modules share.
 | `sea.js` | yes but for create() | The sea, its own scene:extension on the object trait `sailing.sea`, a behaviour on a water body: for each object with both the sea and the water package's `water`, it builds the spectrum's components from the world's `wind` ambient in its stage's frame and gives them, with what only it knows of them (seed, stats), away as `water.waves` keyed by body (the water package's convention); on a new wind (by value) it asks for one more flush; it draws nothing and runs no ships, so a harbour's sea holds no sailing machinery (water/WATER.md). The surfaces (the open grid round the camera, a bounded body's patch, the Gerstner shader) are the water package's `material.js` |
 | `wind.js` | yes | The true wind at (x, z, t): a base speed and direction from the doc, with gusts and veers from smooth deterministic noise |
 | `physics.js` | yes | The ship as a rigid body: buoyancy sampled over the hull against the ocean, keel and rudder as hydrofoils, the sail's lift and drag from the apparent wind (the boom swinging toward where the wind and sheet put it, no faster than 200°/s), hull resistance rising toward hull speed (and much more going astern), an anchor whose pull is bounded by what it holds, and the wind on her hull, mast and rigging, each a windage element of her contract's (§3.13) or of `plainWindage`'s, in its own air (§6.1, windage.js `elementForce`). `step(state, controls, env, dt)` |
-| `glb.js`, `ship.js` | yes | A procedural sloop as GLB bytes: hull, deck, mast, boom and sail, wheel, capstan, ladder, companionway and its hatch; the hull's connectors (`STAND`), the sail's size (`extras.sail`) |
-| `parts.js` | yes but for files | The parts bin's parts (scene:part): the sloop whole, mast and sail, wheel, windlass and anchor, ladder, mainsheet, jib winches, companionway, buoys, islet; squared to the ship they're put on (`placement`), one GLB doc per kind per scene (`ctx.file`) |
-| `layout.js`, `template.js` | no | The "Ship at sea" template: the weather and a Sea (a water object with a sea on it, first in the order: `bringSea`; its `clip` the box of her layout, `seaClip`: her swing circle or start and the landmarks, 10 m to spare, centred and turned with the layout, so in a world with no open water she floats on a block of her own sea: water/WATER.md, "Clipped open water"), the Sloop part with her way on (`sailing.ship.motion`) on a beam reach, landmarks. "Ship at anchor" (`layOutShip(ctx, { anchored: true })`): head to wind, still, sail down and anchor down (`AT_ANCHOR`), off the islet (`ANCHORAGE`), in a moderate breeze (`ANCHORAGE_AIR`, 6.5 m/s). At anchor her jib is rolled away (`furl: 1`); B at the helm unrolls it backed to leave ("Leaving the anchor") |
+| `glb.js`, `ship.js` | yes | A procedural sloop as GLB bytes: hull, deck, mast, boom and sail, wheel, capstan, ladder, companionway and its hatch; the hull's connectors (`STAND`), the sail's size (`extras.sail`); the mesh builders (`Shape`, `prim`, `rod`, `foil`, …) laser.js draws with too |
+| `laser.js`, `laser-rig.js` | yes | The Laser (ILCA 7) as GLB bytes, drawn in her body frame from her rig contract ("The Laser", below): her hull (the contract's canoe body up to her sheer, a flat deck, her cockpit's footwell, the daggerboard trunk's slot), her rig (mast, boom and main, one piece swinging about the mast), her tiller (the rudder blade on it, turning about the stock) and her centreboard; `laserContract()`, naval's Laser fixture (`laser-rig.js`, a runtime copy of all of it but `predicted`) in her frame, naming her hull's family |
+| `parts.js` | yes but for files | The parts bin's parts (scene:part): the sloop whole, mast and sail, wheel, windlass and anchor, ladder, mainsheet, jib winches, companionway, the Laser whole, tiller, centreboard, buoys, islet; squared to the ship they're put on (`placement`), one GLB doc per kind per scene (`ctx.file`) |
+| `layout.js`, `template.js` | no | The "Ship at sea" template: the weather and a Sea (a water object with a sea on it, first in the order: `bringSea`; its `clip` the box of her layout, `seaClip`: her swing circle or start and the landmarks, 10 m to spare, centred and turned with the layout, so in a world with no open water she floats on a block of her own sea: water/WATER.md, "Clipped open water"), the Sloop part with her way on (`sailing.ship.motion`) on a beam reach, landmarks. "Ship at anchor" (`layOutShip(ctx, { anchored: true })`): head to wind, still, sail down and anchor down (`AT_ANCHOR`), off the islet (`ANCHORAGE`), in a moderate breeze (`ANCHORAGE_AIR`, 6.5 m/s). At anchor her jib is rolled away (`furl: 1`); B at the helm unrolls it backed to leave ("Leaving the anchor"). "Laser at sea" (`layOutShip(ctx, { boat: "laser" })`): the Laser part under way on the same reach past the same landmarks in a breeze she sails flat in with her sailor hiking (`LASER_AIR`, 5 m/s), seen from her quarter at her size (`LASER_QUARTER`) |
 | `rig-contract.js` | yes | The rig aid's contract (`extras.rig`, patchwork-rig v1) in her body frame: whether this ship takes it (`contractOn`: a contract naming the hull family it describes only on that family), its frame (`rigFrame`), the whole contract converted (`bodyRig`, with her drawn hull when it's the one the rig was designed on), the spec parts it fills (`rigSpecParts`), §3.13's elements in her body frame (`windageInBody`: a contract's, and the plain path's), the hull it was designed on checked (`checkSource`) |
 | `stock-rig.js`, `stock-rig-12m.js` | yes | The stock sloop's own contract (`stockContract(rigDrawing())`, on her `rig@4` GLB): the 12 m fixture's hull, its windage element, foils, resistance, sail model and loading (`stock-rig-12m.js`, a runtime copy of those parts), with her rig and its windage computed from where ship.js draws it by the specification's rules (`stockMain`, `stockJib`, `leadAt`, `lumpedSailOf`, `rollUp`, `windageOf`, `rm30Of`). See "Trim feedback" |
 | `windage.js` | yes | §3.13's windage elements and §6.1's force on one (`hullElement`, `rigElements`, `planOf`, `contractElement`, `elementForce`, the one force law physics.js flies): naval's `naval/windage.js` rules, copied (its header says what differs) |
@@ -2224,6 +2225,9 @@ a scene:part in index.js under "Sailing":
 | Mainsheet | a traveller across the cockpit's sole and the sheet's block on it, under the boom's end | `sailing.mainsheet` | `sailing.mainsheet` |
 | Jib winches | the winch on the side it's put; the other, its mirror across her, under it | `sailing.winch` | `sailing.winch` |
 | Companionway | the washboards in the cabin's aft end and the dark hatchway over them; the hatch under it, on the cabin top (tagged `sailing.hatch`, for the companionway's connector) | `sailing.companionway` | `traversal.exit` `{ verb: "Go below" }` (no `to`); the hatch's `joints.slide` (forward, −Z, 0.55 m at 0.5 m/s, shut, no wait) |
+| Laser | the hull; under it, the mast and sail, the tiller and the centreboard, where her contract puts them (laser.js `LASER_FIT`) | | `sailing.ship`; `sailing.sail` `{ raised: 1, sheet: 0.5 }`, `sailing.tiller` `{ angle: 0 }`, `sailing.board` `{}`; a Sea (its clip 30 × 11 × 30 m, `LASER_CLIP`, centred on her) and `weather` if the scene has no open water |
+| Tiller | the tiller, its rudder blade on it, `LIFT` (0.07 m) over where it stands | `sailing.tiller` | `sailing.tiller` |
+| Centreboard | the board, its root 0.36 m under where it stands (her bottom under her deck) | `sailing.board` | `sailing.board` |
 | Red buoy, Green buoy | the buoy | | `sailing.float` |
 | Islet | the islet | | |
 
@@ -2247,13 +2251,77 @@ a scene:part in index.js under "Sailing":
   bump `<n>` (`fileKey`) when a kind's drawing changes (`VERSIONS`: the
   hull's is 5 (its companionway became a part), the rig's and the mast's 3,
   the jib's, winch's, windlass's, mainsheet's, wheel's, anchor's and islet's
-  2, the rest 1). `ctx.file` is
+  2, the rest 1, the Laser's four among them: `laser-hull`, `laser-rig`,
+  `tiller`, `board`). `ctx.file` is
   required: there is no other way a part makes its files.
+- **The Laser** goes on the water as the sloop does, at rest with her sail
+  up and her board down, her Sea keeping a 30 m box (she has no anchor to
+  swing to). She has no mainsheet, jib, winch, windlass, anchor, ladder or
+  companionway: her tiller is her helm, and the sheet is worked from it.
 - The template is the Sloop part's objects with her way on, the landmarks
   (the buoy and islet parts, locked, in a group), and where people start
   (`view.start`: a home view only, so Look).
   At anchor, her stations' settings are set over the parts' own
   (`sloopObjects(..., { settings })`): the sail lowered, the anchor down.
+  "Laser at sea" is the Laser part's objects with her way on, the same
+  landmarks and a home view off her quarter brought in to her size.
+
+### The Laser
+
+Her rig GLB carries naval's Laser / ILCA 7 fixture as her contract
+(`laserContract()`), not a contract drawn from her as the stock sloop's is:
+she is drawn from it. `laser-rig.js` is a runtime copy of the fixture, all
+of it but `predicted` (which sailing never reads), held to the fixture by
+`laser.test.js`. Over it, three parts are hers:
+- `frame`: her GLBs are drawn in her body frame, about the fixture's own
+  origin (mid-LWL on the waterplane), so `glbToFrame` is p ↦ (−z, −x, y)
+  with `glbAxes` { bow: "−Z", up: "+Y" }, and `rigFrame` is the identity
+  on her;
+- `source.hull`: still synthetic, its `glbKey` "sailing/laser-hull", so
+  `contractOn` takes it on her hull's family and on no other hull, and
+  `checkSource` says nothing there;
+- `predicted`: empty, "not-computed" (the schema requires one), as the
+  stock sloop's.
+The specification's validator passes it.
+
+What is drawn from it, each piece's origin where the contract puts what
+it pivots on (`LASER_FIT`):
+- **The hull** is `contractHullTriangles` of the contract's hull form: the
+  canoe body she floats on (a synthetic contract floats her on the hull it
+  describes, and that is the one drawn), up its straight topsides to her
+  flat sheer at 0.28 m, with the flat strip across its top replaced by her
+  deck. Below her waterline it displaces the contract's ∇.
+- **The rig**: its origin the gooseneck, the main's tack; the mast (the
+  contract's 5.7 m from her deck, its 41 mm section), the boom (2.74 m)
+  and the main, whose cloth's luff runs straight up the rig's Y to the head
+  and whose leech is the contract's polygon, so the cloth drawn is the sail
+  flown (its area and CE the contract's to the leech's resampling: 0.001%,
+  0.01 mm). Its `extras.sail.plan` is the
+  contract's lumped sail, its `at` the gooseneck on her hull.
+- **The tiller**: its origin on the contract's rudder stock, 0.07 m over
+  her deck; the rudder blade is the contract's rudder, hanging from its head
+  aft of her transom.
+- **The centreboard**: its origin at the board's root where it leaves her
+  bottom, at its quarter chord; the board is the contract's keel, down its
+  −Y, carried up through her trunk to a handle over her deck.
+
+What the contract doesn't state is guessed at a Laser's size: her
+cockpit's footwell (z 0 to 1.35 m, 0.46 m across, its floor 0.1 m over her
+waterline, from just aft of the trunk to forward of the traveller); the
+trunk's slot (the board's chord and a centimetre each end, 40 mm across);
+the tiller (0.95 m) and its extension (0.9 m, lying forward and up at
+25°); and where the helmsman stands (her cockpit's floor 0.25 m forward of
+the tiller's head, `tillerStandSpot`).
+
+On a reach in 5 m/s (Laser at sea's air, 85° off it), flat water, the main
+at the contract's trimmed sheet for 10 kn true at 90°, her automatic crew
+hiking: she averages 2.88 m/s and 0.1° of heel over the last 30 s of 90
+(the prediction there: 3.11 m/s, upright), and rolls ±17° on a 2.7 s
+period, her crew going all the way out and back in. That roll is a limit
+cycle of physics.js's crew (they move to where her heel asks at one arm a
+second, and her roll inertia is small enough to outrun them); in 3–6 m/s
+she rolls so at most sheets tried, and in 7.2 m/s, her crew out all the
+time, she is steady (5.1 m/s, 4° of heel). Open.
 
 ## Traits (in the doc)
 
@@ -2262,30 +2330,33 @@ a scene:part in index.js under "Sailing":
 | `sailing.sea` | a water object (the water package's `water`) | `{ seed, scale }`: its waves are the spectrum of the world's wind, `scale` their height. On an object without water it does nothing, and says so |
 | `sailing.ship` | the hull object | `{ frame?, spec?, motion? }`: `frame: { position?, rotation? }`, where her body frame sits in her hull's, each part over what her GLB says ("The ship's frame"); spec overrides; `motion: { velocity, spin }` (world, her body's) as last saved, beside its object's `transform`, where it last rested or was saved. Only a ship at the scene's root sails |
 | `sailing.helm` | a station under the ship | `{ angle }` -1..1, where the wheel was left |
+| `sailing.tiller` | a station under the ship (the tiller, on her rudder stock) | `{ angle }` −1..1, where the tiller was left, + turning her bow to starboard: the piece turns about its own Y (traits.js `tillerTransform`, by the rudder's travel), the blade aft of the stock one way and the tiller the other. A ship's helm is the first of a wheel or a tiller under her |
 | `sailing.sail` | a station under the ship | `{ raised, sheet }` 0..1 |
 | `sailing.jib` | a station under the ship (the jib, on the mast) | `{ sheet, held, furl }`: `sheet` 0 hard in .. 1 eased; `held` null (it tends itself) or the side its clew is made fast on, `"port"` \| `"starboard"`; `furl` 0..1 of it rolled away. Worked from its winches or the helm |
 | `sailing.winch` | a winch under the ship, one each side | `{ sail: "jib", side: "port" \| "starboard" }`: the sheet led to it; who stands at it is its `"station"` claim, and where is its `walk.stand` |
 | `sailing.anchor` | a station under the ship (the windlass) | `{ down, rode, at? }` (`rode`: metres of chain out; `at`: where the anchor lies, world, while it's down). The windlass writes `down` and `rode`; only the simulator writes `at`: it drops the anchor on the bottom under the bow, clears `at` when it's up, and drops it again where she is when `at` is further from her bow than her rode allows (she was moved, or copied, while nobody sailed) |
 | `sailing.mainsheet` | a station under the ship (the cockpit's traveller) | `{}`: where the ship's sail is trimmed and hoisted from (its values are the sail station's); who stands at it is its `"station"` claim |
+| `sailing.board` | a station under the ship (her centreboard or daggerboard) | `{}`: its origin the board's root where it leaves her bottom, the board down its −Y |
 | `sailing.hook` | the anchor itself, under the ship | `{}`: drawn lying on the bottom at `at` while its windlass has it down, at the bow (its doc place) when it's up |
 | `sailing.ladder` | the ladder under the ship | `{}`: the way aboard from the water |
 | `sailing.float` | any object | `{}`: bobs and tilts with the waves where it's moored (each view, from the shared clock; no hold) |
 
 walk's traits (walk/DESIGN.md, "The traits"), which her parts write so
-people walk her in walk (since N10 step 5; parts.js PIECES, sloopObjects):
+people walk her in walk (since N10 step 5; parts.js PIECES, sloopObjects, laserObjects):
 
 | Trait | On | Value |
 |---|---|---|
-| `walk.support` | the hull | `{}`: walked in her own frame. The stock sloop is written one; a hull made a ship by hand becomes one when the first sailing part is put on her (parts.js `part`) |
-| `walk.moves` | the boom and sail (the rig) | `{ blocks: true }`: an obstacle where it's drawn |
-| `walk.moves` | the jib; the anchor | `{}`: passed through |
+| `walk.support` | the hull | `{}`: walked in her own frame. The stock sloop and the Laser are written one; a hull made a ship by hand becomes one when the first sailing part is put on her (parts.js `part`) |
+| `walk.moves` | the boom and sail (the rig); the Laser's mast and sail | `{ blocks: true }`: an obstacle where it's drawn |
+| `walk.moves` | the jib; the anchor; the Laser's tiller and centreboard | `{}`: passed through |
 | `walk.moves` | the wheel | `{ swept: "z" }`: the solid its turn about its axle sweeps |
 | `walk.stand` | the wheel, the mainsheet, the windlass, the rig (the sail's: placed by the doc, which never swings it), each winch | `{ at, claim }`, `at` in the piece's frame: STAND_OFF aft of the station's origin (0.6 m; the mainsheet 0.35), on what's drawn there (ship.js `standSpot`, `deckSurfaceAt`); a winch's across the well on the far side deck, facing it. `claim` is the one the station's verb holds while you stand there: `"station"`, the rig's `"halyard"` (the sail's `"station"` claim is whoever trims it, from anywhere) |
 | `walk.ladder` | the ladder | `{ top }`: INBOARD (0.5 m) in from its hook, on the deck (ship.js `ladderTop`) |
-| `walk.spawn` | the wheel | `{}`: on an object with a stand spot, walk's spawn is at that spot: people come aboard where the helmsman stands, facing forward, on any hull the wheel is fitted to |
+| `walk.stand` | the tiller | `{ at, claim: "station" }`: on her cockpit's floor on her centreline, 0.25 m forward of the tiller's head (laser.js `tillerStandSpot`) |
+| `walk.spawn` | the wheel; the tiller | `{}`: on an object with a stand spot, walk's spawn is at that spot: people come aboard where the helmsman stands, facing forward, on any hull the wheel or tiller is fitted to |
 
-The weather package's `weather` (a scene trait) is written by her Sea and
-Sloop parts and her templates where a scene has none (`newWeather`: the air
+The weather package's `weather` (a scene trait) is written by her Sea,
+Sloop and Laser parts and her templates where a scene has none (`newWeather`: the air
 of it only, `{ wind, from, seed }`, m/s, degrees and the gusts' seed; every
 other field is the weather's default), in the shape weather/WEATHER.md
 documents; sailing never reads it, only the `wind` ambient it becomes, and
