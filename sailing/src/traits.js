@@ -10,6 +10,24 @@ import { eulerFromQuat, mulQ, quatFromEuler } from "./frames.js";
 export const SEA = "sailing.sea";
 export const SHIP = "sailing.ship";
 export const HELM = "sailing.helm";
+/**
+ * A helm that is a tiller (a dinghy's, a small keelboat's): `{ angle }` as
+ * the helm's, −1..1, + turning her bow to starboard. The piece turns about
+ * its own Y (the rudder stock), its origin on the stock, the tiller reaching
+ * forward along its −Z and the blade hanging aft of it, so it swings the
+ * other way from the bow (tillerTransform). Whoever holds it sits on her side
+ * deck, and where they sit is her crew's weight while they hold it
+ * (stations.js; physics.js `controls.crew`). A ship's helm is the first of
+ * HELM or TILLER under her (partsOf).
+ */
+export const TILLER = "sailing.tiller";
+/**
+ * A dinghy's centreboard (or daggerboard), as a station: `{}`. Capsized, a
+ * sailor in the water climbs onto it and leans back on it to right her
+ * (stations.js; physics.js `controls.board`). The piece's origin is the
+ * board's root where it leaves her bottom, the board reaching down its −Y.
+ */
+export const BOARD = "sailing.board";
 export const SAIL = "sailing.sail";
 export const ANCHOR = "sailing.anchor";
 /** The anchor itself (the hook), drawn lying on the bottom while its windlass says it's down. */
@@ -61,7 +79,7 @@ export const SLIDE = "joints.slide";
 export const EXIT = "traversal.exit";
 
 /** The stations' traits, and what each is called on a ship (ctx.sim.stationsOf). */
-export const STATIONS = Object.freeze({ helm: HELM, sail: SAIL, anchor: ANCHOR, mainsheet: MAINSHEET, jib: JIB });
+export const STATIONS = Object.freeze({ helm: HELM, sail: SAIL, anchor: ANCHOR, mainsheet: MAINSHEET, jib: JIB, board: BOARD });
 
 /** A station's claim: who is working it. */
 export const STATION = "station";
@@ -76,6 +94,8 @@ export const HALYARD = "halyard";
 /** A station's trait fields when the doc leaves them out (index.js describes them). */
 export const DEFAULTS = Object.freeze({
   [HELM]: Object.freeze({ angle: 0 }),
+  [TILLER]: Object.freeze({ angle: 0 }),
+  [BOARD]: Object.freeze({}),
   [SAIL]: Object.freeze({ raised: 1, sheet: 0.5 }),
   [ANCHOR]: Object.freeze({ down: true, rode: 0 }),
   [MAINSHEET]: Object.freeze({}),
@@ -114,6 +134,14 @@ export function turnedAbout(t, axis, angle) {
 /** The wheel's transform for a helm angle (-1..1): turned about its own Z from where it was put, + to starboard turning it clockwise as you face forward. */
 export const wheelTransform = (t, angle) => turnedAbout(t, 2, -angle * WHEEL_TURNS * 2 * Math.PI);
 
+/**
+ * The tiller's transform for a helm angle (−1..1) and the rudder's full travel
+ * (`max`, radians: the contract's maxDeg): turned about its own Y (the stock)
+ * from where it was put. + turns her bow to starboard, so the blade aft of the
+ * stock swings to starboard and the tiller forward of it to port.
+ */
+export const tillerTransform = (t, angle, max) => turnedAbout(t, 1, angle * max);
+
 /** The boom-and-sail's transform for a boom angle (radians, + to starboard): swung about its own Y (the mast) from where it was put. */
 export const rigTransform = (t, boom) => turnedAbout(t, 1, boom);
 
@@ -150,7 +178,7 @@ export const shipsOf = (scene) => (scene?.ids ?? []).filter((id) => scene.object
 
 /** The trait key that makes an object a station, or null. */
 /** The station traits, in the order stationKind tests them. */
-const STATION_KINDS = Object.freeze([HELM, SAIL, ANCHOR, MAINSHEET, JIB, WINCH]);
+const STATION_KINDS = Object.freeze([HELM, TILLER, SAIL, ANCHOR, MAINSHEET, JIB, WINCH, BOARD]);
 
 export function stationKind(o) {
   const t = o?.traits;
@@ -168,15 +196,17 @@ export function stationValue(kind, fields, input) {
  * A ship's parts, from a snapshot: its stations (the first of each kind
  * attached under it at any depth), its ladder and its anchor's hook, each
  * found by its trait, null where it has none; and her jib's winches, every
- * one, in the scene's order.
- * @returns {{ helm, sail, anchor, mainsheet, jib, ladder, hook, winches: string[] }}
+ * one, in the scene's order. Her helm is the first wheel or tiller;
+ * `tiller` is true when it is a tiller.
+ * @returns {{ helm, tiller: boolean, sail, anchor, mainsheet, jib, board, ladder, hook, winches: string[] }}
  */
 export function partsOf(scene, ship) {
-  const out = { helm: null, sail: null, anchor: null, mainsheet: null, jib: null, ladder: null, hook: null, winches: [] };
+  const out = { helm: null, tiller: false, sail: null, anchor: null, mainsheet: null, jib: null, board: null, ladder: null, hook: null, winches: [] };
   for (const id of scene?.ids ?? []) {
     const o = scene.objects[id];
     if (!o?.traits || id === ship || !isUnder(scene, id, ship)) continue;
     for (const [k, trait] of Object.entries(STATIONS)) if (!out[k] && o.traits[trait]) out[k] = id;
+    if (!out.helm && o.traits[TILLER]) (out.helm = id), (out.tiller = true);
     if (!out.ladder && o.traits[LADDER]) out.ladder = id;
     if (!out.hook && o.traits[HOOK]) out.hook = id;
     if (o.traits[WINCH]) out.winches.push(id);
