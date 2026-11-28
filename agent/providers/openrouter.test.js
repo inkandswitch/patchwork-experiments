@@ -269,10 +269,10 @@ describe("decodeStream", () => {
   it("reports usage when the provider sends it", async () => {
     const wire =
       frame({ content: "hi" }, "stop") +
-      `data: ${JSON.stringify({ choices: [{ delta: {} }], usage: { prompt_tokens: 10, completion_tokens: 3, cost: 0.0123 } })}\n\n`
+      `data: ${JSON.stringify({ choices: [{ delta: {} }], usage: { prompt_tokens: 10, prompt_tokens_details: { cached_tokens: 4, cache_write_tokens: 2 }, completion_tokens: 3, completion_tokens_details: { reasoning_tokens: 1 }, cost: 0.0123 } })}\n\n`
     const usage = (await collect(decodeStream(chunked(wire)))).find((e) => e.type === "usage")
     // The cost is what OpenRouter charged, in dollars, reported on every response.
-    expect(usage).toMatchObject({ in: 10, out: 3, cost: 0.0123 })
+    expect(usage).toMatchObject({ in: 10, cached: 4, cacheWrite: 2, out: 3, reasoning: 1, cost: 0.0123 })
   })
 
   it("always ends with exactly one stop event", async () => {
@@ -381,6 +381,7 @@ describe("a model that cannot read images", () => {
           {
             id: "xiaomi/mimo",
             name: "MiMo",
+            pricing: { input_cache_read: "0", input_cache_write: "0.000003" },
             default_parameters: { temperature: 1, top_p: 0.95, frequency_penalty: 0, top_k: null },
             supported_parameters: ["temperature", "top_p", "repetition_penalty", "tools", "reasoning"],
             top_provider: { max_completion_tokens: 131072 },
@@ -394,12 +395,16 @@ describe("a model that cannot read images", () => {
     expect(mimo.defaults).toEqual({ temperature: 1, top_p: 0.95, frequency_penalty: 0 }) // nulls are "no opinion"
     expect(mimo.supports).toContain("repetition_penalty")
     expect(mimo.maxOutput).toBe(131072)
+    expect(mimo.cacheReadPerM).toBe(0)
+    expect(mimo.cacheWritePerM).toBe(3)
     expect(describeDefaults(mimo)).toBe("temperature 1 · top_p 0.95 · frequency_penalty 0")
 
     const terse = list.find((m) => m.id === "terse/one")
     expect(terse.defaults).toEqual({})
     expect(terse.supports).toBeNull()
     expect(terse.maxOutput).toBeNull()
+    expect(terse.cacheReadPerM).toBeNull()
+    expect(terse.cacheWritePerM).toBeNull()
     expect(describeDefaults(terse)).toBe("")
   })
 })

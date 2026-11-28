@@ -19,8 +19,9 @@ export function addUsage(doc, usage) {
   doc.usage.in += usage?.in ?? 0
   doc.usage.out += usage?.out ?? 0
   doc.usage.turns += 1
-  // Input tokens served from the prompt cache, at a fraction of the price.
+  // These details are already included in the input and output totals.
   if (usage?.cached) doc.usage.cached = (doc.usage.cached ?? 0) + usage.cached
+  if (usage?.cacheWrite) doc.usage.cacheWrite = (doc.usage.cacheWrite ?? 0) + usage.cacheWrite
   if (usage?.reasoning) doc.usage.reasoning = (doc.usage.reasoning ?? 0) + usage.reasoning
   if (typeof usage?.cost === "number" && Number.isFinite(usage.cost)) {
     doc.usage.cost = (doc.usage.cost ?? 0) + usage.cost
@@ -37,7 +38,12 @@ export function costOf(usage, prices = null) {
   const input = prices?.promptPerM
   const output = prices?.completionPerM
   if (input == null && output == null) return { cost: null, estimated: false }
-  const cost = ((usage?.in ?? 0) * (input ?? 0) + (usage?.out ?? 0) * (output ?? 0)) / 1e6
+  const total = usage?.in ?? 0
+  const reads = Math.min(total, usage?.cached ?? 0)
+  const writes = Math.min(total - reads, usage?.cacheWrite ?? 0)
+  const inputCost = (total - reads - writes) * (input ?? 0) +
+    reads * (prices.cacheReadPerM ?? input ?? 0) + writes * (prices.cacheWritePerM ?? input ?? 0)
+  const cost = (inputCost + (usage?.out ?? 0) * (output ?? 0)) / 1e6
   return { cost, estimated: true }
 }
 

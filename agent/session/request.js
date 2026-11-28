@@ -28,8 +28,8 @@ export const MAX_IMAGES_IN_REQUEST = 2
  *     each one a few turns after reading it, recalls it, loses the recall,
  *     and reads the same files over and over.
  *   - A line between kept and shortened that moves on every turn changes the
- *     request in the middle on every turn, and prompt caching — which bills a
- *     repeated prefix at a tenth of the price — never gets past it.
+ *     request in the middle on every turn. A provider reusing the previous
+ *     prefix can only reuse the part before the first change.
  *
  * So results are now shortened in batches. Large results stay whole until they
  * pass HIGH characters in all; then the oldest are shortened, in one go, until
@@ -155,6 +155,17 @@ export function rejectSentImages(doc, { maxImages = MAX_IMAGES_IN_REQUEST } = {}
   for (const block of sent.slice(-maxImages)) block.imageRejected = true
 }
 
+/** The summary and transcript suffix still visible to the model. */
+export function summaryWindow(turns) {
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const summary = turns[i].blocks?.find((block) => block.type === "summary")
+    if (!summary) continue
+    const end = turns.findIndex((turn) => turn.id === summary.upToTurnId)
+    return { startIndex: end >= 0 ? end + 1 : i + 1, summaryText: summary.text }
+  }
+  return { startIndex: 0, summaryText: null }
+}
+
 /**
  * Build the provider-neutral request from the session.
  *
@@ -206,20 +217,7 @@ export function toRequest(doc, { system = "", maxImages = MAX_IMAGES_IN_REQUEST 
   const keepFiles = new Set(withFiles.slice(-MAX_FILES_IN_REQUEST))
   const keepWhole = resultsToKeepWhole(results, doc.config ?? {})
 
-  // A summary supersedes everything up to the turn it names. Only the most
-  // recent one matters — an older summary is itself inside the range a newer
-  // one covers.
-  let startIndex = 0
-  let summaryText = null
-  for (let i = turns.length - 1; i >= 0 && summaryText === null; i--) {
-    for (const block of turns[i].blocks ?? []) {
-      if (block.type !== "summary") continue
-      summaryText = block.text
-      const supersededUpTo = turns.findIndex((t) => t.id === block.upToTurnId)
-      startIndex = supersededUpTo >= 0 ? supersededUpTo + 1 : i + 1
-      break
-    }
-  }
+  const { startIndex, summaryText } = summaryWindow(turns)
 
   if (summaryText) {
     messages.push({

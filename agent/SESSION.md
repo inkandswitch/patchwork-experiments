@@ -20,7 +20,7 @@ a `lease`; nothing reads it. There is no `status` field (*Status*).
 | `reconnecting` | `{ reason, since, attempts } \| null`, while its run waits for the network: set from the first request the network refuses, and kept through every try. Cleared when a request gets through, when the burst ends (not when its pool hands it on), and by any stop |
 | `grants` | `{ [key]: true }`: what the person allowed |
 | `made` | the documents it created or kept, newest first |
-| `usage` | `{ in, out, turns, cached?, cost?, costEstimated? }` |
+| `usage` | `{ in, out, turns, cached?, cacheWrite?, reasoning?, cost?, costEstimated? }`. Cache reads and writes count within input, and reasoning counts within output. The total uses provider-reported charges when available. A price estimate on any request marks the total as estimated |
 | `watches` | `{ [id]: watch }`, once `doc_watch` makes one |
 | `tools` | `{ enabled?, disabled?, where? }`: the driver writes `where: "worker"` for a step placed on one; `enabled` and `disabled`, which tools it leaves out, are read, and nothing in the agent writes them |
 | `pinSeq` | the number the newest pinned result was given (a result's `pinned`); the lowest are released first |

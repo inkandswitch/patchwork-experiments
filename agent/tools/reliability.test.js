@@ -89,6 +89,16 @@ describe("what a session has spent", () => {
     expect(costOf({ in: 1000, out: 100 }, null)).toEqual({ cost: null, estimated: false })
   })
 
+  it("prices cache reads and writes once when the router omits the charge", () => {
+    const prices = { promptPerM: 2, cacheReadPerM: 0.5, cacheWritePerM: 3, completionPerM: 10 }
+    const usage = { in: 1000, cached: 600, cacheWrite: 300, out: 20, reasoning: 10 }
+    expect(costOf(usage, prices)).toEqual({ cost: 0.0016, estimated: true })
+    expect(costOf({ ...usage, cost: 0 }, prices)).toEqual({ cost: 0, estimated: false })
+    const doc = {}
+    addUsage(doc, usage)
+    expect(doc.usage).toMatchObject({ in: 1000, cached: 600, cacheWrite: 300, out: 20, reasoning: 10 })
+  })
+
   it("adds up, marking a total partly estimated, and never shows an unknown as free", () => {
     const doc = {}
     initSession(doc, {})

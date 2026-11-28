@@ -42,7 +42,7 @@ decides anything about a tool.
 
 - A **full-access session** can call its enabled built-ins and plugins. By default,
   each model request describes the everyday operations and actions discovered or used
-  since the last user turn. An explicit `tools.enabled` list supplies its schemas directly.
+  in the visible conversation. Follow-up messages retain these actions until compaction removes their discovery or use. An explicit `tools.enabled` list supplies its schemas directly.
 - A **research step** (`session.scope`) is offered the built-ins that declare
   `scoped`, and the plugins that declare `scoped: true` and `where: "worker"`.
   What the session says about its tools is not consulted.

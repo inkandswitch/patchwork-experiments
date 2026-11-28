@@ -209,11 +209,9 @@ export function buildBody({ system, messages, tools, model, params = {}, dropIma
   // Prompt caching. Every request re-sends the whole conversation, and in a
   // long session that is nearly all of the bill: one measured session spent
   // 1.2M input tokens against 19k output. Claude caches only when asked; the
-  // top-level field lets the cache point advance with the conversation, so
-  // each turn pays a tenth of the price for everything the last turn sent.
-  // Other providers cache on their own. `session_id` keeps a session on one
-  // provider so its cache is there to hit — and is a hash, not the session's
-  // URL, which would hand OpenRouter a key to the document.
+  // top-level field lets the cache point advance with the conversation.
+  // session_id requests sticky routing. Cache hits and prices depend on the
+  // upstream. The session key is hashed to keep the document URL private.
   if (params.cache !== false && isClaude(model)) body.cache_control = { type: "ephemeral" }
   if (cacheKey) body.session_id = cacheKey
   const t = toOpenAITools(tools)
@@ -347,6 +345,8 @@ export async function* decodeStream(chunks) {
       in: usage.prompt_tokens ?? 0,
       out: usage.completion_tokens ?? 0,
       cached: usage.prompt_tokens_details?.cached_tokens ?? 0,
+      cacheWrite: usage.prompt_tokens_details?.cache_write_tokens ?? 0,
+      reasoning: usage.completion_tokens_details?.reasoning_tokens ?? 0,
       // What the request actually cost, in dollars (OpenRouter credits),
       // reported on every response; null when an upstream leaves it out.
       cost: typeof usage.cost === "number" ? usage.cost : null,
@@ -504,6 +504,13 @@ export async function* stream({
   throw lastError ?? new Error("OpenRouter: exhausted retries")
 }
 
+/** Convert an optional catalogue price per token to dollars per million. */
+function perMillion(price) {
+  if (price == null || price === "") return null
+  const n = Number(price)
+  return Number.isFinite(n) && n >= 0 ? n * 1e6 : null
+}
+
 /**
  * Every model OpenRouter offers.
  *
@@ -524,8 +531,10 @@ export async function models({ key, fetchImpl = fetch } = {}) {
       context: model.context_length ?? null,
       // Prices come back as strings in dollars per token; per-million is the
       // unit people actually think in.
-      promptPerM: model.pricing?.prompt ? Number(model.pricing.prompt) * 1e6 : null,
-      completionPerM: model.pricing?.completion ? Number(model.pricing.completion) * 1e6 : null,
+      promptPerM: perMillion(model.pricing?.prompt),
+      completionPerM: perMillion(model.pricing?.completion),
+      cacheReadPerM: perMillion(model.pricing?.input_cache_read),
+      cacheWritePerM: perMillion(model.pricing?.input_cache_write),
       tools: (model.supported_parameters ?? []).includes("tools"),
       // Whether a screenshot can be sent at all. A model without this rejects
       // the WHOLE request with a 404, not just the image, so it is not an

@@ -154,7 +154,7 @@ export async function run(opts) {
     // report one.
     contextWindow: modelInfo?.context ?? Infinity,
     defaultEffort: modelInfo?.defaultEffort ?? null,
-    prices: modelInfo ? { promptPerM: modelInfo.promptPerM ?? null, completionPerM: modelInfo.completionPerM ?? null } : null,
+    prices: modelInfo,
     repeatWindow: opts.repeatWindow ?? REPEAT_WINDOW,
     sessionUrl: opts.sessionUrl ?? null,
     afterCall: opts.afterCall ?? [],

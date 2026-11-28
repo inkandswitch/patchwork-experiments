@@ -16,6 +16,7 @@
  * runner then builds.
  */
 
+import { summaryWindow } from "../session/request.js"
 import { sessionCapabilities } from "../session/capabilities.js"
 import { fitsPlacement, WORKER } from "./placement.js"
 import { toSchema } from "./tool.js"
@@ -40,11 +41,10 @@ const EVERYDAY = new Set(["doc_read", "doc_search", "doc_tree", "doc_edit", "doc
 /** Only descriptions sent to the model change. Pending calls keep the same executor and scope. */
 export function requestSchemas(toolset, doc) {
   if (!toolset.get("registry_list") || Array.isArray(doc.tools?.enabled)) return toolset.schemas
-  const turns = doc.turns ?? []
-  let start = turns.length
-  while (start > 0 && turns[start - 1].role !== "user") start--
+  const turns = (doc.turns ?? []).filter((turn) => !turn.streaming)
+  const { startIndex } = summaryWindow(turns)
   const discovered = new Set()
-  for (let i = start; i < turns.length; i++) {
+  for (let i = startIndex; i < turns.length; i++) {
     for (const block of turns[i].blocks ?? []) {
       if (block.type === "call") discovered.add(block.tool)
       if (block.type === "result" && Array.isArray(block.facts?.offeredTools)) {

@@ -14,7 +14,7 @@ import { matchingActions } from "../kernel/toolset.js"
 import { hostImport } from "../host/import.js"
 import { applyOps, opLabel, valueAtOrThrow, OP_NAMES } from "../documents/ops.js"
 import { isBytes, isLines, textForm, textOf, valueAt } from "../documents/values.js"
-import { previewJson, preview, shape, bytes, truncate, noDocumentError } from "../documents/format.js"
+import { DEFAULTS, previewJson, preview, shape, bytes, truncate, noDocumentError } from "../documents/format.js"
 import { editsBetween, editsOfChange, headsAt, matchEdit, touchesPath } from "../documents/history.js"
 import { isCodePath } from "./folders.js"
 import { searchDocuments } from "./discovery.js"
@@ -44,6 +44,7 @@ async function findDoc(url, ctx) {
 
 /** How much of a string one ranged read returns by default. */
 export const RANGE_LIMIT = 8000
+const PREVIEW_CHARS = 2500
 
 /**
  * Text at a path, when it should be shown as itself: a string, an
@@ -177,6 +178,8 @@ async function readDocuments({ url, query, ...options }, ctx) {
     targets = [...new Set(url)].map((target) => ({ url: target }))
   }
 
+  const ranged = options.path?.length || options.offset != null
+  const requested = options.limit ?? (ranged ? RANGE_LIMIT : PREVIEW_CHARS)
   const share = Math.floor((MULTI_READ_CHARS - heading.length) / targets.length) - 2
   const results = []
   for (const target of targets) {
@@ -188,7 +191,7 @@ async function readDocuments({ url, query, ...options }, ctx) {
       excerpt = "Read this sensitive document individually so it can go through approval."
     } else {
       try {
-        const limit = Math.min(options.limit ?? Infinity, Math.max(1, room - 200))
+        const limit = Math.min(requested, Math.max(1, room - 200))
         const result = await docRead.execute({ ...options, url: target.url, limit }, ctx)
         ctx.signal?.throwIfAborted()
         excerpt = typeof result === "string" ? result : String(result?.text ?? "")
@@ -243,7 +246,7 @@ export const docRead = {
       },
       limit: {
         type: "number",
-        description: "For text: how many characters to return. Default 8000.",
+        description: `Whole-document previews default to ${PREVIEW_CHARS} characters. For a text range, default ${RANGE_LIMIT}. Set limit for a longer read.`,
       },
     },
   },
@@ -252,7 +255,11 @@ export const docRead = {
     const url = targetUrl(input, ctx)
     const { handle, doc } = await findDoc(url, ctx)
     const path = input.path ?? []
-    if (!path.length && !input.shapeOnly && doc.source && (doc.text != null || doc.marks || doc.engine)) return readSourceHandle(handle, input)
+    const find = String(input.find ?? "")
+    const overview = !path.length && input.limit == null && input.offset == null && !find.trim()
+    if (!path.length && !input.shapeOnly && doc.source && (doc.text != null || doc.marks || doc.engine)) {
+      return readSourceHandle(handle, overview ? { ...input, limit: PREVIEW_CHARS } : input)
+    }
     const value = valueAt(doc, path)
 
     if (value === undefined) {
@@ -270,7 +277,6 @@ export const docRead = {
     const wholeFile = path.length === 0 || (path.length === 1 && path[0] === "content")
     const kind = wholeFile && isBytes(doc.content) ? fileKind(doc) : null
 
-    const find = String(input.find ?? "")
     if (find.trim()) {
       // A file's text is what is searched, when it has text: its bytes would be skipped.
       if (kind?.kind === "text") return foundIn(url, ["content"], find, findInValue(kind.text, ["content"], find))
@@ -286,6 +292,8 @@ export const docRead = {
     }
 
     if (input.shapeOnly) return `${url} /${path.join("/")}\n${shape(value)}`
+    const requested = input.limit ?? (overview ? PREVIEW_CHARS : DEFAULTS.maxTotal)
+    const maxTotal = Math.min(DEFAULTS.maxTotal, Math.max(1, Math.floor(requested)))
     if (kind) {
       const about = `${url} — ${describeFile(doc, kind)}`
       if (kind.kind === "image") {
@@ -312,10 +320,10 @@ export const docRead = {
       if (text != null) {
         const from = kind.kind === "office" ? `the text of this ${kind.format} file` : kind.kind === "pdf" ? `the text of this PDF (${pdfNote ?? "read from the PDF"})` : "its text"
         if (input.offset != null || input.limit != null) return readRange(text, input, url, ["content"])
-        const shown = text.slice(0, RANGE_LIMIT)
+        const shown = text.slice(0, overview ? PREVIEW_CHARS : RANGE_LIMIT)
         return `${about} — ${from}, ${text.length} characters${text.length > shown.length ? `; the first ${shown.length} below (read on with offset: ${shown.length})` : ""}.\n\n${shown}`
       }
-      return `${previewJson(value)}\n\n${about}: binary${doc.mimeType ? "" : " of an unknown kind"}, not something readable here as text, an image or a document.`
+      return `${previewJson(value, { maxTotal })}\n\n${about}: binary${doc.mimeType ? "" : " of an unknown kind"}, not something readable here as text, an image or a document.`
     }
 
     // A range over a string, so a long one can be read in full rather than
@@ -326,6 +334,7 @@ export const docRead = {
     if (text) return readRange(text.text, input, url, path, text.what)
 
     return previewJson(value, {
+      maxTotal,
       path,
       more: (at, shown) => `read on with doc_read {url:"${url}", path:${JSON.stringify(at)}, offset:${shown}}`,
       narrow: "point path at a part of it, or search it with find",
