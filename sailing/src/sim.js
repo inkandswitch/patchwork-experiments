@@ -23,12 +23,12 @@
 // the clock's checkpoints (`save`: each hull's transform and motion, only
 // those this view still holds).
 
-import { createShip, specFromBox, MAX_SUBSTEPS, SUBSTEP } from "./physics.js";
+import { createShip, rudderTravel, specFromBox, MAX_SUBSTEPS, SUBSTEP } from "./physics.js";
 import { mergeSpec } from "./hull-model.js";
 import { apply, eulerFromQuat, invert, matrixOf, matrixOfPose, multiply, poseOfMatrix, quatFromEuler, rotateQ, scaleOf } from "./frames.js";
 import { IDENTITY, bodyBox, frameMatrix, hullKeyOf, isIdentity, placeIn, rigContractOf, shipFrame, toBody, toObject, yawOf } from "./body.js";
 import { trimModelOf } from "./trim.js";
-import { ANCHOR, DEFAULTS as STATION_DEFAULTS, SHIP, STATION, heldSign, jibTransform, parentOf, partsOf, rigTransform, shipsOf, stationKind, stationValue, wheelTransform } from "./traits.js";
+import { ANCHOR, DEFAULTS as STATION_DEFAULTS, SHIP, STATION, heldSign, jibTransform, parentOf, partsOf, rigTransform, shipsOf, stationKind, stationValue, tillerTransform, wheelTransform } from "./traits.js";
 import { contractOn, rigKey, rigSpecParts } from "./rig-contract.js";
 
 /** How often the simulator publishes each ship's diagnostics (ms). */
@@ -200,7 +200,11 @@ export function anchorReaches(at, state, spec, rode) {
  * adds the physics' jibSheet, jibHeld (held "port" −1, "starboard" +1) and
  * furl, each only when it is given; a ship with no Jib piece flies a rig
  * contract's jib trimmed with the main, rolled away as the main comes down.
- * @param {{ helm?: object | null, sail?: object | null, anchor?: object | null, jib?: object | null }} v
+ * A tiller's sailor (`v.helm.crew`, their live input) is the physics' crew,
+ * and someone on her board (`v.board`: `lean`, `side`, theirs too) its
+ * board and boardSide; neither is ever in the doc, so with nobody there the
+ * physics places her crew itself.
+ * @param {{ helm?: object | null, sail?: object | null, anchor?: object | null, jib?: object | null, board?: object | null }} v
  * @param {number[] | null} at
  * @param {{ freeboard: number }} spec
  */
@@ -213,6 +217,11 @@ export function controlsOf(v, at, spec) {
     sheet: v.sail ? clamp(n(v.sail.sheet, 0.5), 0, 1) : 0.5,
     anchor: down ? { at, rode: effectiveRode(n(v.anchor.rode, 0), at, spec) } : null,
   };
+  if (v.helm && Number.isFinite(Number(v.helm.crew))) out.crew = clamp(Number(v.helm.crew), -1, 1);
+  if (v.board && Number.isFinite(Number(v.board.lean))) {
+    out.board = clamp(Number(v.board.lean), 0, 1);
+    if (Number(v.board.side) === -1 || Number(v.board.side) === 1) out.boardSide = Number(v.board.side);
+  }
   const j = v.jib;
   if (j) {
     if (Number.isFinite(Number(j.sheet))) out.jibSheet = clamp(Number(j.sheet), 0, 1);
@@ -517,7 +526,7 @@ export function createSim(api, ctx) {
         continue;
       }
 
-      const v = { helm: p.helm && value(p.helm, sc), sail: p.sail && value(p.sail, sc), anchor: p.anchor && value(p.anchor, sc), jib: p.jib && value(p.jib, sc) };
+      const v = { helm: p.helm && value(p.helm, sc), sail: p.sail && value(p.sail, sc), anchor: p.anchor && value(p.anchor, sc), jib: p.jib && value(p.jib, sc), board: p.board && value(p.board, sc) };
       anchorSpot(s, p.anchor, v.anchor, sc, spec);
       const controls = controlsOf(v, s.at, spec);
       const [from, dt] = catchUp(s.state, t);
@@ -556,9 +565,12 @@ export function createSim(api, ctx) {
       if (p.sail && sc.objects[p.sail]) hold(p.sail, rigTransform(plainTransform(sc.objects[p.sail].transform), s.read.boom));
       // the jib swung about its luff from where it was put, when her physics flies one
       if (p.jib && sc.objects[p.jib] && Number.isFinite(s.read.jib)) hold(p.jib, jibTransform(plainTransform(sc.objects[p.jib].transform), s.read.jib));
-      // the wheel is its helmsman's to hold (stations.js, a person's hold), so it turns as their key does; else ours
+      // the wheel (or tiller) is its helmsman's to hold (stations.js, a person's hold), so it turns as their key does; else ours
       const at = p.helm && claims.claimedBy(p.helm, STATION);
-      if (p.helm && sc.objects[p.helm] && (!at || at.mine)) hold(p.helm, wheelTransform(plainTransform(sc.objects[p.helm].transform), controls.rudder), !at);
+      if (p.helm && sc.objects[p.helm] && (!at || at.mine)) {
+        const t = plainTransform(sc.objects[p.helm].transform);
+        hold(p.helm, p.tiller ? tillerTransform(t, controls.rudder, rudderTravel(s.model.spec)) : wheelTransform(t, controls.rudder), !at);
+      }
       // the anchor lies on the bottom while it's down, and hangs at the bow (the doc's place) when it's up
       if (p.hook && sc.objects[p.hook] && controls.anchor) {
         // upright on the bottom, in the frame of whatever it hangs from aboard
@@ -658,8 +670,8 @@ export function createSim(api, ctx) {
      */
     stepped: (id) => ships.get(id)?.stepped ?? null,
     stationsOf(id) {
-      const { helm, sail, anchor, mainsheet, jib, ladder, winches } = parts(api.scene(), id);
-      return { helm, sail, anchor, mainsheet, jib, ladder, winches };
+      const { helm, tiller, sail, anchor, mainsheet, jib, board, ladder, winches } = parts(api.scene(), id);
+      return { helm, tiller, sail, anchor, mainsheet, jib, board, ladder, winches };
     },
     value: (id) => value(id),
     field: (id, key) => field(id, key),

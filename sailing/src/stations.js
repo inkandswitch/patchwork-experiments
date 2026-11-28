@@ -62,9 +62,11 @@
 // Looking at the mast (a part of the ship with no traits of its own) works
 // the sail it carries: the rig hangs under it, or it carries the mast's tag.
 
-import { ANCHOR, HALYARD, HELM, MAINSHEET, RODE, SAIL, STATION, WINCH, isUnder, shipOf, sideName, wheelTransform } from "./traits.js";
+import { ANCHOR, BOARD, HALYARD, HELM, MAINSHEET, RODE, SAIL, STATION, TILLER, WINCH, isUnder, shipOf, sideName, tillerTransform, wheelTransform } from "./traits.js";
 import { heldEitherSide, trimOf } from "./trim.js";
-import { apply } from "./frames.js";
+import { apply, invert } from "./frames.js";
+import { bodyOf, rigContractOf } from "./body.js";
+import { LEANING_DROP, LEAN_RATE, OVERBOARD, RIGHTED_UP, RUDDER_TRAVEL, SEAT_FORWARD, STANDING_EYE, boardFooting, crossed, dinghyOf, hikeOf, hikeStep, knockedDown, seatOn, seatedEye, sideOf } from "./dinghy.js";
 
 /** jibState's trim, written in place each frame (no allocation). */
 const JIB_TRIM = {};
@@ -135,20 +137,21 @@ const orList = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(",
  * to take, not a place to walk to (at the wheel, the sail overhead isn't
  * "walk to the cockpit"). Pure.
  * @param {string} kind
- * @param {{ helm?, mainsheet?, sail? }} stations
+ * @param {{ helm?, tiller?: boolean, mainsheet?, sail? }} stations  (`tiller`: her helm is a tiller)
  * @param {{ helm?: boolean, mainsheet?: boolean, mast?: boolean }} near
  */
 export function walkTo(kind, stations = {}, near = {}) {
+  const wheel = stations.tiller ? "the tiller" : "the wheel";
   switch (kind) {
     case "helm":
-      return "Helm · walk to the wheel";
+      return `Helm · walk to ${wheel}`;
     case "mainsheet":
       return "Mainsheet · walk to the cockpit";
     case "sail": {
-      const here = [stations.helm && near.helm && "the wheel", stations.mainsheet && near.mainsheet && "the mainsheet", near.mast && "the mast"].filter(Boolean);
+      const here = [stations.helm && near.helm && wheel, stations.mainsheet && near.mainsheet && "the mainsheet", near.mast && "the mast"].filter(Boolean);
       if (here.length) return `Sail · work it at ${orList(here)} (F)`;
       if (stations.mainsheet) return "Sail · walk to the cockpit";
-      if (stations.helm) return "Sail · walk to the wheel, or the mast";
+      if (stations.helm) return `Sail · walk to ${wheel}, or the mast`;
       return "Sail · walk to the mast";
     }
     case "anchor":
@@ -178,6 +181,12 @@ const BACK = declare("KeyB", "Back jib / let fly");
 /** A / ← and D / →: the wheel toward −1 or +1 (the rudder's sign: + turns her bow to starboard, physics.js). */
 const STEER = Object.freeze([declare("KeyA", "Steer to port"), declare("KeyD", "Steer to starboard"), declare("ArrowLeft", "Steer to port"), declare("ArrowRight", "Steer to starboard")]);
 const LEAVE = declare("KeyF", "Leave");
+/** At a tiller: W / S hike out or sit in on the side you're on, Space crosses to the other side deck. */
+const HIKE = Object.freeze([declare("KeyW", "Hike out"), declare("KeyS", "Sit in")]);
+const CROSS = declare("Space", "Cross the boat");
+/** On the board: W / S lean back or come in, F lets go. */
+const LEAN = Object.freeze([declare("KeyW", "Lean back"), declare("KeyS", "Come in")]);
+const LET_GO = declare("KeyF", "Let go");
 
 /** Whether the sheet can be trimmed at the mast: only on a ship with neither a helm nor a mainsheet to trim it at. */
 export const sheetAtMast = (stations = {}) => !stations.helm && !stations.mainsheet;
@@ -782,6 +791,28 @@ export function stationCommands(api, ctx) {
 
   // ─── the helm ─────────────────────────────────────────────────────────
 
+  /** Her body frame's matrix as drawn (rigid, metres: body.js bodyOf), or null. */
+  const bodyM = (ship) => (ship ? bodyOf(api, ship) : null);
+  /** A world point's place in her body frame, or null. */
+  const inBody = (ship, p) => {
+    const M = bodyM(ship);
+    return M && p ? apply(invert(M), p) : null;
+  };
+  /** How far her mast points up as drawn (1 upright, 0 flat, −1 turned turtle), or null. */
+  const mastUpOf = (ship) => {
+    const M = bodyM(ship);
+    return M ? M[5] / Math.hypot(M[4], M[5], M[6]) : null;
+  };
+  /** The world eye at the water's surface beside her bottom, by her board, `z` along her: where a sailor goes over the side. */
+  function overTheSide(ship, d, z) {
+    const M = bodyM(ship);
+    if (!M) return null;
+    const p = apply(M, [0, (d?.rootY ?? 0) - 0.3, z]);
+    const water = ctx.sea?.oceanAt?.([p[0], null, p[2]], ship);
+    const h = water?.heightAt?.(p[0], p[2], clock.t());
+    return [p[0], (Number.isFinite(h) ? h : p[1]) + 0.3, p[2]];
+  }
+
   function takeHelm(id) {
     let lost = false;
     let leave = null;
@@ -793,6 +824,18 @@ export function stationCommands(api, ctx) {
     });
     if (!release) return;
     let angle = Number(value(id).angle) || 0;
+    // a tiller: turned about its stock by the rudder's travel; on a dinghy, its sailor sits out (dinghy.js)
+    const sc0 = api.scene();
+    const ship = shipOf(sc0, id);
+    const tiller = !!traitOf(sc0, id, TILLER);
+    const d = tiller ? dinghyOf(rigContractOf(api, ship)) : null;
+    const travel = d?.travel ?? RUDDER_TRAVEL;
+    // where they sit (the physics' crew: −1..1 of the arm, + starboard), where the eye has got to on the way, and along her
+    const read0 = ship ? ctx.sim.read(ship) : null;
+    let side = sideOf(Number(read0?.crew) || 0, (read0?.apparentWind?.angle ?? 1) >= 0 ? 1 : -1);
+    let crew = d ? (Math.abs(Number(read0?.crew)) >= d.seat ? Number(read0.crew) : seatOn(d, side)) : 0;
+    let eyeAt = crew;
+    const seatZ = (inBody(ship, originOf(id))?.[2] ?? 0) - SEAT_FORWARD;
     const held = new Set();
     // the sheet and the halyard are led aft: both work from the wheel; and B backs the jib
     const st = stationsOf(api.scene(), id);
@@ -800,12 +843,16 @@ export function stationCommands(api, ctx) {
     const keys = sailKeys(sailId, { sheet: true, halyard: true });
     const jib = jibKeys(st.jib ?? null, { from: id, wheel: () => angle });
     const steps = worldSteps(() => clock.t()); // the wheel turns by world time, as the trims do
+    const hikeSteps = worldSteps(() => clock.t());
     let closed = false;
     const steering = (code) => code === "KeyA" || code === "ArrowLeft" || code === "KeyD" || code === "ArrowRight";
+    const hiking = (code) => !!d && (code === "KeyW" || code === "KeyS");
     const showWheel = () => {
       const o = api.scene().objects?.[id];
-      if (o) poses?.hold(id, wheelTransform(o.transform, angle));
+      if (o) poses?.hold(id, tiller ? tillerTransform(o.transform, angle, travel) : wheelTransform(o.transform, angle));
     };
+    /** What this view says at the helm: the rudder, and on a dinghy where its sailor sits. */
+    const say = () => ctx.sim.input(id, d ? { angle, crew } : { angle });
     const close = () => {
       if (closed) return;
       closed = true;
@@ -817,13 +864,21 @@ export function stationCommands(api, ctx) {
       poses?.release(id, { landed: true });
       release();
     };
-    ctx.sim.input(id, { angle });
+    say();
     leave = ctx.crew.take(id, {
-      // the jib's keys at the wheel (B) are none of the main's (Q, E, R)
-      keys: [...STEER, ...keys.keys, ...jib.keys, LEAVE],
+      // the jib's keys at the wheel (B) are none of the main's (Q, E, R); a dinghy's sailor hikes and crosses
+      keys: [...STEER, ...keys.keys, ...jib.keys, ...(d ? [...HIKE, CROSS] : []), LEAVE],
       key(ev) {
-        if (steering(ev.code)) {
+        if (steering(ev.code) || hiking(ev.code)) {
           held.add(ev.code);
+          return true;
+        }
+        if (d && ev.code === "Space") {
+          if (!ev.repeat) {
+            crew = crossed(d, crew);
+            side = sideOf(crew, side);
+            say();
+          }
           return true;
         }
         if (keys.key(ev) || jib.key(ev)) return true;
@@ -837,26 +892,44 @@ export function stationCommands(api, ctx) {
         if (keys.keyup(ev) || jib.keyup(ev)) return true;
         if (!held.delete(ev.code)) return false;
         // let go of the wheel: where it was left is lasting
-        if (![...held].some(steering) && !lost && exists(id)) ctx.sim.commit(id, { angle });
+        if (steering(ev.code) && ![...held].some(steering) && !lost && exists(id)) ctx.sim.commit(id, { angle });
         return true;
       },
-      tick() {
+      tick(dt) {
         if (lost || !exists(id)) return leave?.();
+        // she's going over: over the side, into the water by her board
+        const r = d && ship ? ctx.sim.read(ship) : null;
+        if (r && Math.abs(r.heel) > OVERBOARD) return leave?.(overTheSide(ship, d, seatZ));
         keys.tick();
         jib.tick();
         const dir = (held.has("KeyD") || held.has("ArrowRight") ? 1 : 0) - (held.has("KeyA") || held.has("ArrowLeft") ? 1 : 0);
         const next = wheelStep(angle, dir, steps());
-        if (next !== angle) {
-          angle = next;
-          ctx.sim.input(id, { angle });
+        let changed = next !== angle;
+        angle = next;
+        if (d) {
+          const out = (held.has("KeyW") ? 1 : 0) - (held.has("KeyS") ? 1 : 0);
+          const t = hikeSteps();
+          const was = crew;
+          if (out && t > 0) crew = hikeStep(crew, out, t, side);
+          changed ||= crew !== was;
+          // the eye goes where the physics carries their weight, at its pace (CREW_RATE: their arm a second)
+          const go = Math.max(0, Number(dt) || 0);
+          eyeAt += Math.max(-go, Math.min(go, crew - eyeAt));
         }
+        if (changed) say();
         showWheel();
       },
+      eye: d ? () => {
+        const M = bodyM(ship);
+        return M ? apply(M, seatedEye(d, eyeAt, seatZ)) : null;
+      } : undefined,
       left: close,
       hint: () => {
-        const wheel = `wheel ${angle > 0.02 ? "▶" : angle < -0.02 ? "◀" : "•"} ${Math.round(Math.abs(angle) * 100)}%`;
+        const turn = angle > 0.02 ? "▶" : angle < -0.02 ? "◀" : "•";
+        const wheel = tiller ? `tiller ${angle > 0.02 ? "◀" : angle < -0.02 ? "▶" : "•"} ${Math.round(Math.abs(angle) * 100)}%` : `wheel ${turn} ${Math.round(Math.abs(angle) * 100)}%`;
         const sail = [keys.hint(), jib.hint()].filter(Boolean).join(" · ");
-        return `A / D steer${sail ? ` · ${sail}` : ""} · F leave · ${wheel}`;
+        const sat = d ? `W / S hike out / sit in · Space cross · ${sideName(side)}, ${hikeOf(d, crew) > 0 ? `hiked ${Math.round(hikeOf(d, crew) * 100)}%` : Math.abs(crew) >= d.seat - 1e-9 ? "on the side deck" : "sitting in"}` : "";
+        return `A / D steer${sail ? ` · ${sail}` : ""}${sat ? ` · ${sat}` : ""} · F leave · ${wheel}`;
       },
     });
     if (lost) leave?.();
@@ -870,11 +943,117 @@ export function stationCommands(api, ctx) {
     reach: true,
     show: ["use"],
     state(target, c) {
-      if (!traitOf(c?.scene, target, HELM)) return null;
+      if (!traitOf(c?.scene, target, HELM) && !traitOf(c?.scene, target, TILLER)) return null;
       if (me().station === target) return null;
       return someoneElse(target) ? { disabled: true, label: "Someone's at the helm" } : {};
     },
     run: (target) => takeHelm(target),
+  };
+
+  // ─── the centreboard: righting her ────────────────────────────────────
+
+  function takeBoard(id) {
+    const sc0 = api.scene();
+    const ship = shipOf(sc0, id);
+    const d = ship ? dinghyOf(rigContractOf(api, ship)) : null;
+    if (!d || d.rootY == null) return;
+    let lost = false;
+    let leave = null;
+    const release = claiming.claim(id, STATION, {
+      onLost: () => {
+        lost = true;
+        leave?.();
+      },
+    });
+    if (!release) return;
+    // which gunwale, turned turtle: the side of her you came to
+    const at = inBody(ship, me().eye);
+    const side = sideOf(at?.[0] ?? 0);
+    const boardZ = inBody(ship, originOf(id))?.[2] ?? 0;
+    let lean = 0;
+    const held = new Set();
+    const leanSteps = worldSteps(() => clock.t());
+    let closed = false;
+    const say = () => ctx.sim.input(id, { lean, side });
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      ctx.sim.input(id, null);
+      release();
+    };
+    /** Where their weight is (as the physics puts it), and their eye over it. */
+    const eye = () => {
+      const M = bodyM(ship);
+      const up = mastUpOf(ship);
+      if (!M || up == null) return null;
+      const [x, y] = boardFooting(d, lean, side, up);
+      const p = apply(M, [x, y, boardZ]);
+      return [p[0], p[1] + STANDING_EYE - LEANING_DROP * lean, p[2]];
+    };
+    say();
+    leave = ctx.crew.take(id, {
+      keys: [...LEAN, LET_GO],
+      key(ev) {
+        if (ev.code === "KeyW" || ev.code === "KeyS") {
+          held.add(ev.code);
+          return true;
+        }
+        if (String(ev.key).toLowerCase() === "f") {
+          if (!ev.repeat) leave?.(eye());
+          return true;
+        }
+        return false;
+      },
+      keyup: (ev) => held.delete(ev.code),
+      tick() {
+        if (lost || !exists(id)) return leave?.(eye());
+        const t = leanSteps();
+        const dir = (held.has("KeyW") ? 1 : 0) - (held.has("KeyS") ? 1 : 0);
+        if (dir && t > 0) {
+          const next = Math.min(1, Math.max(0, lean + dir * LEAN_RATE * t));
+          if (next !== lean) {
+            lean = next;
+            say();
+          }
+        }
+        // she's up: scramble back in, to the tiller if it's free, else into the water beside her
+        const up = mastUpOf(ship);
+        if (up != null && up >= RIGHTED_UP) {
+          const helmId = ctx.sim.stationsOf(ship)?.helm;
+          const e = eye();
+          if (helmId && !someoneElse(helmId)) {
+            leave?.();
+            takeHelm(helmId);
+          } else leave?.(e);
+        }
+      },
+      eye,
+      // turn to her: the board's root
+      look: () => originOf(id),
+      left: close,
+      hint: () => `W / S lean back / come in · F let go · ${mastUpOf(ship) < -Math.SQRT1_2 ? `on the ${sideName(side)} gunwale` : "on the board"}, leaning ${Math.round(lean * 100)}%`,
+    });
+    if (lost) leave?.();
+  }
+
+  // capsized, from the water: climb onto her board (her gunwale, turned turtle) and right her
+  const board = {
+    id: "board",
+    name: "Climb onto the board",
+    key: "f",
+    reach: true,
+    show: ["use"],
+    state(target, c) {
+      if (!traitOf(c?.scene, target, BOARD)) return null;
+      const m = me();
+      if (m.station === target || !m.swimming) return null;
+      const ship = shipOf(c.scene, target);
+      const up = mastUpOf(ship);
+      if (up == null || !knockedDown(up)) return null;
+      if (someoneElse(target)) return { disabled: true, label: "Someone's on the board" };
+      return up < -Math.SQRT1_2 ? { label: "Climb onto her and right her" } : {};
+    },
+    run: (target) => takeBoard(target),
   };
 
   // ─── the mainsheet ────────────────────────────────────────────────────
@@ -1028,7 +1207,7 @@ export function stationCommands(api, ctx) {
 
   /** What kind of station a look at `target` is at, if any: "helm", "mainsheet", "sail" (the rig or its mast), "anchor". */
   function kindOf(sc, target) {
-    if (traitOf(sc, target, HELM)) return "helm";
+    if (traitOf(sc, target, HELM) || traitOf(sc, target, TILLER)) return "helm";
     if (traitOf(sc, target, MAINSHEET)) return "mainsheet";
     if (traitOf(sc, target, ANCHOR)) return "anchor";
     if (traitOf(sc, target, WINCH)) return "winch";
@@ -1077,5 +1256,5 @@ export function stationCommands(api, ctx) {
   // in the order the prompt shows them (at most three for one look): where
   // to go first, for a station beyond the body's reach (whose verbs the
   // stage then shows greyed, "too far", after it)
-  return [far, helm, mainsheet, winch, halyard, sail, sheet("haul", "Haul in", "q", 0), sheet("ease", "Ease out", "e", 1), jibSheet("jibHaul", "Haul in the jib sheet", "q", 0), jibSheet("jibEase", "Ease the jib sheet", "e", 1), weigh, drop, aboard];
+  return [far, helm, board, mainsheet, winch, halyard, sail, sheet("haul", "Haul in", "q", 0), sheet("ease", "Ease out", "e", 1), jibSheet("jibHaul", "Haul in the jib sheet", "q", 0), jibSheet("jibEase", "Ease the jib sheet", "e", 1), weigh, drop, aboard];
 }

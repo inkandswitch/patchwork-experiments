@@ -116,9 +116,14 @@ export function createCrew(api, ctx) {
 
   // ─── the station body ───────────────────────────────────────────────────
 
-  /** Put the eye where walk's walker, stood at the station's spot, has it now (she moves under it). */
+  /**
+   * Put the eye where the station says its worker's is (a dinghy's sailor,
+   * sitting out or on her board), else where walk's walker, stood at the
+   * station's spot, has it now (she moves under it).
+   */
   function placeEye(s) {
-    const eye = s.spot.eye();
+    if (s.exit) return;
+    const eye = s.handlers.eye?.() ?? s.spot?.eye() ?? null;
     const W = api.worldOf(s.ship);
     if (!eye || !W) return;
     s.eye = eye;
@@ -170,10 +175,10 @@ export function createCrew(api, ctx) {
       const ship = p ? shipOf(api.scene(), id) : null;
       const W = ship ? api.worldOf(ship) : null;
       const spot = W ? standAt(id) : null;
-      const eye = spot?.eye();
+      const eye = W ? (p.handlers.eye?.() ?? spot?.eye() ?? null) : null;
       if (!eye) return null;
       const heading = headingOf(W);
-      const s = { id, ship, spot, handlers: p.handlers, releaseCamera: null, yaw: spot.yaw - heading, pitch: PITCH, eye, dir: null };
+      const s = { id, ship, spot, handlers: p.handlers, releaseCamera: null, yaw: (spot?.yaw ?? heading) - heading, pitch: PITCH, eye, dir: null, exit: null };
       // a station that says what its worker watches (a winch: the jib's luff) turns the eye to it
       const aim = p.handlers.look?.();
       if (aim) Object.assign(s, aimOf(eye, aim, heading));
@@ -198,7 +203,7 @@ export function createCrew(api, ctx) {
   function stationLabel(id) {
     const ship = shipOf(api.scene(), id);
     const kind = ship ? Object.entries(partsOf(api.scene(), ship)).find(([, v]) => v === id || (Array.isArray(v) && v.includes(id)))?.[0] : null;
-    const names = { helm: "Helm", sail: "Mast", anchor: "Windlass", mainsheet: "Mainsheet", winches: "Winch" };
+    const names = { helm: "Helm", sail: "Mast", anchor: "Windlass", mainsheet: "Mainsheet", winches: "Winch", board: "Centreboard" };
     return names[kind] ?? "At a station";
   }
 
@@ -239,12 +244,16 @@ export function createCrew(api, ctx) {
    * station declares first (`keys`), at its stand spot (walk.stand: the
    * station carries its own), facing it; the mouse still turns your head.
    * @param {string} id
-   * @param {{ keys: { code: string, label: string }[], key?(ev): boolean, keyup?(ev): boolean, tick?(dt), left?(), hint?(): string, look?(): number[] | null }} handlers
+   * @param {{ keys: { code: string, label: string }[], key?(ev): boolean, keyup?(ev): boolean, tick?(dt), left?(), hint?(): string, look?(): number[] | null, eye?(): number[] | null }} handlers
    *   keys: the keys the station takes, each with what it does (the shape every body,
    *   tool and gesture declares, scene/STAGE.md, "Bodies": declared, so a shown key works;
    *   labelled alike, the same thing, so a touch pad shows them as one control);
-   *   look: a world point to turn the eye to on arriving (else its stand spot's facing)
-   * @returns {() => void} leave
+   *   look: a world point to turn the eye to on arriving (else its stand spot's facing);
+   *   eye: where its worker's eye is, world, each frame (a dinghy's sailor sitting out,
+   *   or on her board in the water), else walk's walker's at its stand spot; a station
+   *   with an eye of its own needs no stand spot
+   * @returns {(exit?: number[]) => void} leave: given `exit` (a world eye), walk resumes
+   *   from there (over the side, into the water) instead of the station's stand spot
    */
   function take(id, handlers = {}) {
     if (!station && !walkingHere()) start(shipOf(api.scene(), id));
@@ -255,13 +264,22 @@ export function createCrew(api, ctx) {
     pending = null;
     if (!ok) return () => {};
     const s = station;
-    return () => station === s && leave();
+    return (exit) => station === s && leave(exit);
   }
 
-  /** Step away from the station you're at (its body comes off; walk stands you at its stand spot). */
-  function leave() {
+  /**
+   * Step away from the station you're at (its body comes off; walk stands
+   * you at its stand spot, or where its eye last was, or at `exit`: a world
+   * eye walk resumes below, as from any body's eye).
+   */
+  function leave(exit = null) {
     const s = station;
     if (!s) return;
+    if (Array.isArray(exit) && exit.length === 3 && exit.every(Number.isFinite)) {
+      s.eye = [...exit];
+      s.exit = s.eye;
+      api.camera.set({ position: [...s.eye], target: s.eye.map((x, i) => x + (s.dir?.[i] ?? 0)) });
+    }
     if (top()?.id === "station") api.body.leave();
     if (station === s) depart(s); // (the body was already gone)
   }

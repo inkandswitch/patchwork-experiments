@@ -67,8 +67,31 @@ const CREW_RATE = 1;
 // horizontal offset: how high above their footing they stand changes nothing.
 export const BOARD_STAND = 0.25;
 export const BOARD_LEAN = 0.9;
+/** The rudder's full travel for a spec (rad): her contract's rudder's, else RUDDER_MAX. As createShip steers by it. */
+export const rudderTravel = (spec) => (spec?.rig && Number.isFinite(spec?.rudder?.maxDeg) ? spec.rudder.maxDeg * DEG : RUDDER_MAX);
+
 /** cos of the heel past which a sailor rights her from her gunwale, not her board (135°: the board points 45° up). */
-const TURTLE_UP = -Math.SQRT1_2;
+export const TURTLE_UP = -Math.SQRT1_2;
+
+/**
+ * Where a sailor righting her is (body x, y: their weight), leaning back
+ * `lean` (0..1) on gunwale `side` (−1 port, +1 starboard), her mast pointing
+ * `up` (cos of her heel): on her board, BOARD_STAND down it from its root
+ * (`rootY`) and leaning out further down it; or, past TURTLE_UP, on that
+ * gunwale (`halfBeam` out, at `deckY`), leaning out from it. The physics
+ * puts their weight there; the station puts their eye over it.
+ */
+export function rightingFooting({ rootY, halfBeam, deckY }, lean, side, up, out = [0, 0]) {
+  const l = Math.min(1, Math.max(0, lean)) * BOARD_LEAN;
+  if (up < TURTLE_UP) {
+    out[0] = side * (halfBeam + l);
+    out[1] = deckY;
+  } else {
+    out[0] = 0;
+    out[1] = rootY - BOARD_STAND - l;
+  }
+  return out;
+}
 // The rig in the water (knocked down, capsized): her mast and her main meet
 // the water as a cylinder and a flat plate, sampled at WET_SAIL² patches of
 // the sail and WET_MAST lengths of the mast, each pushed against how it moves
@@ -254,7 +277,7 @@ export function createShip(input) {
   // far as its span is under the surface; the keel's downwash turns the
   // flow the rudder meets. The keel first, so its downwash is known.
   const planforms = rig ? rig.appendages.filter((a) => (a.id === "keel" || a.id === "rudder") && a.areaM2 > 0).sort((a, b) => (a.id === "keel" ? -1 : 1) - (b.id === "keel" ? -1 : 1)).map(planformOf) : null;
-  const rudderMax = rig && Number.isFinite(spec.rudder.maxDeg) ? spec.rudder.maxDeg * DEG : RUDDER_MAX;
+  const rudderMax = rudderTravel(spec);
   function planformOf(a) {
     const c = a.cornersM;
     const quarter = (le, te) => [le[0] + 0.25 * (te[0] - le[0]), le[1] + 0.25 * (te[1] - le[1]), le[2] + 0.25 * (te[2] - le[2])];
@@ -335,26 +358,8 @@ export function createShip(input) {
     ? { rootY: Math.max(keelA.cornersM.rootLE[1], keelA.cornersM.rootTE?.[1] ?? -Infinity), span: keelA.spanM }
     : null;
   const crewY = Number.isFinite(rig?.crew?.stations?.[0]?.atM?.[1]) ? rig.crew.stations[0].atM[1] : spec.freeboard;
-  const halfBeam = spec.beam / 2;
-  const deckY = Number.isFinite(rig?.hull?.stemheadM?.[1]) ? Math.min(rig.hull.stemheadM[1], rig.hull.sternM?.[1] ?? Infinity) : spec.freeboard;
-  /**
-   * Where a crew righting her, leaning back `lean` (0..1) on gunwale `side`,
-   * is from where cgM has them (body x, y, into `out`): on her board, or on
-   * that gunwale once she's past TURTLE_UP (r4: how far her mast points up).
-   */
-  const righting = (lean, side, r4, out) => {
-    const l = clamp(lean, 0, 1) * BOARD_LEAN;
-    const by = boardOf.rootY - BOARD_STAND - crewY;
-    const gx = side * halfBeam, gy = deckY - crewY;
-    if (r4 < TURTLE_UP) {
-      out[0] = gx + side * l;
-      out[1] = gy;
-    } else {
-      out[0] = 0;
-      out[1] = by - l;
-    }
-    return out;
-  };
+  // what a righting sailor stands on: her board's root, her gunwales (rightingFooting)
+  const footing = boardOf ? { rootY: boardOf.rootY, halfBeam: spec.beam / 2, deckY: Number.isFinite(rig?.hull?.stemheadM?.[1]) ? Math.min(rig.hull.stemheadM[1], rig.hull.sternM?.[1] ?? Infinity) : spec.freeboard } : null;
   const crewO = [0, 0];
 
   // A contract's sails (§6.2–6.3; rig-sails.js), when it states them: each
@@ -1204,9 +1209,10 @@ export function createShip(input) {
     if (crew) {
       if (!Number.isFinite(crewAt)) crewAt = crewGoal;
       const lean = boardOf ? controls.board : NaN;
-      if (Number.isFinite(lean)) righting(lean, controls.boardSide < 0 ? -1 : controls.boardSide > 0 ? 1 : r3 > 0 ? -1 : 1, r4, crewO);
+      // righting her, where they stand (rightingFooting), from where cgM has them (on the centreline at their station's height)
+      if (Number.isFinite(lean)) rightingFooting(footing, lean, controls.boardSide < 0 ? -1 : controls.boardSide > 0 ? 1 : r3 > 0 ? -1 : 1, r4, crewO);
       const ox = Number.isFinite(lean) ? crewO[0] : crewAt * crew.arm;
-      const oy = Number.isFinite(lean) ? crewO[1] : 0;
+      const oy = Number.isFinite(lean) ? crewO[1] - crewY : 0;
       T[0] += (r6 * ox + r7 * oy) * crew.w;
       T[2] -= (r0 * ox + r1 * oy) * crew.w;
     }

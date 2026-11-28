@@ -343,7 +343,7 @@ describe("createSim on a stage", () => {
     const mainsheet = Object.keys(doc.objects).find((id) => doc.objects[id].name === "Mainsheet");
     const jib = Object.keys(doc.objects).find((id) => doc.objects[id].name === "Jib");
     const winches = ["Port jib winch", "Starboard jib winch"].map((n) => Object.keys(doc.objects).find((id) => doc.objects[id].name === n));
-    expect(a.sim.stationsOf(ids.hull)).toEqual({ helm: ids.wheel, sail: ids.rig, anchor: ids.windlass, mainsheet, jib, ladder, winches });
+    expect(a.sim.stationsOf(ids.hull)).toEqual({ helm: ids.wheel, tiller: false, sail: ids.rig, anchor: ids.windlass, mainsheet, jib, board: null, ladder, winches });
     expect(a.sim.ships()).toEqual([ids.hull]);
   });
 
