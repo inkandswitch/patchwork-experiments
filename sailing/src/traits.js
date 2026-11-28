@@ -151,6 +151,12 @@ export const jibTransform = (t, jib) => turnedAbout(t, 1, jib);
 /** Off a ship's starboard quarter, looking at her deck, in her frame: the template's home view (view.start.home), and where an untouched orbit opens. */
 export const QUARTER = Object.freeze({ position: Object.freeze([12, 6.5, 16]), target: Object.freeze([0, 2.5, 0]) });
 
+/** The quarter view brought in for a ship `length` metres long (her body box's): QUARTER is a 12 m sloop's, for her and anything longer; a shorter one's is brought in by her length, to no closer than 0.4 of it (a 4 m dinghy's tall rig). */
+export function quarterFor(length) {
+  const k = Number.isFinite(length) && length > 0 ? Math.min(1, Math.max(0.4, length / 12)) : 1;
+  return { position: QUARTER.position.map((v) => v * k), target: QUARTER.target.map((v) => v * k) };
+}
+
 // ─── the tree, as the stage resolves it ────────────────────────────────────
 
 /**

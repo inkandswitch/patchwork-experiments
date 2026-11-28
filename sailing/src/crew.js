@@ -21,8 +21,8 @@
 // (follow), where her doc is the world.
 
 import { headingOf, onHeading } from "./frames.js";
-import { QUARTER, partsOf, shipOf } from "./traits.js";
-import { bodyOf } from "./body.js";
+import { partsOf, quarterFor, shipOf } from "./traits.js";
+import { bodyBoxOf, bodyOf } from "./body.js";
 import { MAX_SUBSTEPS, SUBSTEP } from "./physics.js";
 
 /** How far the station body reaches (m): the bodies' reach (scene/STAGE.md, "Bodies"). Walking, walk's own is the body's. */
@@ -294,6 +294,11 @@ export function createCrew(api, ctx) {
   // the harbour's to place, and two boats there would fight over it.
   let riding = null; // { ship, off }
   let framed = false; // the quarter view for a camera nobody moved: once, on first sight of her
+  /** Her quarter view, brought to her length (her body box's, else the sloop's). */
+  const quarterOf = (ship) => {
+    const b = bodyBoxOf(api, ship);
+    return quarterFor(b ? b.max[2] - b.min[2] : NaN);
+  };
   function follow() {
     const ship = ctx.sea?.world?.() ? (ctx.sim?.ships?.()[0] ?? null) : null;
     const m = ship ? bodyOf(api, ship) : null;
@@ -302,7 +307,10 @@ export function createCrew(api, ctx) {
       riding = null;
     }
     if (!m || riding) return;
-    if (!framed && !api.camera.touched?.()) api.camera.set({ position: onHeading(m, QUARTER.position), target: onHeading(m, QUARTER.target) });
+    if (!framed && !api.camera.touched?.()) {
+      const q = quarterOf(ship);
+      api.camera.set({ position: onHeading(m, q.position), target: onHeading(m, q.target) });
+    }
     framed = true;
     riding = { ship, off: api.camera.ride(ship, { turn: false, rise: false }) };
   }
@@ -316,9 +324,13 @@ export function createCrew(api, ctx) {
       return;
     }
     if (aboard == null) return;
+    const was = aboard;
     const m = (top()?.depth ?? 0) === 0 ? bodyOf(api, aboard) : null;
     aboard = null;
-    if (m) api.camera.set({ position: onHeading(m, QUARTER.position), target: onHeading(m, QUARTER.target) });
+    if (m) {
+      const q = quarterOf(was);
+      api.camera.set({ position: onHeading(m, q.position), target: onHeading(m, q.target) });
+    }
   }
 
   // the tab hidden or closing: step away from a station, so what you set there is written down and it's free

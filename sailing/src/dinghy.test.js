@@ -9,6 +9,7 @@ import { BOARD_LEAN, BOARD_STAND, rightingFooting } from "./physics.js";
 import { controlsOf } from "./sim.js";
 import { stationCommands } from "./stations.js";
 import { rigFrame } from "./rig-contract.js";
+import { QUARTER, quarterFor } from "./traits.js";
 import laser from "./test/rig-contract/laser-ilca7.json";
 import j24 from "./test/rig-contract/j24.json";
 
@@ -112,6 +113,16 @@ describe("controlsOf: the sailor's live input is the physics' crew; nothing in t
     const c = controlsOf({ helm: { angle: 0 }, board: {} }, null, spec);
     expect("crew" in c).toBe(false);
     expect("board" in c).toBe(false);
+  });
+});
+
+describe("the orbit's quarter view, brought to her length", () => {
+  it("the sloop's for 12 m and longer (and for a ship with no box yet); a dinghy's in by her length, no closer than 0.4", () => {
+    expect(quarterFor(12)).toEqual({ position: [...QUARTER.position], target: [...QUARTER.target] });
+    expect(quarterFor(30)).toEqual(quarterFor(12));
+    expect(quarterFor(NaN)).toEqual(quarterFor(12));
+    expect(quarterFor(6).position).toEqual(QUARTER.position.map((v) => v / 2));
+    expect(quarterFor(4.23).position).toEqual(QUARTER.position.map((v) => v * 0.4));
   });
 });
 
