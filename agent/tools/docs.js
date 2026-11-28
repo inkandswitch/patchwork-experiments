@@ -16,6 +16,9 @@ import { isBytes, isLines, textForm, textOf, valueAt } from "../documents/values
 import { previewJson, preview, shape, bytes, truncate, noDocumentError } from "../documents/format.js"
 import { editsBetween, editsOfChange, headsAt, matchEdit, touchesPath } from "../documents/history.js"
 import { isCodePath } from "./folders.js"
+import { searchDocuments } from "./discovery.js"
+import { isSensitive } from "../session/grants.js"
+import { isInterruption } from "../net/network.js"
 import { entriesOf, isDirectory, isFile, isFolder, treeNode, treeLink } from "../documents/tree.js"
 import { imageForModel } from "../documents/images.js"
 import { findAll, MAX_MATCHES, pdfOf, pdfWithoutText } from "./read-source.js"
@@ -146,18 +149,75 @@ function foundIn(url, path, find, { count, strings, hits }, { pages = false } = 
   ].join("\n")
 }
 
+const MAX_DOCUMENTS = 8
+const MAX_SEARCH_READS = 3
+const MULTI_READ_CHARS = 6000
+
+async function readDocuments({ url, query, ...options }, ctx) {
+  const canRead = (target) => !isSensitive(target, ctx.sensitiveDocs)
+  let targets
+  let heading = ""
+  if (query != null) {
+    if (typeof query !== "string" || !query.trim() || Array.isArray(url)) {
+      throw new Error("Use a name query with an optional single folder URL.")
+    }
+    const root = url ?? ctx.rootFolderUrl ?? ctx.subject
+    if (root && !canRead(root)) throw new Error("Search the sensitive folder directly so it can go through approval.")
+    const { matches, coverage } = await searchDocuments(
+      { root, query, limit: MAX_SEARCH_READS + 1 }, ctx, { canOpen: canRead },
+    )
+    if (!matches.length) return "No documents matched (" + coverage + ")."
+    targets = matches.slice(0, MAX_SEARCH_READS)
+    heading = coverage + "." + (matches.length > MAX_SEARCH_READS ? " More documents matched; narrow the query." : "") + "\n\n"
+  } else {
+    if (!url.length || url.length > MAX_DOCUMENTS || url.some((target) => typeof target !== "string" || !target.trim())) {
+      throw new Error("Give between 1 and " + MAX_DOCUMENTS + " document URLs.")
+    }
+    targets = [...new Set(url)].map((target) => ({ url: target }))
+  }
+
+  const share = Math.floor((MULTI_READ_CHARS - heading.length) / targets.length) - 2
+  const results = []
+  for (const target of targets) {
+    ctx.signal?.throwIfAborted()
+    const label = truncate(target.path ? target.path + " (" + target.url + ")" : target.url, 180)
+    const room = share - label.length - 1
+    let excerpt
+    if (!canRead(target.url)) {
+      excerpt = "Read this sensitive document individually so it can go through approval."
+    } else {
+      try {
+        const limit = Math.min(options.limit ?? Infinity, Math.max(1, room - 200))
+        const result = await docRead.execute({ ...options, url: target.url, limit }, ctx)
+        ctx.signal?.throwIfAborted()
+        excerpt = typeof result === "string" ? result : String(result?.text ?? "")
+        if (result?.image || result?.file) excerpt = "Read this document individually to see its media."
+      } catch (error) {
+        if (ctx.signal?.aborted || isInterruption(error)) throw error
+        excerpt = "Error: " + (error?.message ?? error)
+      }
+    }
+    const note = "\n[Excerpt truncated. Request a narrower range before using the end offset.]"
+    if (excerpt.length > room) excerpt = truncate(excerpt, room - note.length) + note
+    results.push(label + "\n" + excerpt)
+  }
+  return heading + results.join("\n\n")
+}
+
 export const docRead = {
   id: "doc_read",
   present: {
     verb: "read",
-    detail: (i, subject) => pathLabel(i.path) ?? (i.shapeOnly ? "shape" : shortDoc(i.url, subject)),
+    detail: (i, subject) => i.query ?? (Array.isArray(i.url) ? i.url.length + " documents" : pathLabel(i.path) ?? (i.shapeOnly ? "shape" : shortDoc(i.url, subject))),
   },
   name: "Read document",
-  target: { fields: ["url"], fallback: "subject" },
+  target: { fields: ["url"], fallback: "subject", multiple: true },
   description: [
     "Read an automerge document, or one path inside it. Defaults to the document this session is attached to. A file is read in the form you can use: an image is shown to you, a PDF gives its text, each page under a `[Page N]` line to cite (a scan with no text layer is handed to you whole), a Word, Excel or PowerPoint file gives its text, and text stored as bytes is decoded — read it, rather than opening it in a view to screenshot.",
     "",
     "Point `path` at text — a string, an ImmutableString, or a notebook cell's list of lines — and it is shown as itself, not JSON-escaped, so you can quote it exactly as a doc_edit anchor. Up to 8000 characters come at once; page on with `offset` and `limit`, and the result says how much is left. Inside a bigger value, long strings and byte arrays are summarized. For a page, PDF or response a fetch kept, source_read is better: it searches, and knows the headings.",
+    "",
+    "For a comparison, pass up to eight URLs in url, or use query to find and read up to three documents by name. The same path, find, and range apply to each document. Combined results are capped at 6000 characters.",
     "",
     "To find something without reading everything, pass `find`: it lists each match as its string's path and line (in a PDF, its page too), then the line exactly as written — the `path` and the anchor text doc_edit takes. Read around one with `path` and `offset`.",
   ].join("\n"),
@@ -166,7 +226,11 @@ export const docRead = {
   input_schema: {
     type: "object",
     properties: {
-      url: { type: "string", description: "automerge: URL. Defaults to the session's document." },
+      url: {
+        oneOf: [{ type: "string" }, { type: "array", items: { type: "string" }, minItems: 1, maxItems: MAX_DOCUMENTS }],
+        description: "One document URL or a list. Defaults to the session document. With query, use a single folder URL to narrow the search.",
+      },
+      query: { type: "string", description: "Find documents by name or path, then read excerpts. Searches the workspace root by default." },
       path: {
         type: "array",
         items: { type: ["string", "number"] },
@@ -191,6 +255,7 @@ export const docRead = {
     },
   },
   async execute(input, ctx) {
+    if (Array.isArray(input.url) || input.query != null) return readDocuments(input, ctx)
     const url = targetUrl(input, ctx)
     const { doc } = await findDoc(url, ctx)
     const path = input.path ?? []
@@ -273,6 +338,8 @@ export const docRead = {
     })
   },
   summarize(input, output) {
+    if (input?.query != null) return "read documents matching " + input.query
+    if (Array.isArray(input?.url)) return "read " + input.url.length + " documents"
     const where = input?.path?.length ? `/${input.path.join("/")}` : "document"
     if (String(input?.find ?? "").trim()) {
       const found = String(output ?? "").match(/— (\d+) match/)

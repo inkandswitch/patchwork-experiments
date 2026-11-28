@@ -1216,6 +1216,8 @@ else here.
 - **\`doc_search\`** by name — cheap: it reads folder listings only. To search
   inside files, name their folder with \`root\` and add \`content: true\`; it reads
   up to 50 files there, never your whole account.
+- **\`doc_read\`** accepts several URLs, or a name query, to read the same field
+  across documents in one call. Specify a path or literal match for focused excerpts.
 - **\`fs_grep\`** for code — it is far cheaper than reading files one by one.
   \`include: "\\\\.js$"\` narrows it. Then **\`fs_list\`** to see what is around a
   match, and **\`fs_read\`** for the file itself — with \`offset\` and \`limit\` if
