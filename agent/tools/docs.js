@@ -523,7 +523,7 @@ export const docCreate = {
       query: { type: "string", description: "Describe the document you want, for example estimates and evidence." },
       datatype: { type: "string", description: "Datatype id, e.g. 'folder' or 'chitterchatter'. Get one from registry_list." },
       title: { type: "string", description: "What to call it. Give it one — an untitled document is hard for the user to find later." },
-      folder: { type: "string", description: "automerge: URL of the folder to file it in, under its title." },
+      folder: { type: "string", description: "Destination folder URL, or 'root' for the workspace root. Omit to keep the document with this session." },
     },
   },
   async execute(input, ctx) {
@@ -538,19 +538,21 @@ export const docCreate = {
       return { text: lines.length ? "Available choices (nothing created):\n" + lines.join("\n") : "No matching datatype or action. Try a shorter query.", facts: { offeredTools: actions.map((p) => p.id) } }
     }
     // Check the destination before creating a document that might otherwise be orphaned.
-    if (input.folder && !treeNode(await ctx.repo.find(input.folder))) throw new Error("The destination is not a folder.")
+    const folder = input.folder === "root" ? ctx.rootFolderUrl : input.folder
+    if (input.folder === "root" && !folder) throw new Error("The workspace root is unavailable here. Pass a destination folder URL.")
+    if (folder && !treeNode(await ctx.repo.find(folder))) throw new Error("The destination is not a folder.")
     const handle = await createDocOfDatatype2(datatype, ctx.repo, (doc) => {
       if (input.title && datatype.module.setTitle) datatype.module.setTitle(doc, input.title)
       else if (input.title) doc.title = input.title
-      if (input.folder) datatype.module.setFolder?.(doc, input.folder)
+      if (folder) datatype.module.setFolder?.(doc, folder)
     })
 
-    const filed = input.folder ? await fileInFolder(ctx.repo, input.folder, { name: input.title || input.datatype, type: input.datatype, url: handle.url }) : null
+    const filed = folder ? await fileInFolder(ctx.repo, folder, { name: input.title || input.datatype, type: input.datatype, url: handle.url }) : null
 
     const actions = ctx.findActions?.(input.datatype) ?? []
     const next = actions.length ? "\nRelated actions: " + actions.map((p) => p.id).join(", ") : ""
     return {
-      text: `Created ${input.datatype} document: ${handle.url}${filed ? ` — filed in ${filed}` : ""}. Use its native actions where available, or doc_read the fields you need to edit.` + next,
+      text: `Created ${input.datatype} document: ${handle.url}${filed ? ` — filed in ${filed}` : " — no destination folder supplied"}. Use its native actions where available, or doc_read the fields you need to edit.` + next,
       // Without this the new document is reachable from this one line of the
       // transcript and nowhere else — the shortest path to losing the thing the
       // user just asked for.
@@ -558,9 +560,9 @@ export const docCreate = {
       facts: { plugins: [{ type: "patchwork:datatype", id: input.datatype }], offeredTools: actions.map((p) => p.id) },
     }
   },
-  summarize(input, output) {
+  summarize(input) {
     if (input?.query || !input?.datatype) return "matching document types"
-    return `created ${input?.datatype} · ${String(output ?? "").split(": ")[1] ?? ""}`
+    return `created ${input.datatype}${input.title ? " · " + input.title : ""}`
   },
 }
 

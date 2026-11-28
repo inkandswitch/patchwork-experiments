@@ -1,7 +1,8 @@
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi } from "vitest"
 import { generateAutomergeUrl } from "@automerge/automerge-repo"
 import { fsWrite, fsList, fsRead, fsDelete, fsEdit } from "./folders.js"
-import { fileInFolder } from "./docs.js"
+import * as host from "../host/import.js"
+import { docCreate, fileInFolder } from "./docs.js"
 import { needsApproval as approval, askOf } from "../session/grants.js"
 import { initSession } from "../session/schema.js"
 
@@ -371,6 +372,34 @@ describe("data kept as a file is pointed at a datatype instead", () => {
 })
 
 describe("doc_create files what it makes", () => {
+
+  it("resolves an explicit workspace root before creating and distinguishes an omitted destination", async () => {
+    const repo = fakeRepo()
+    const datatype = { module: { setFolder: (d, url) => { d.scope = url } } }
+    const stub = vi.spyOn(host, "hostImport").mockResolvedValue({
+      getRegistry: () => ({ load: async () => datatype }),
+      async createDocOfDatatype2(_type, repo, init) {
+        const handle = await repo.create2()
+        handle.change(init)
+        return handle
+      },
+    })
+    try {
+      const input = { title: "Project", datatype: "folder", folder: "root" }
+      await expect(docCreate.execute(input, { repo })).rejects.toThrow(/root is unavailable/)
+      expect(repo.docs.size).toBe(1)
+      const created = await docCreate.execute(input, ctx(repo))
+      expect(created.text).toContain("filed in 'root'")
+      expect(entry(repo, ctx(repo).rootFolderUrl, "Project").url).toBe(created.doc.url)
+      expect(repo.docs.get(created.doc.url).scope).toBe(ctx(repo).rootFolderUrl)
+      const separate = await docCreate.execute({ title: "Draft", datatype: "folder" }, ctx(repo))
+      expect(separate.text).toContain("no destination folder")
+      expect(entry(repo, ctx(repo).rootFolderUrl, "Draft")).toBeUndefined()
+    } finally {
+      stub.mockRestore()
+    }
+  })
+
   it("links the new document into the folder under its title, as its datatype", async () => {
     const repo = fakeRepo()
     const said = await fileInFolder(repo, "automerge:root", { name: "Parts", type: "datagrid", url: "automerge:grid" })
