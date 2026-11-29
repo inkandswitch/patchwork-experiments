@@ -758,15 +758,27 @@ that they would not want sitting in a folder.`,
   {
     name: "running-workflows",
     description:
-      "When a job is worth splitting across several agent sessions, how to write steps that stand alone, choosing each step's tier and placement, fanning out on results, and bringing it together.",
+      "Plan backward from the user's outcome, compare candidate solutions, and coordinate steps as evidence comes in.",
     body: `# Running workflows
 
 \`workflow_start\` hands a job to several agent sessions at once — each step its
 own session, on its own model, running in parallel where it can and in order
-where one step needs another's result. It costs a session per step, so it is
-worth it only when the job really divides: many independent pieces (one per
-file, per document, per finding), or a pipeline where a cheap model gathers and
-a strong one judges. A job you could do in a few tool calls, do yourself.
+where one step needs another's result. Each step costs a session. Do a job
+yourself when a few tool calls suffice.
+
+## Choosing the work
+
+Start with what the person wants to do, decide or rely on. Preserve their
+constraints. Work backward from the evidence that would justify that result.
+
+When the solution is open, sketch a few materially different candidates before
+committing. A sentence each often suffices. Compare them on the tradeoff that
+matters to the person. Use existing evidence or the cheapest check that could
+change the choice. Defer work specific to a candidate until you choose it.
+
+If two decisions depend on each other, sketch them together. Where a separate
+check is useful, make a provisional choice, test it, and revise it in light of
+the result. Put only prerequisites for starting work in \`after\`.
 
 ## Writing a step
 
@@ -774,8 +786,8 @@ a strong one judges. A job you could do in a few tool calls, do yourself.
   results of the steps in its \`after\` — not this conversation. Name the URLs,
   paths and constraints it needs. Say what its result should contain, because
   that result is all you will get back.
-- **Small and checkable.** "Review tools/ops.js for automerge misuse and list
-  each problem with its line" beats "review the code".
+- **Small and checkable.** Say which decision or claim depends on the step.
+  Ask for the observation, example or executable check that would settle it.
 - **\`after\` is for real dependencies.** Everything not waiting on something
   starts at once, up to the parallel limit.
 - **\`subject\` is its main document** — the report it writes, the model it
@@ -834,13 +846,11 @@ need.
 ## Fanning out, and finishing
 
 \`workflow_start\` returns at once; you are woken as steps finish, with their
-results. When a result calls for more work — a review that found five problems
-— \`workflow_add_steps\` with one step per problem, \`after\` the review. A
-common shape: gather (fast, many) → judge or verify (deep) → act (standard)
-→ check (deep).
+results. Use \`workflow_add_steps\` when a finding makes further work worthwhile.
 
-When the workflow is over, bring the results together for the person: what was
-done, what was found, what failed and why. \`workflow_status\` shows every
+Compare the combined result with the original request. Link consequential
+claims to the evidence and version checked. Identify what still depends on
+an assumption and what would settle it. \`workflow_status\` shows every
 step; \`workflow_stop\` cancels steps or the whole thing.
 
 ## Changing the plan as you learn

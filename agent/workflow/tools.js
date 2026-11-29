@@ -210,7 +210,7 @@ export const workflowStart = {
     required: ["title", "goal", "steps"],
     properties: {
       title: { type: "string", description: "Short name for the workflow." },
-      goal: { type: "string", description: "What the whole workflow is for. Every step is told this." },
+      goal: { type: "string", description: "What should the person be able to do, decide or rely on when this succeeds? Every step receives this goal." },
       steps: { type: "array", items: STEP_SCHEMA, description: "The steps. Order matters only as a tiebreak: anything whose `after` is satisfied may start." },
     },
   },
