@@ -23,7 +23,7 @@
  */
 
 import { bytes } from "../documents/format.js"
-import { fitWithin } from "../documents/images.js"
+import { fitWithin, MAX_IMAGE_SIDE } from "../documents/images.js"
 
 const DEFAULT_MAX_WIDTH = 800
 
@@ -134,6 +134,9 @@ export async function rasterize(element, { width, height, doc }) {
 
   const wrapper = doc.createElementNS(XHTML, "div")
   wrapper.setAttribute("xmlns", XHTML)
+  if (element === doc.body || element === doc.documentElement) {
+    wrapper.style.transform = `translate(${-view.scrollX}px, ${-view.scrollY}px)`
+  }
   wrapper.append(clone)
 
   const serialized = new view.XMLSerializer().serializeToString(wrapper)
@@ -165,9 +168,13 @@ export async function rasterize(element, { width, height, doc }) {
  * This ends up in a document that syncs AND in the prompt on every subsequent
  * turn, so a full-resolution PNG would be expensive twice over.
  */
-export async function shrink(dataUrl, { maxWidth = DEFAULT_MAX_WIDTH, quality = DEFAULT_QUALITY, doc } = {}) {
+export async function shrink(dataUrl, options) {
+  return (await encodeScreenshot(dataUrl, options)).image
+}
+
+async function encodeScreenshot(dataUrl, { maxWidth = DEFAULT_MAX_WIDTH, quality = DEFAULT_QUALITY, doc } = {}) {
   const ownerDocument = doc ?? globalThis.document
-  if (!ownerDocument || !dataUrl?.startsWith("data:")) return dataUrl
+  if (!ownerDocument || !dataUrl?.startsWith("data:")) return { image: dataUrl }
 
   const view = ownerDocument.defaultView ?? globalThis
   const image = new (view.Image ?? globalThis.Image)()
@@ -179,9 +186,10 @@ export async function shrink(dataUrl, { maxWidth = DEFAULT_MAX_WIDTH, quality = 
 
   const width = image.naturalWidth || image.width
   const height = image.naturalHeight || image.height
-  if (!width || !height) return dataUrl
+  if (!width || !height) return { image: dataUrl }
 
-  const size = fitWithin(width, height, { maxWidth })
+  const edge = Number.isFinite(maxWidth) && maxWidth > 0 ? maxWidth : DEFAULT_MAX_WIDTH
+  const size = fitWithin(width, height, { maxSide: Math.min(edge, MAX_IMAGE_SIDE) })
   const canvas = ownerDocument.createElement("canvas")
   canvas.width = size.width
   canvas.height = size.height
@@ -193,7 +201,7 @@ export async function shrink(dataUrl, { maxWidth = DEFAULT_MAX_WIDTH, quality = 
   context.fillRect(0, 0, canvas.width, canvas.height)
   context.drawImage(image, 0, 0, canvas.width, canvas.height)
 
-  return canvas.toDataURL("image/jpeg", quality)
+  return { image: canvas.toDataURL("image/jpeg", quality), ...size }
 }
 
 /** Is this element, or its only meaningful child, a canvas? */
@@ -252,12 +260,17 @@ export async function layOut(container, doc) {
 }
 
 /** Photograph a laid-out element (or the part of it `input.selector` names). */
-async function capture(input, root, ownerDocument) {
+export async function capture(input, root, ownerDocument) {
+  // A canvas may update its drawing buffer in a ResizeObserver after the
+  // mount moves. Give the view a paint at its current size before reading it.
+  await frames(ownerDocument)
   const target = input.selector ? root.querySelector(input.selector) : root
   if (!target) throw new Error(`Nothing matches '${input.selector}' in the target.`)
 
-  const width = target.clientWidth || target.offsetWidth || 0
-  const height = target.clientHeight || target.offsetHeight || 0
+  const page = target === ownerDocument.body || target === ownerDocument.documentElement
+  const box = page ? ownerDocument.documentElement : target
+  const width = box.clientWidth || box.offsetWidth || 0
+  const height = box.clientHeight || box.offsetHeight || 0
   if (!width || !height) {
     throw new Error(
       `That element has no size (${width}×${height}), so there is nothing to capture. It may not be laid out yet.`
@@ -266,7 +279,7 @@ async function capture(input, root, ownerDocument) {
 
   let raw
   let method
-  const canvas = canvasWithin(target)
+  const canvas = page ? null : canvasWithin(target)
 
   if (canvas) {
     method = "canvas"
@@ -288,13 +301,14 @@ async function capture(input, root, ownerDocument) {
     raw = await rasterize(target, { width, height, doc: ownerDocument })
   }
 
-  const image = await shrink(raw, { maxWidth: input.maxWidth ?? DEFAULT_MAX_WIDTH, doc: ownerDocument })
+  const encoded = await encodeScreenshot(raw, { maxWidth: input.maxWidth, doc: ownerDocument })
+  if (!encoded.width || !encoded.height) throw new Error("The captured image has no pixels.")
 
   return {
-    image,
+    image: encoded.image,
     text: [
-      `Captured ${width}×${height} via ${method}${input.selector ? ` (${input.selector})` : ""}.`,
-      `Image attached, ${bytes(image.length)} as sent.`,
+      `Captured ${encoded.width}×${encoded.height} via ${method}${input.selector ? ` (${input.selector})` : ""}.`,
+      `Image attached, ${bytes(encoded.image.length)} as sent.`,
       method === "dom"
         ? "Rasterized from the DOM: cross-origin images will be missing."
         : "Read straight off the canvas, so this is exactly what was drawn.",
@@ -320,7 +334,7 @@ export const viewScreenshot = {
     properties: {
       mountId: { type: "string", description: "A mount from view_mount. Omit to capture the live page." },
       selector: { type: "string", description: "CSS selector within the target. Defaults to the whole thing." },
-      maxWidth: { type: "number", description: "Downscale to this width. Default 800." },
+      maxWidth: { type: "number", description: "Fit the screenshot within this many pixels on each side. Default 800." },
     },
   },
 

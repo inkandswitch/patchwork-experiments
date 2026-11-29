@@ -1053,6 +1053,15 @@
 /* Small enough that a session full of screenshots is still readable; one click
    away from big enough to judge by. */
 .patchwork-agent .agent-shot[data-size="small"] img { max-height: 9rem; width: auto; }
+.patchwork-agent .agent-shot[data-size="small"][data-tall] img {
+  width: 14rem;
+  height: 9rem;
+  object-fit: cover;
+}
+.patchwork-agent .agent-shot[data-size="large"] .agent-shot-viewport {
+  max-height: 65vh;
+  overflow: auto;
+}
 .patchwork-agent .agent-shot[data-size="large"] { cursor: zoom-out; align-self: stretch; }
 
 .patchwork-agent .agent-shot figcaption {
@@ -1267,7 +1276,6 @@
   background: var(--agent-bg);
   position: relative;
 }
-.patchwork-agent .agent-view-body > .agent-mount { min-height: 100%; }
 
 /* ---- Block: the ambient pop-over (ui/ambient.js) -------------------------- */
 

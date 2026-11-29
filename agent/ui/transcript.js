@@ -123,19 +123,28 @@ function renderImage(image_, state) {
   const figure = el("figure", "agent-shot")
   figure.dataset.size = state.open.has(key) ? "large" : "small"
 
+  const viewport = el("div", "agent-shot-viewport")
   const image = el("img")
-  image.src = dataUrl
+  const caption = el("figcaption")
+  const updateCaption = () => {
+    if (figure.dataset.size === "large") caption.textContent = "click to shrink"
+    else caption.textContent = figure.dataset.tall ? "center detail · click to enlarge" : "click to enlarge"
+  }
+  image.addEventListener("load", () => {
+    if (image.naturalHeight > 2 * image.naturalWidth) figure.dataset.tall = "yes"
+    updateCaption()
+  }, { once: true })
   image.alt = "what the agent captured"
   image.loading = "lazy"
-  figure.append(image)
-
-  const caption = el("figcaption", null, state.open.has(key) ? "click to shrink" : "click to enlarge")
-  figure.append(caption)
+  image.src = dataUrl
+  viewport.append(image)
+  figure.append(viewport, caption)
+  updateCaption()
 
   figure.addEventListener("click", () => {
     const large = figure.dataset.size === "large"
     figure.dataset.size = large ? "small" : "large"
-    caption.textContent = large ? "click to enlarge" : "click to shrink"
+    updateCaption()
     if (large) state.open.delete(key)
     else state.open.add(key)
   })

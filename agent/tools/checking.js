@@ -26,7 +26,7 @@
 
 import { hostImport } from "../host/import.js"
 import { truncate, preview, changesBetween } from "../documents/format.js"
-import { rasterize, shrink, canvasWithin, HOLDER_STYLE } from "./screenshot.js"
+import { capture, HOLDER_STYLE } from "./screenshot.js"
 import { treeNode, treeEntries } from "../documents/tree.js"
 import { contentText } from "../documents/values.js"
 
@@ -443,6 +443,9 @@ export function viewElementFields({ ctx, handle, toolId }) {
 async function finishMount({ render, handle, toolId, doc, notes, ctx }) {
   const container = doc.createElement("div")
   container.className = "agent-mount"
+  // Give percentage-sized tools a viewport both here and when the transcript
+  // adopts them. A minimum height lets a long editor size its sibling canvas.
+  container.style.cssText = "position:relative;width:100%;height:100%;box-sizing:border-box;overflow:auto"
   // What a tool finds on the element Patchwork mounts it in (`<patchwork-view>`,
   // PatchworkViewElementBase in core/elements). Without it the container was a
   // bare div: OpenSCAD's `element.repo.find` threw, so every import bound as
@@ -612,14 +615,7 @@ function requireMount(mountId, ctx) {
  */
 async function captureMount(container, doc) {
   try {
-    const width = container.clientWidth || container.offsetWidth || 0
-    const height = container.clientHeight || container.offsetHeight || 0
-    if (!width || !height) return null
-
-    const canvas = canvasWithin(container)
-    const raw = canvas ? canvas.toDataURL("image/png") : await rasterize(container, { width, height, doc })
-    if (!raw || raw.length < 200) return null
-    return await shrink(raw, { maxWidth: 520, doc })
+    return (await capture({ maxWidth: 520 }, container, doc)).image
   } catch {
     return null
   }

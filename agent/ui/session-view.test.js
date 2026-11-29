@@ -525,6 +525,25 @@ describe("transcript rendering", () => {
     expect(figure.dataset.size).toBe("large")
   })
 
+  it("labels a tall screenshot's cropped preview and enlarges the original image", () => {
+    const doc = {}
+    initSession(doc, {})
+    const image = "data:image/jpeg;base64,AAAA"
+    doc.turns.push(makeTurn("assistant", [callBlock("view_screenshot", {}, { id: "c1", status: CALL.done })]))
+    doc.turns.push(makeTurn("tool", [resultBlock("c1", "Captured.", { image })]))
+    const container = document.createElement("div")
+    renderTranscript(container, doc, state(), {})
+    const figure = container.querySelector(".agent-shot")
+    const img = figure.querySelector("img")
+    Object.defineProperties(img, { naturalWidth: { value: 600 }, naturalHeight: { value: 3429 } })
+    img.dispatchEvent(new Event("load"))
+    expect(figure.dataset.tall).toBe("yes")
+    expect(figure.textContent).toContain("center detail")
+    figure.click()
+    expect(figure.textContent).toBe("click to shrink")
+    expect(img.getAttribute("src")).toBe(image)
+  })
+
   it("keeps an enlarged image enlarged across a re-render", () => {
     const image = "data:image/jpeg;base64,BBBB"
     const doc = {}
