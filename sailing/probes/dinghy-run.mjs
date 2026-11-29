@@ -110,15 +110,26 @@ function holder() {
   };
 }
 /**
- * The sailor's balance at the tiller, one look: her heel half a second on (from its rate) toward the side A sits
- * on (to windward) past 2° → S (sit in); to leeward past 8° → W (hike out); else neither.
+ * The sailor's balance at the tiller, one look: on her leeward side (she has come round since A sat down: the
+ * apparent wind over 30° on the other side) → Space, across to windward, as a sailor would; else her heel half a
+ * second on (from its rate) toward the side A sits on (to windward) past 2° → S (sit in); to leeward past 8° → W
+ * (hike out); else neither.
  */
 function balancer(ids) {
-  let prev = null;
+  let prev = null, crossedAt = -Infinity;
   return async (hand) => {
-    const heel = (await P(`read('${ids.hull}', 'a')`)).heel;
+    const rd = await P(`read('${ids.hull}', 'a')`);
+    const heel = rd.heel;
     const t = await P("clock('a')");
     const crew = (await P(`value('${ids.tiller}', 'a')`)).crew;
+    const aw = rd.apparentWind?.angle ?? 0; // + the wind from starboard, as the crew's + is starboard
+    if (crew && Math.sign(crew) !== Math.sign(aw) && Math.abs(aw) > (30 * Math.PI) / 180 && t - crossedAt > 2) {
+      await hand.to(null);
+      await press(" ");
+      crossedAt = t;
+      prev = null;
+      return { heel, crew };
+    }
     const rate = prev && t - prev.t > 1e-3 ? (heel - prev.heel) / (t - prev.t) : 0;
     prev = { t, heel };
     const ahead = (Math.sign(crew) || 1) * (heel + 0.5 * rate);
@@ -288,16 +299,20 @@ try {
   check("R at the tiller raises her main (all the way in 4 s), A kept at the tiller", trim.raisedBefore < 0.05 && trim.raised > 0.99 && trim.raising.aboard, trim);
   // its sheet at 50%: on a Laser that drifted nearly to a stop, the HUD calls it stalled (the air across her), or
   // luffing once she has way on. A sailor trims to it (E eases a stalled main, Q sheets in a luffing one) until the
-  // HUD's main row says drawing (or soft) for a second, as she gathers way, and sits in or hikes to keep her up (balance())
+  // HUD's main row says drawing (or soft) for a second, as she gathers way, sitting in or hiking all the while to keep
+  // her up (balancer(); then balance())
   trim.before = await mainRow();
   trim.heelBefore = deg((await P(`read('${hull}', 'a')`)).heel);
   trim.rows = [];
   {
     let held = null, drawingSince = null;
+    const hand = holder(), look = balancer(ids);
     const t0 = await P("clock('a')");
     const hold = async (k) => { if (held === k) return; if (held) await keyUp(held); if (k) await keyDown(k); held = k; };
     try {
       for (let i = 0; i < 80; i++) {
+        if ((await P("me('a')")).station !== tiller) break;
+        await look(hand);
         const row = await mainRow(), t = (await P("clock('a')")) - t0;
         const want = /stall/.test(row) ? "e" : /luff/.test(row) ? "q" : null;
         await hold(want);
@@ -309,6 +324,7 @@ try {
       }
     } finally {
       await hold(null);
+      await hand.to(null);
     }
   }
   trim.after = await mainRow();
@@ -371,7 +387,9 @@ try {
 
   // ─── 4. hiking ────────────────────────────────────────────────────────────
   section("hike");
-  const heelOver = async (ms) => { const hs = []; for (let t = 0; t < ms; t += 200) { hs.push((await P(`read('${hull}', 'a')`)).heel); await b.rest(200); } return hs; };
+  // her heel every 0.2 s for `ms`, or until it passes `stop` (rad, + toward `side`): hiked right out on a slow Laser,
+  // a sailor comes in before she's over to windward
+  const heelOver = async (ms, side = 0, stop = Infinity) => { const hs = []; for (let t = 0; t < ms; t += 200) { const h = (await P(`read('${hull}', 'a')`)).heel; hs.push(h); if (side * h > stop) break; await b.rest(200); } return hs; };
   // sitting on the side deck (S down to it from wherever: S sits in toward the centreline, so stop at the seat)
   const crewNow = async () => (await P(`value('${tiller}', 'a')`)).crew;
   report.measured.beforeHike = await balance(ids, 3000);
@@ -380,19 +398,20 @@ try {
   // hiked part way (to 0.85 of the arm, from the side deck's 0.56): in this breeze she's over to windward in a few
   // seconds hiked right out with the main barely drawing (README, "Sailing a dinghy": hiked out with no wind to hold you)
   await keyDown("w");
-  await until(`Math.abs(window.__p.value('${tiller}', 'a').crew) >= Math.min(1, ${Math.abs(crewSit)} + 0.35)`, 2000);
+  // (out past her side deck, 0.63 of the arm on a Laser, wherever A was sitting: in the middle, since A took her empty)
+  await until(`Math.abs(window.__p.value('${tiller}', 'a').crew) >= Math.min(1, Math.max(${Math.abs(crewSit)} + 0.35, 0.85))`, 2500);
   await keyUp("w");
   const hintHiking = (await P("text('[data-k=\"hint\"]', 'a')"))[0] ?? "";
   const crewHiked = await crewNow();
-  const hiked = await heelOver(1500);
+  const side = Math.sign(crewSit) || windSide;
+  const hiked = await heelOver(1500, side, (15 * Math.PI) / 180);
   await shot("4-hiked");
   const eyeHiked = await P("me('a')");
   await keyDown("s");
-  await b.rest(400);
+  await until(`Math.abs(window.__p.value('${tiller}', 'a').crew) <= ${Math.abs(crewHiked) - 0.45}`, 2000);
   await keyUp("s");
   const crewIn = await crewNow();
   const hintIn = (await P("text('[data-k=\"hint\"]', 'a')"))[0] ?? "";
-  const side = Math.sign(crewSit) || windSide;
   // heel + to starboard: toward the side A sits on is to windward
   const toWindward = { sitting: deg(side * mean(sitting)), hiked: deg(side * mean(hiked)) };
   report.measured.hike = { crewSit: n3(crewSit), crewHiked: n3(crewHiked), crewIn: n3(crewIn), hintHiking, hintIn, heelToWindwardDeg: toWindward, sittingRangeDeg: [deg(Math.min(...sitting)), deg(Math.max(...sitting))], hikedRangeDeg: [deg(Math.min(...hiked)), deg(Math.max(...hiked))], eyeLocal: r3(toLocal(await P(`worldOf('${hull}', 'a')`), eyeHiked.eye)) };

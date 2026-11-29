@@ -40,7 +40,7 @@ modules share.
 | `ocean.js` | yes | The sea's spectrum: a wind-driven directional wave spectrum sampled into Gerstner components (`seaWaves`), plain data. The water package evaluates them, for the shader and for physics and walking (`heightAt`, `normalAt`, `velocityAt`), so what floats is what you see. Sailing keeps no evaluator: its tests' fakes use a copy of water's (`test/surface.js`), pinned by the golden file |
 | `sea.js` | yes but for create() | The sea, its own scene:extension on the object trait `sailing.sea`, a behaviour on a water body: for each object with both the sea and the water package's `water`, it builds the spectrum's components from the world's `wind` ambient in its stage's frame and gives them, with what only it knows of them (seed, stats), away as `water.waves` keyed by body (the water package's convention); on a new wind (by value) it asks for one more flush; it draws nothing and runs no ships, so a harbour's sea holds no sailing machinery (water/WATER.md). The surfaces (the open grid round the camera, a bounded body's patch, the Gerstner shader) are the water package's `material.js` |
 | `wind.js` | yes | The true wind at (x, z, t): a base speed and direction from the doc, with gusts and veers from smooth deterministic noise |
-| `physics.js` | yes | The ship as a rigid body: buoyancy sampled over the hull against the ocean, keel and rudder as hydrofoils, the sail's lift and drag from the apparent wind (the boom swinging toward where the wind and sheet put it, no faster than 200°/s), hull resistance rising toward hull speed (and much more going astern), an anchor whose pull is bounded by what it holds, and the wind on her hull, mast and rigging, each a windage element of her contract's (§3.13) or of `plainWindage`'s, in its own air (§6.1, windage.js `elementForce`). `step(state, controls, env, dt)` |
+| `physics.js` | yes | The ship as a rigid body: buoyancy sampled over the hull against the ocean, keel and rudder as hydrofoils, the sail's lift and drag from the apparent wind (the boom swinging toward where the wind, its weight and the sheet put it, no faster than 200°/s; the air drives only what of the main is out of the water), hull resistance rising toward hull speed (and much more going astern), an anchor whose pull is bounded by what it holds, and the wind on her hull, mast and rigging, each a windage element of her contract's (§3.13) or of `plainWindage`'s, in its own air (§6.1, windage.js `elementForce`). `step(state, controls, env, dt)` |
 | `glb.js`, `ship.js` | yes | A procedural sloop as GLB bytes: hull, deck, mast, boom and sail, wheel, capstan, ladder, companionway and its hatch; the hull's connectors (`STAND`), the sail's size (`extras.sail`); the mesh builders (`Shape`, `prim`, `rod`, `foil`, …) laser.js draws with too |
 | `laser.js`, `laser-rig.js` | yes | The Laser (ILCA 7) as GLB bytes, drawn in her body frame from her rig contract ("The Laser", below): her hull (the contract's canoe body up to her sheer, a flat deck, her cockpit's footwell, the daggerboard trunk's slot), her rig (mast, boom and main, one piece swinging about the mast), her tiller (the rudder blade on it, turning about the stock) and her centreboard; `laserContract()`, naval's Laser fixture (`laser-rig.js`, a runtime copy of all of it but `predicted`) in her frame, naming her hull's family |
 | `parts.js` | yes but for files | The parts bin's parts (scene:part): the sloop whole, mast and sail, wheel, windlass and anchor, ladder, mainsheet, jib winches, companionway, the Laser whole, tiller, centreboard, buoys, islet; squared to the ship they're put on (`placement`), one GLB doc per kind per scene (`ctx.file`) |
@@ -378,7 +378,14 @@ rewrite that table.
   steadies her in a sea), less her slide across her keel line, which,
   heeled, would be a second side force on top of Y_h. (Damping heave along
   the world's vertical instead lost that lift: on a seeded sea she kept
-  83% of her flat-water speed to the stock sloop's 88%; now 97%.)
+  83% of her flat-water speed to the stock sloop's 88%; now 97%.) Sliding
+  broadside, that slide meets the columns' quadratic cross-flow drag
+  (SWAY_CD on each column's face square to it, weighted by the same
+  crossFlow), as their sway does: heeled right over, her body's sway is up
+  and down, so on her side this is all that holds her in the water. Her
+  leeway for crossFlow is her horizontal slide square to her keel line
+  against her way along it, so sliding broadside on her side reads as
+  broadside.
 - **Keel and rudder** (§6.4; `planformFoils` in physics.js,
   `planform*` in physics-foils.js). Each acts at its MAC's quarter chord,
   with lift a·α/(1 + (a·α/CLmax)⁸)^⅛, a from Helmbold with the half-chord
@@ -502,6 +509,12 @@ rewrite that table.
     her ½ρ·Cd_s·(A_s + `sidePerSinHeelM2`·|sin φ|)·ux|ux|;
   - a spar (the mast beside the main, the bare mast, the rigging), drag
     along the air: D = ½ρ·A·(Cd_f·uz² + Cd_s·ux²), along (ux, uz)/|u|.
+  Past the heel her predictions go to (the contract's `heelLimitDeg`, else
+  25°), the hull's across term hands over, smoothly and all of it by 90°,
+  to the horizontal air square to her keel line, pushing her that way:
+  A_s(φ) is ORC's projection of her above the water on the vertical across
+  her, which her heeled sail plane (body x: straight up, on her side) never
+  sees. On her side, that is the wind on her bottom.
   That is compose's `windageAt` at every predicted point to rounding
   (windage.test.js: surge, sway, roll and yaw about her CG, to 1e-6 of her
   weight), and physics.test.js holds each kind of element (and a body with
@@ -2668,8 +2681,22 @@ it's hoisted, swung to the boom) and pushes each under the surface against
 its motion through the water. Water is 800 times air, so that drag is far
 stiffer than the 120 Hz step: each piece's drag is capped at its share of
 what stops it in one substep (her rigid, at her least inertia), so the
-explicit step can't overshoot. Left alone on her side, the Laser lies there
-a few seconds and then turns turtle.
+explicit step can't overshoot. The air drives only what of her main is out
+of the water (`mainDry`, the same patches). Her boom and main have weight:
+the boom swings about the mast to where the air on the dry main
+(½ρv²·A·foot/3) and gravity on the boom and main (their mass times how far
+aft of the mast they are, from her contract's items, `boomSwingKgM`;
+times g and how far her mast leans) balance, each pulling toward its own
+direction as a vane or a pendulum does, within the sheet. Level, gravity
+has no say; on her side the boom hangs into the water at the sheet's
+limit, taking the main with it. With her crew's weight aboard she lies
+there a few seconds and then turns turtle; empty she lies at about 95°,
+mast tip in the water, and drifts 0.1–0.7 m/s, slower than her sailor
+swims: the wind on her bottom against the water holding her broadside
+(righting.slow.test.js). Her rig in the water slides edgewise to a
+broadside drift (the drift is along her mast, in the plane of her main),
+so it holds her in turning more than in drifting, and how she lies to
+the wind varies.
 
 **A sailor's body.** The crew is half a Laser's weight, so where they are
 changes more than her heel. Her inertia: the contract's gyradii have the

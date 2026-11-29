@@ -7,6 +7,7 @@
 // up: righted, she doesn't go straight over the other way.
 import { describe, it, expect } from "vitest";
 import { contractShip, heelQuat, windFrom } from "./test/agreement-harness.js";
+import { createOcean } from "./test/ocean.js";
 import laser from "./test/rig-contract/laser-ilca7.json";
 import { KNOCKED_UP, SETTLED_ROLL, climbsIn } from "./dinghy.js";
 
@@ -46,5 +47,31 @@ describe("righting a Laser and climbing in: she stays up", () => {
       }
       expect(bad).toEqual([]);
     }, 120000);
+  }
+});
+
+// Capsized and empty (her sailor in the water), she drifts slower than they swim (walk's SWIM: 1.3 m/s, 2.2
+// sprinting), so they can get back to her: her boom and main hang into the water, the wind pushes her bottom
+// and the water holds her broadside (physics.js). Measured 2026-11-28: 0.06–0.69 m/s over these.
+describe("capsized and empty, she drifts slower than her sailor swims", () => {
+  const SWIM = 1.3;
+  for (const waves of [false, true]) {
+    for (const speed of [5, 8]) {
+      for (const from of [0, 90, 180]) {
+        it(`${waves ? "in waves" : "flat water"}, ${speed} m/s from ${from}° off her bow: under ${SWIM} m/s over 20 s`, () => {
+          const ship = contractShip(laser);
+          const env = { wind: windFrom(speed, from), ...(waves ? { water: createOcean({ wind: { speed, from }, seed: 7 }) } : null) };
+          const c = { sail: 1, sheet: 0.5, aboard: false };
+          let s = { ...ship.rest(), quaternion: heelQuat(90) };
+          let p0 = null;
+          for (let i = 0; i < 40 / DT; i++) {
+            s = ship.step(s, c, env, DT);
+            if (i === Math.round(20 / DT)) p0 = [...s.position];
+          }
+          const drift = Math.hypot(s.position[0] - p0[0], s.position[2] - p0[2]) / 20;
+          expect(drift).toBeLessThan(SWIM);
+        });
+      }
+    }
   }
 });

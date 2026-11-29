@@ -229,6 +229,41 @@ describe("a dinghy knocked down: her rig in the water, and a sailor righting her
     for (const deg of [100, 120, 150]) expect(ship.read(heeled(deg, 0), c, breeze).sailForce).toBe(0);
   });
 
+  it("her boom hangs downhill: in still air, heeled either way (or turned turtle), it lies toward her low side at her sheet's limit", () => {
+    const limit = 0.5 * laser.sails.find((x) => x.id === "main").model.sheet[1] * RAD; // sheet 0.5 of its 0–85°
+    for (const deg of [5, 30, 90, -30, -90, 150]) {
+      const boom = ship.read(heeled(deg, 0), { sail: 1, sheet: 0.5, crew: 0 }, {}).boom;
+      // heeled to port (+), her port side (−x) is low
+      expect(Math.sign(boom)).toBe(-Math.sign(Math.sin(deg * RAD)));
+      expect(Math.abs(boom)).toBeCloseTo(limit, 9);
+    }
+  });
+
+  it("on her side, a beam wind pushes her bottom: horizontally downwind, with ORC's heeled side area at 90°", () => {
+    const hull = laser.windage.elements.find((e) => e.id === "hull");
+    const rho = laser.sailModel.rhoAirKgM3;
+    const u = 6;
+    const beam = { wind: { at: (x, z, t, out = [0, 0]) => ((out[0] = -u), (out[1] = 0), out) } }; // blowing to −x, across her
+    const pose = { ...heeled(90, 0), position: [0, 10, 0] }; // in the air: only the wind differs
+    const c = { sail: 0, aboard: false };
+    const blown = ship.wrench(pose, {}, c, beam).force, still = ship.wrench(pose, {}, c, {}).force;
+    const want = 0.5 * rho * hull.cdSide * (hull.areaSideM2 + hull.sidePerSinHeelM2) * u * u;
+    expect(still[0] - blown[0]).toBeCloseTo(want, 6);
+    expect(blown[1] - still[1]).toBeCloseTo(0, 6);
+    expect(blown[2] - still[2]).toBeCloseTo(0, 6);
+  });
+
+  it("on her side, sliding broadside, the water holds her: against the slide, as its square", () => {
+    const pose = heeled(90, 0);
+    const c = { sail: 0, aboard: false };
+    const at = (v) => ship.wrench(pose, { velocity: [v, 0, 0], spin: [0, 0, 0] }, c, {}).force[0] - ship.wrench(pose, {}, c, {}).force[0];
+    const slow = at(0.5), fast = at(1);
+    expect(slow).toBeLessThan(0);
+    // the cross-flow drag's square, with her resistance table's (along her flow at her LCB, near square itself)
+    expect(Math.abs(fast / slow - 4)).toBeLessThan(0.05);
+    expect(at(-1)).toBeCloseTo(-fast, 6);
+  });
+
   it("left alone on her side, she lies there a while and then turns turtle", () => {
     const { ups } = settle(ship, 90, { sail: 1 }, 12);
     // still well short of upside down a second and a half in

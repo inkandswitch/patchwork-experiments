@@ -282,6 +282,8 @@ export function createShip(input) {
   const rhoAir = rig ? rig.sailModel.rhoAirKgM3 : RHO_AIR;
   const windage = rig ? rig.windage : windageInBody(plainWindage(spec));
   const windageAt = windage.map((e) => rel(e.atM));
+  // the heel §6.1's (ORC's) windage holds to: her contract's VPP's heel limit, else the plain ships' 25°
+  const orcHeel = (Number.isFinite(rig?.heelLimitDeg) ? rig.heelLimitDeg : 25) * DEG;
   // The rig in the water: her main (a contract's, else her lumped sail) as a
   // triangle from its tack up its luff and out along its boom, and her mast
   // (a contract's, else from her deck at the tack up the luff), from the CG
@@ -472,6 +474,10 @@ export function createShip(input) {
   let crewGone = 0;
   // how much of her main is out of the water, this substep (mainDry): the air drives only that (riggedSails)
   let sailDry = 1;
+  // gravity's pull on her boom and main about the mast, per unit of her mast's lean (N·m; riggedSails), and the air's
+  // lever on her main, a third of its foot out from the mast (m)
+  const boomWeight = G * (rig?.boomSwingKgM ?? 0);
+  const sailLever = wetFoot / 3;
   // what planformForce found: the foil's lift coefficient, and its lift across her (body x, N)
   let foilCl = 0;
   let foilLiftX = 0;
@@ -730,8 +736,16 @@ export function createShip(input) {
       if (S === M) {
         // where the sheet would put the boom: a free main lies at its zero-lift angle, its upwash counted (P1)
         const ux = sAir[2 * i], uz = sAir[2 * i + 1];
-        const free = ux * ux + uz * uz > 1e-4 ? lies(Math.atan2(ux, uz), M, upwashOf(i, aJib, clJib)) : 0;
-        boomGoal = free >= 0 ? Math.min(free, mainLimit) : Math.max(free, -mainLimit);
+        const v2 = ux * ux + uz * uz;
+        const free = v2 > 1e-4 ? lies(Math.atan2(ux, uz), M, upwashOf(i, aJib, clJib)) : 0;
+        // and gravity: her boom and main hang toward her low side as her mast leans (her body's down, in the plane
+        // the boom swings in: −(r3, r5)). Each pulls the boom toward its own direction as a vane or a pendulum
+        // does, ∝ the sine of the angle off it, so they balance where the boom lies along their sum: the air's
+        // ½ρv²·A·(the lever) on what of the main is dry, gravity's boomWeight. Level, it's where the air puts it.
+        const hang = boomWeight * Math.hypot(r3, r5) > 0;
+        const ka = hang ? 0.5 * rs.rho * v2 * sArea[i] * sailLever * sailDry : 0;
+        const lie = hang ? Math.atan2(ka * Math.sin(free) - boomWeight * r3, ka * Math.cos(free) - boomWeight * r5) : free;
+        boomGoal = lie >= 0 ? Math.min(lie, mainLimit) : Math.max(lie, -mainLimit);
         if (!boomKnown) {
           boomAt = boomGoal;
           sampleSail(i, S.shape(1 - raised).ce, boomAt, t, wind, px, pz, vx, vy, vz, w0, w1, w2);
@@ -999,8 +1013,11 @@ export function createShip(input) {
       hu = r2 * hrx + r5 * hry + r8 * hrz; // + astern
       hs = r0 * hrx + r3 * hry + r6 * hrz; // + sliding to starboard
       hv = Math.hypot(hrx, hrz); // her speed through the water, horizontal
-      const s2 = hs * hs + hu * hu;
-      crossFlow = s2 > 1e-12 ? clamp((hs * hs) / s2 - crossStall2, 0, 1) / (1 - crossStall2) : 1;
+      // her leeway: her horizontal slide square to her keel line against her way along it (heeled right over,
+      // her body's sway is up and down, and sliding broadside on her side would read as going ahead)
+      const sh = hrx * shx + hrz * shz;
+      const s2 = sh * sh + hu * hu;
+      crossFlow = s2 > 1e-12 ? clamp((sh * sh) / s2 - crossStall2, 0, 1) / (1 - crossStall2) : 1;
     }
     sideLift = sideLiftY = 0;
 
@@ -1081,9 +1098,13 @@ export function createShip(input) {
           // ship's is (moving ahead pitched, that's her bottom's lift, which
           // steadies her in a sea), less her slide across her keel line
           // (horizontal, square to it): heeled, that would be damped as heave,
-          // a second side force on top of §6.4's (below)
-          const uh = uy - (rx * shx + rz * shz) * (r1 * shx + r7 * shz);
-          const fy = -(HEAVE_LINEAR + 0.5 * RHO * HEAVE_CD * Math.abs(uh)) * a * uh;
+          // a second side force on top of §6.4's (below). Sliding broadside
+          // (crossFlow), where §6.4 stops holding, that slide meets the
+          // columns' cross-flow drag on the face it pushes, as their sway
+          // does: on her side, it is all of what holds her in the water
+          const slide = (rx * shx + rz * shz) * (r1 * shx + r7 * shz);
+          const uh = uy - slide;
+          const fy = -(HEAVE_LINEAR + 0.5 * RHO * HEAVE_CD * Math.abs(uh)) * a * uh - crossFlow * 0.5 * RHO * SWAY_CD * Math.abs(slide) * a * slide;
           lat += sa;
           latZ += sa * az;
           latU += sa * ux;
@@ -1358,8 +1379,20 @@ export function createShip(input) {
 
     // Windage (§6.1): each element in the air at its centre (the true wind
     // less her motion there), in her heeled sail plane: ux square to her
-    // centreplane and uz along it are AWS_e·sin β_e and AWS_e·cos β_e.
+    // centreplane and uz along it are AWS_e·sin β_e and AWS_e·cos β_e. A
+    // spar feels nothing along its own length, so that is all of it. Her
+    // hull (a body) shows the wind its heeled side area, ORC's projection of
+    // her above the water on the vertical across her. ORC resolves it in her
+    // heeled sail plane, as a VPP does, to the heel her predictions go to
+    // (orcHeel); past it, it hands over (smoothly, all of it by 90°) to the
+    // horizontal air square to her keel line, pushing her that way: on her
+    // side, the wind on her bottom, which her heeled sail plane (body x,
+    // then straight up) never sees.
     const sinHeel = Math.abs(r3);
+    const tilt = Math.acos(clamp(r4, -1, 1));
+    const past = tilt <= orcHeel ? 0 : tilt >= Math.PI / 2 ? 1 : smooth(tilt, orcHeel, Math.PI / 2);
+    const kh = Math.hypot(r2, r8);
+    const hx = kh > 1e-9 ? r8 / kh : r0, hz = kh > 1e-9 ? -r2 / kh : r6, hy = kh > 1e-9 ? 0 : r3;
     for (let k = 0; k < windage.length; k++) {
       const e = windage[k], at = windageAt[k];
       const ex = at[0], ey = at[1] + e.zPerSinHeelM * sinHeel, ez = at[2];
@@ -1371,9 +1404,17 @@ export function createShip(input) {
       const rz = twz - (vz + w0 * ay - w1 * ax);
       const ux = r0 * rx + r3 * ry + r6 * rz;
       const uz = r2 * rx + r5 * ry + r8 * rz;
-      elementForce(e, ux, uz, sinHeel, rhoAir, windageF);
-      const fx = windageF[0], fz = windageF[1];
-      apply(r0 * fx + r2 * fz, r3 * fx + r5 * fz, r6 * fx + r8 * fz, ax, ay, az);
+      const h = e.shape === "body" ? past : 0;
+      if (h < 1) {
+        elementForce(e, ux, uz, sinHeel, rhoAir, windageF);
+        const fx = windageF[0] * (1 - h), fz = windageF[1] * (1 - h);
+        apply(r0 * fx + r2 * fz, r3 * fx + r5 * fz, r6 * fx + r8 * fz, ax, ay, az);
+      }
+      if (h > 0) {
+        elementForce(e, hx * rx + hy * ry + hz * rz, uz, sinHeel, rhoAir, windageF);
+        const fx = windageF[0] * h, fz = windageF[1] * h;
+        apply(hx * fx + r2 * fz, hy * fx + r5 * fz, hz * fx + r8 * fz, ax, ay, az);
+      }
     }
 
     // The anchor: a rode from the bow that pulls once it is taut

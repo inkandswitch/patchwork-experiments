@@ -214,6 +214,19 @@ function hullForm(H, k) {
 }
 
 /**
+ * The boom and main's first moment about the mast (kg·m): each loading item
+ * that swings with the boom (ids "boom" and "sail-main") times how far its
+ * centre is aft of the mast, along her. 0 where the contract states neither.
+ */
+function boomSwing(c) {
+  const mastX = c.rig?.mast?.stepM?.[0];
+  if (!Number.isFinite(mastX)) return 0;
+  let s = 0;
+  for (const it of c.loading?.items ?? []) if ((it.id === "boom" || it.id === "sail-main") && it.massKg > 0 && isVec3(it.atM)) s += it.massKg * Math.abs(it.atM[0] - mastX);
+  return s;
+}
+
+/**
  * The contract as the physics reads it: every point in the body frame,
  * lengths, areas, volumes and masses at the hull object's scale `k`
  * (geometry ×k, areas ×k², volumes and masses ×k³). The contract's field
@@ -255,6 +268,9 @@ export function bodyRig(contract, k = 1, { matrix = null, hullUrl = null, hullKe
       : null,
     righting: L.righting,
     heelLimitDeg: L.heelLimitDeg,
+    // what swings with the boom (the boom and the main, flaked on it or hoisted): its mass times how far aft of the
+    // mast it is (kg·m), so gravity swings it to her low side as she heels (physics.js riggedSails); 0 unstated
+    boomSwingKgM: boomSwing(c) * k * k * k * k,
     mesh: drawn,
     hull: {
       loaM: H.loaM * k,
