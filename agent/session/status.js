@@ -14,7 +14,7 @@ import { callsAwaitingApproval, questionsAwaitingAnswer, runnableCalls } from ".
 export const STOP = {
   // The run failed; `data.why` is which way.
   error: "error",
-  // The session spent its budget; `data` is `{ spent, limit }`.
+  // A session budget checkpoint. Token limits carry unit: "tokens"; earlier dollar limits have no unit.
   budget: "budget",
   // Stopped from outside: a workflow cancelled its step, or reopened one before it.
   halted: "halted",
@@ -64,10 +64,24 @@ export function stopOf(doc) {
     const notice = (turn.blocks ?? []).find((block) => block.type === "notice" && STOPS.has(block.kind))
     if (!notice) continue
     const stop = { kind: notice.kind, text: notice.text, data: notice.data ?? null, at: turn.at ?? null }
+    // Older ChatGPT sessions stored this one checkpoint as an ordinary error.
+    // Recognize its complete, harness-authored message without editing history.
+    if (stop.kind === STOP.error && !last) {
+      const legacy = /^Stopped after using (\d+) tokens\. Raise config\.tokenBudget above \1 \(current limit (\d+)\) to continue\.$/.exec(stop.text)
+      if (legacy) {
+        stop.kind = STOP.budget
+        stop.data = { unit: "tokens", spent: Number(legacy[1]), limit: Number(legacy[2]) }
+      }
+    }
     if (FROM_OUTSIDE.has(stop.kind)) return stop
     last ??= stop
   }
   return last
+}
+
+/** Dollar grants from a workflow can only resume a step stopped for money. */
+export function isMoneyStop(stop) {
+  return stop?.kind === STOP.budget && stop.data?.unit !== "tokens"
 }
 
 /** Is the stop in force one written from outside the run: a person's or a workflow's? */

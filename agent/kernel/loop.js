@@ -1094,7 +1094,7 @@ function checkBudget({ store, provider, emit }) {
     const limit = Number.isFinite(configured) && configured >= 0 ? configured : provider.limits.sessionTokens
     const spent = (doc.usage?.in ?? 0) + (doc.usage?.out ?? 0)
     if (spent < limit) return null
-    return fail(store, `Stopped after using ${spent} tokens. Raise config.tokenBudget above ${spent} (current limit ${limit}) to continue.`, OUTCOME.budgetExhausted, emit, "token-budget")
+    return stopForBudget(store, { spent, limit, unit: "tokens" }, emit)
   }
   const spent = spentBudget(doc)
   return spent ? stopForBudget(store, spent, emit) : null
@@ -1118,12 +1118,17 @@ export function spentBudget(doc) {
  * (session/status.js stopOf). No runner picks the session up again until
  * someone speaks to it.
  */
-function stopForBudget(store, { spent, limit }, emit) {
+function stopForBudget(store, budget, emit) {
+  const { spent, limit, unit } = budget
+  const tokens = unit === "tokens"
+  const text = tokens
+    ? `Paused at this session’s ${limit.toLocaleString("en")}-token budget after using ${spent.toLocaleString("en")} input and output tokens.`
+    : `Stopped: this session has spent its ${dollars(limit)} budget (${dollars(spent)}). It carries on only if it is given more.`
   store.change((d) => {
-    d.turns.push(makeTurn("assistant", [noticeBlock(STOP.budget, `Stopped: this session has spent its ${dollars(limit)} budget (${dollars(spent)}). It carries on only if it is given more.`, { spent, limit })]))
+    d.turns.push(makeTurn("assistant", [noticeBlock(STOP.budget, text, budget)]))
     if (d.reconnecting != null) d.reconnecting = null
   })
-  return finish(store, OUTCOME.budgetExhausted, emit, "budget")
+  return finish(store, OUTCOME.budgetExhausted, emit, tokens ? "token-budget" : "budget")
 }
 
 function finish(store, outcome, emit, reason = null) {

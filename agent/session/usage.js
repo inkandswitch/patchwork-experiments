@@ -6,6 +6,8 @@
 import { makeTurn, noticeBlock } from "./blocks.js"
 import { STOP, stopOf } from "./status.js"
 
+export const DEFAULT_TOKEN_BUDGET = 1_000_000
+
 /**
  * Accumulate usage so a session can show what it has cost.
  *
@@ -102,26 +104,37 @@ export function formatCost(usage) {
   return `${mark}${dollars(cost)}`
 }
 
-/**
- * Give a session `add` dollars more than it has spent, inside a change. A
- * session stopped for its budget carries on from where it stopped: it is told
- * its new budget, which is also what wakes its runner. Returns the new limit.
- */
-export function liftBudget(doc, add) {
+/** Human-facing units for a session checkpoint. Dollar budgets predate token grants. */
+export function budgetAmount(amount, unit) {
+  return unit === "tokens" ? `${amount.toLocaleString("en")} tokens` : dollars(amount)
+}
+
+/** Extend the selected budget from the greater of its limit and actual usage. */
+export function liftBudget(doc, add, unit = "dollars") {
   const amount = Number(add)
-  if (!Number.isFinite(amount) || amount <= 0) throw new Error("Lift the budget by a positive number of dollars.")
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error("Lift the budget by a positive amount.")
+  const tokens = unit === "tokens"
+  if (tokens && !Number.isSafeInteger(amount)) throw new Error("Give a whole number of tokens.")
+  const stop = stopOf(doc)
+  const matching = stop?.kind === STOP.budget && (stop.data?.unit ?? "dollars") === unit
+  const field = tokens ? "tokenBudget" : "budget"
+  const spent = tokens ? (doc.usage?.in ?? 0) + (doc.usage?.out ?? 0) : (doc.usage?.cost ?? 0)
+  const start = Math.max(doc.config?.[field] ?? 0, spent, matching ? stop.data?.spent ?? 0 : 0, matching ? stop.data?.limit ?? 0 : 0)
+  const limit = tokens ? Math.ceil(start) + amount : Math.round((start + amount) * 100) / 100
   if (!doc.config) doc.config = {}
-  const spent = doc.usage?.cost ?? 0
-  const limit = Math.round((Math.max(doc.config.budget ?? 0, spent) + amount) * 100) / 100
-  doc.config.budget = limit
-  if (stopOf(doc)?.kind === STOP.budget) {
-    doc.turns.push(makeTurn("user", [noticeBlock("budget", `[Your budget is now ${dollars(limit)}. Carry on from where you stopped.]`, { limit })]))
+  doc.config[field] = limit
+  if (matching) {
+    const data = tokens ? { limit, unit } : { limit }
+    doc.turns.push(makeTurn("user", [noticeBlock("budget", `[Your budget is now ${budgetAmount(limit, unit)}. Carry on from where you stopped.]`, data)]))
   }
   return limit
 }
 
-/** What a person can give a session that spent its budget: as much again, or four times as much. */
-export function liftAmounts(limit) {
+export function liftAmounts(limit, unit = "dollars") {
+  if (unit === "tokens") {
+    const whole = Math.max(1, Math.min(DEFAULT_TOKEN_BUDGET, Math.ceil(limit || DEFAULT_TOKEN_BUDGET)))
+    return [...new Set([Math.ceil(whole / 4), whole])]
+  }
   const base = Math.max(0.5, Number(limit) || 0)
   return [...new Set([base, base * 4].map((n) => Math.round(n * 100) / 100))]
 }

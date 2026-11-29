@@ -40,6 +40,7 @@
  * limits move, and a refused request costs nothing.
  */
 
+import { DEFAULT_TOKEN_BUDGET } from "../session/usage.js"
 import { Interruption } from "../net/network.js"
 import { sseEvents, readBody, providerSays, watchdog, sleep, isRetryable, retryDelay, QUIET_MS } from "./http.js"
 
@@ -688,7 +689,7 @@ export default {
   id,
   name,
   signIn,
-  limits: { outputCap: false, sessionTokens: 1_000_000 },
+  limits: { outputCap: false, sessionTokens: DEFAULT_TOKEN_BUDGET },
   stream,
   models,
   describeModel,

@@ -35,7 +35,7 @@
  */
 
 import { initSession, CALL } from "../session/schema.js"
-import { STOP, stopOf, statusOf } from "../session/status.js"
+import { STOP, stopOf, statusOf, isMoneyStop } from "../session/status.js"
 import { makeTurn, textBlock, lastTurn } from "../session/blocks.js"
 import { stopSession, speak } from "../session/recovery.js"
 import { liftBudget, dollars } from "../session/usage.js"
@@ -99,7 +99,7 @@ export function sessionOutcome(doc, { run = null } = {}) {
   if (stop?.kind === STOP.error) return { state: "failed" }
   // Out of budget is not done: it stopped part-way, and the orchestrator
   // decides whether it goes on.
-  if (stop?.kind === STOP.budget) return { state: "running", outOfBudget: { spent: stop.data?.spent ?? null, limit: stop.data?.limit ?? null, at: stop.at } }
+  if (isMoneyStop(stop)) return { state: "running", outOfBudget: { spent: stop.data?.spent ?? null, limit: stop.data?.limit ?? null, at: stop.at } }
   // Stopped part-way, by a person or by the workflow, is not done either: it
   // waits for a word, which carries it on, or for workflow_stop. A person's
   // stop is news for the orchestrator, once (decide.js); a workflow's was
@@ -731,7 +731,7 @@ export class WorkflowDriver {
       // Taken over: whatever `burst` named is no run of this step's any more
       // (a page that died mid-call), and its marks are the next burst's to settle.
       if (d.burst != null) d.burst = null
-      if ((d.usage?.cost ?? 0) >= (d.config?.budget ?? Infinity) || stopOf(d)?.kind === STOP.budget) liftBudget(d, startBudget(step))
+      if ((d.usage?.cost ?? 0) >= (d.config?.budget ?? Infinity) || isMoneyStop(stopOf(d))) liftBudget(d, startBudget(step))
       // In the same change as its instructions: a copy with this run has them.
       if (d.workflow) d.workflow.run = attempt(step)
       // Its new instructions, which also end whatever stop it was under

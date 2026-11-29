@@ -43,7 +43,7 @@ import {
   pickValue,
 } from "./register.js"
 import { SOURCE_KINDS } from "./support.js"
-import { checkText, detailText, figureLine, entryParts, readText, allProblems, structureText } from "./text.js"
+import { checkText, detailText, readText, allProblems, structureText } from "./text.js"
 import { observedUse, scanProblems } from "./uses.js"
 import { constantsIn, driftIn, exportsIn, usesOf } from "./where.js"
 import { isText, parseValue, sameValue } from "./values.js"
@@ -502,10 +502,11 @@ export const set = {
     const extra = scanProblems(after, evaluation)
     const all = allProblems(evaluation, extra)
     const out = [`Wrote ${written.size} entr${written.size === 1 ? "y" : "ies"}${removed.length ? `, removed ${removed.length}` : ""}${answered.length ? `, answered ${answered.length} judgement${answered.length === 1 ? "" : "s"}` : ""}.`]
-    for (const id of written) out.push(`  ${figureLine(entryParts(id, after.entries[id], evaluation, { scan: after.scan, problems: all }))}`)
+    out.push(`Read values with assumptions_read on ${handle.url}.`)
     if (problems.length) out.push("", "Not written:", ...problems.map((p) => `  ${p}`))
     const touched = all.filter((p) => written.has(p.id) || [...written].some((id) => evaluation.byId.get(p.id)?.leaves?.has(id)))
     if (touched.length) out.push("", "Now:", ...touched.slice(0, 10).map((p) => `  ${p.kind.padEnd(8)} ${p.text}`))
+    if (touched.length > 10) out.push(`  ${touched.length - 10} more issues. Use assumptions_check for the full report.`)
     return out.join("\n")
   },
   summarize(input) {

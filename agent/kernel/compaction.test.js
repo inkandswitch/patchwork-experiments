@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest"
+import { stopOf } from "../session/status.js"
+import { liftBudget } from "../session/usage.js"
 import { run, OUTCOME } from "./loop.js"
 import { memoryStore } from "./store.js"
 import { makeMock } from "../fixtures/mock-provider.js"
@@ -183,6 +185,23 @@ describe("compaction preserves tool history and budgets", () => {
     provider.limits = { outputCap: false, sessionTokens: 1_000_000 }
     expect(await run({ store, provider, toolset })).toMatchObject({ outcome: OUTCOME.budgetExhausted, reason: "token-budget" })
     expect(provider.requests).toHaveLength(1)
+  })
+
+  it("resumes from a token checkpoint with the prior transcript and stops spending until granted", async () => {
+    const doc = longSession(1, 10)
+    doc.usage = { in: 990, out: 20, turns: 1 }
+    const store = memoryStore(doc)
+    const provider = makeMock([[{ type: "text", delta: "finished the design" }]])
+    provider.limits = { outputCap: false, sessionTokens: 1000 }
+    const args = { store, provider, toolset }
+    await run(args)
+    expect(provider.requests).toHaveLength(0)
+    expect(stopOf(store.doc()).data).toEqual({ spent: 1010, limit: 1000, unit: "tokens" })
+    store.change(d => liftBudget(d, 250, "tokens"))
+    await run(args)
+    expect(provider.requests).toHaveLength(1)
+    expect(JSON.stringify(provider.requests[0].messages)).toContain("turn 0")
+    expect(store.doc().config.tokenBudget).toBe(1260)
   })
 
   it("lowers reasoning effort instead of raising an unsupported output cap", async () => {

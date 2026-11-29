@@ -14,7 +14,7 @@ import { handleStore } from "../kernel/store.js"
 import { approvalOf, drawApproval } from "./approval.js"
 import { waitingIn, budgetWaiting } from "../workflow/waiting.js"
 import { STEP, RESUME_AMOUNTS, resumePlan, changePlan } from "../workflow/plan.js"
-import { liftBudget, liftAmounts, dollars } from "../session/usage.js"
+import { budgetAmount, liftBudget, liftAmounts, dollars } from "../session/usage.js"
 import { drivePlanHere, askFor } from "../runners/page.js"
 import { morph } from "./morph.js"
 
@@ -224,13 +224,19 @@ export function renderLiftItem(item, { onOpen = null, showStep = true, splice = 
   if (showStep && item.stepTitle) node.append(el("p", "agent-waiting-step", `${item.stepTitle}${item.planTitle ? ` · ${item.planTitle}` : ""}`))
   node.append(el("p", null, describeBudget(item)))
   const actions = el("div", "cluster")
-  liftAmounts(item.limit).forEach((amount, i) => {
-    const give = el("button", null, `Give ${dollars(amount)} more`)
+  liftAmounts(item.limit, item.unit).forEach((amount, i) => {
+    const grant = item.unit === "tokens" ? `${amount.toLocaleString("en")} more tokens` : `${dollars(amount)} more`
+    const give = el("button", null, `Give ${grant}`)
     if (i === 0) give.dataset.variant = "primary"
     give.addEventListener("click", (event) => {
       event.preventDefault()
-      handleStore(item.handle, splice).change((d) => liftBudget(d, amount))
-      askAfter(item)
+      let granted = false
+      handleStore(item.handle, splice).change((d) => {
+        if (!waitingIn(d).some(w => w.kind === "budget" && w.callId === item.callId && w.unit === item.unit)) return
+        liftBudget(d, amount, item.unit)
+        granted = true
+      })
+      if (granted) askAfter(item)
     })
     actions.append(give)
   })
@@ -240,7 +246,10 @@ export function renderLiftItem(item, { onOpen = null, showStep = true, splice = 
 }
 
 /** One line on a spent budget: a session's, or a whole workflow's. */
-export function describeBudget({ spent, limit, notStarted, stopped = 0, ask: askFor = null, scope }) {
+export function describeBudget({ spent, limit, notStarted, stopped = 0, ask: askFor = null, scope, unit }) {
+  if (scope === "session" && unit === "tokens") {
+    return `Used ${spent.toLocaleString("en")} of ${budgetAmount(limit, unit)} in this Patchwork session. Give more to resume. Tokens include cached input. Your ChatGPT plan has its own allowance.`
+  }
   if (scope === "session") return `Spent its ${dollars(limit)} budget (${dollars(spent)}) and stopped part-way. It carries on from there if it is given more.`
 
   const money = `${dollars(spent)} of ${dollars(limit)}`

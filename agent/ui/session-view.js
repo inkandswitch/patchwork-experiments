@@ -381,7 +381,7 @@ export function AgentTool(handle, element, options = {}) {
       // of the conversation as a permission is.
       inline: () =>
         [
-          ...v.inline.session.map((item) => renderWaitingItem({ ...item, handle }, { showStep: false })),
+          ...v.inline.session.map((item) => renderWaitingItem({ ...item, handle, repo }, { showStep: false })),
           ...v.inline.workflows.map((item) => renderWaitingItem(item, { showStep: false, onOpen: openDoc, holder: root })),
         ].map((card) => {
           card.classList.add("agent-inline-waiting")

@@ -44,8 +44,9 @@ export function waitingIn(doc) {
   // out of the plan's remainder; the person is asked only when the plan's own
   // cap is reached (budgetWaiting).
   const stop = stopOf(doc)
-  if (stop?.kind === STOP.budget && !doc.workflow?.orchestratorUrl) {
-    return [{ kind: "budget", scope: "session", callId: `budget:${stop.at}`, spent: stop.data?.spent ?? null, limit: stop.data?.limit ?? null }]
+  const tokens = stop?.data?.unit === "tokens"
+  if (stop?.kind === STOP.budget && (tokens || !doc.workflow?.orchestratorUrl)) {
+    return [{ kind: "budget", scope: "session", callId: `budget:${stop.at}`, ...(tokens ? { unit: "tokens" } : {}), spent: stop.data?.spent ?? null, limit: stop.data?.limit ?? null }]
   }
   const approvals = callsAwaitingApproval(doc).map((call) => ({
     kind: "approval",
