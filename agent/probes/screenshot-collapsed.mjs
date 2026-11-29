@@ -88,9 +88,9 @@ const dom = execFileSync(CHROME, ["--headless=new", "--disable-gpu", "--no-sandb
 const report = JSON.parse(dom.match(/<pre id="out">([\s\S]*?)<\/pre>/)[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">"))
 console.log(report)
 const sizeIs = (size, w, h) => size?.[0] === w && size?.[1] === h
-const ok = !report.error && sizeIs(report.thumbnail, 520, 347) && sizeIs(report.parked.size, 600, 400)
-  && sizeIs(report.tallSelection.size, 140, 800)
+const ok = !report.error && sizeIs(report.thumbnail, 520, 325) && sizeIs(report.parked.size, 1280, 800)
+  && sizeIs(report.tallSelection.size, 478, 1280)
   && sizeIs(report.inline.size, 300, report.expectedInlineHeight) && report.inline.text.startsWith(`Captured ${report.inline.size.join("×")} `)
-  && sizeIs(report.before, 0, 0) && sizeIs(report.collapsed.size, 600, 400) && report.restored
+  && sizeIs(report.before, 0, 0) && sizeIs(report.collapsed.size, 1280, 800) && report.restored
 console.log(ok ? "PASS" : "FAIL")
 process.exit(ok ? 0 : 1)

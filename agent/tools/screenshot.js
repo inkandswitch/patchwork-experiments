@@ -25,7 +25,8 @@
 import { bytes } from "../documents/format.js"
 import { fitWithin, MAX_IMAGE_SIDE } from "../documents/images.js"
 
-const DEFAULT_MAX_WIDTH = 800
+const VIEWPORT_WIDTH = 1280
+const VIEWPORT_HEIGHT = 800
 
 const DEFAULT_QUALITY = 0.7
 
@@ -172,7 +173,7 @@ export async function shrink(dataUrl, options) {
   return (await encodeScreenshot(dataUrl, options)).image
 }
 
-async function encodeScreenshot(dataUrl, { maxWidth = DEFAULT_MAX_WIDTH, quality = DEFAULT_QUALITY, doc } = {}) {
+async function encodeScreenshot(dataUrl, { maxWidth, quality = DEFAULT_QUALITY, doc } = {}) {
   const ownerDocument = doc ?? globalThis.document
   if (!ownerDocument || !dataUrl?.startsWith("data:")) return { image: dataUrl }
 
@@ -188,7 +189,7 @@ async function encodeScreenshot(dataUrl, { maxWidth = DEFAULT_MAX_WIDTH, quality
   const height = image.naturalHeight || image.height
   if (!width || !height) return { image: dataUrl }
 
-  const edge = Number.isFinite(maxWidth) && maxWidth > 0 ? maxWidth : DEFAULT_MAX_WIDTH
+  const edge = Number.isFinite(maxWidth) && maxWidth > 0 ? maxWidth : VIEWPORT_WIDTH
   const size = fitWithin(width, height, { maxSide: Math.min(edge, MAX_IMAGE_SIDE) })
   const canvas = ownerDocument.createElement("canvas")
   canvas.width = size.width
@@ -213,7 +214,7 @@ export function canvasWithin(element) {
 }
 
 /** Where a mount waits when no view of it is on screen: off-screen, but laid out. */
-export const HOLDER_STYLE = "position:fixed;left:-10000px;top:0;width:600px;height:400px;overflow:auto"
+export const HOLDER_STYLE = `position:fixed;left:-10000px;top:0;width:${VIEWPORT_WIDTH}px;height:${VIEWPORT_HEIGHT}px;overflow:auto`
 
 const frames = (doc) =>
   new Promise((resolve) => {
@@ -234,7 +235,7 @@ const frames = (doc) =>
  * a virtual list. A container in there measures 0×0, which is the "0×0" a
  * screenshot of a mount often failed with, while view_mount's own screenshot,
  * taken before the container was adopted, worked. So an unsized container is
- * moved to the off-screen holder (600×400, laid out), captured there, and
+ * moved to the off-screen holder, captured at its desktop size, and
  * returned to where it was. Moving it is what adopting it did, and the tool in
  * it keeps running.
  */
@@ -334,7 +335,7 @@ export const viewScreenshot = {
     properties: {
       mountId: { type: "string", description: "A mount from view_mount. Omit to capture the live page." },
       selector: { type: "string", description: "CSS selector within the target. Defaults to the whole thing." },
-      maxWidth: { type: "number", description: "Fit the screenshot within this many pixels on each side. Default 800." },
+      maxWidth: { type: "number", description: `Fit the screenshot within this many pixels on each side. Default ${VIEWPORT_WIDTH}.` },
     },
   },
 
