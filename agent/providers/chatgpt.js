@@ -426,7 +426,7 @@ export async function* decodeStream(chunks) {
       type: "usage",
       in: usage.input_tokens ?? 0,
       out: usage.output_tokens ?? 0,
-      cached: usage.input_tokens_details?.cached_tokens ?? 0,
+      cached: usage.input_tokens_details?.cached_tokens ?? null,
       reasoning: usage.output_tokens_details?.reasoning_tokens ?? 0,
       // Paid for by the plan: there is no price per request to report.
       cost: null,

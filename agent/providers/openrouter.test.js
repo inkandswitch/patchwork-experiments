@@ -266,6 +266,13 @@ describe("decodeStream", () => {
     expect(events).toContainEqual({ type: "text", delta: "ok" })
   })
 
+  it.each([[{}, null], [{ cached_tokens: 0 }, 0]])("preserves an omitted or zero cache count", async (details, expected) => {
+    const usage = { prompt_tokens: 100, prompt_tokens_details: details, completion_tokens: 2 }
+    const wire = frame({ content: "ok" }, "stop") + `data: ${JSON.stringify({ choices: [], usage })}\n\n`
+    const events = await collect(decodeStream(chunked(wire)))
+    expect(events.find(e => e.type === "usage").cached).toBe(expected)
+  })
+
   it("reports usage when the provider sends it", async () => {
     const wire =
       frame({ content: "hi" }, "stop") +

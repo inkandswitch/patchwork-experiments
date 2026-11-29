@@ -19,7 +19,7 @@
 import { CALL, WHERE } from "../session/schema.js"
 import { STOP, stopOf, stoppedFromOutside } from "../session/status.js"
 import { askOf, covered, needsApproval, ownGrant } from "../session/grants.js"
-import { addUsage, costOf, dollars } from "../session/usage.js"
+import { addUsage, compareRequestText, costOf, dollars } from "../session/usage.js"
 import { resultsToKeepWhole, pinResult, rejectSentImages, toRequest, estimateInput, compactionWindow, DENIED_RESULT } from "../session/request.js"
 import { makeTurn, textBlock, contextBlock, reasoningBlock, callBlock, resultBlock, summaryBlock, attachmentBlock, noticeBlock, carryOf } from "../session/blocks.js"
 import { unansweredCalls, callsAwaitingApproval, questionsAwaitingAnswer, runnableCalls, findCall, findResult, move, results as landed } from "../session/calls.js"
@@ -470,6 +470,7 @@ async function maybeCompact(settings) {
   request.messages = await withFileData(request.messages, settings.ctx?.repo)
   request.messages.push({ role: "user", content: [{ type: "text", text: COMPACT_PROMPT }] })
 
+  settings.previousText = null
   let text = ""
   let stop = null
   try {
@@ -519,9 +520,12 @@ async function maybeCompact(settings) {
  * block — and text is appended through a batching appender so a long answer
  * is not one automerge change per token.
  */
-function recordUsage(settings, event) {
+function recordUsage(settings, event, saveReceipt) {
   const priced = { ...event, ...costOf(event, settings.prices) }
-  settings.store.change((doc) => addUsage(doc, priced))
+  settings.store.change((doc) => {
+    addUsage(doc, priced)
+    saveReceipt?.(doc, priced)
+  })
   settings.emit({ type: "usage", ...priced })
 }
 
@@ -533,6 +537,8 @@ async function streamTurn(opts) {
   const built = toRequest(store.doc(), { system })
   // Files the request refers to are loaded now, not kept in the session.
   built.messages = await withFileData(built.messages, opts.ctx?.repo ?? null)
+  let previousText = opts.previousText
+  opts.previousText = null
   const request = {
     ...built,
     tools: requestSchemas(toolset, store.doc()),
@@ -543,6 +549,7 @@ async function streamTurn(opts) {
     key: opts.key ?? null,
     signal,
     onRetry: (info) => {
+      previousText = null
       // The provider refused the images this request carried. Mark them, so the
       // next request leaves them out instead of failing first, every turn.
       if (info?.imagesRejected) store.change((d) => rejectSentImages(d))
@@ -679,7 +686,17 @@ async function streamTurn(opts) {
       } else if (event.type === "carry") {
         carry = event.data ?? null
       } else if (event.type === "usage") {
-        recordUsage(opts, event)
+        const { parts, counts } = compareRequestText(request.messages, previousText)
+        opts.previousText = parts
+        recordUsage(opts, event, (doc, priced) => {
+          const t = ours(reply(doc))
+          if (!t) return
+          t.usage = { in: event.in ?? 0, out: event.out ?? 0, cached: event.cached ?? null, text: counts, tools: request.tools.length }
+          if (Number.isFinite(priced.cost)) {
+            t.usage.cost = priced.cost
+            t.usage.costEstimated = priced.estimated
+          }
+        })
         if (event.in > 0) opts.inputUsage = { model: request.model, actual: event.in, estimated: estimateInput(request) }
       } else if (event.type === "stop") {
         stopReason = event.reason

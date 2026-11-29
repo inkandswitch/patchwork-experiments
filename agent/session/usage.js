@@ -20,13 +20,53 @@ export function addUsage(doc, usage) {
   doc.usage.out += usage?.out ?? 0
   doc.usage.turns += 1
   // These details are already included in the input and output totals.
-  if (usage?.cached) doc.usage.cached = (doc.usage.cached ?? 0) + usage.cached
+  if (Number.isFinite(usage?.cached)) {
+    doc.usage.cached = (doc.usage.cached ?? 0) + usage.cached
+    doc.usage.cacheReports = (doc.usage.cacheReports ?? 0) + 1
+  }
   if (usage?.cacheWrite) doc.usage.cacheWrite = (doc.usage.cacheWrite ?? 0) + usage.cacheWrite
   if (usage?.reasoning) doc.usage.reasoning = (doc.usage.reasoning ?? 0) + usage.reasoning
   if (typeof usage?.cost === "number" && Number.isFinite(usage.cost)) {
     doc.usage.cost = (doc.usage.cost ?? 0) + usage.cost
     if (usage.estimated) doc.usage.costEstimated = true
   }
+}
+
+/**
+ * Compare the visible text of two ordinary requests in the same run. Keep
+ * just the preceding text in memory. Only character counts go into the doc.
+ * Matching a piece anywhere in the previous input says nothing about whether
+ * the provider cached it. Media, schemas and provider-only data are excluded.
+ */
+export function compareRequestText(messages, previous) {
+  const parts = new Map()
+  let chars = 0
+  let repeated = 0
+  let repeatedResults = 0
+  for (const [m, message] of messages.entries()) {
+    for (const [p, part] of message.content.entries()) {
+      let key, text
+      if (part.type === "result") {
+        key = `result:${part.callId}`
+        text = part.output
+      } else if (part.type === "call") {
+        key = `call:${part.id}:${part.name}`
+        text = JSON.stringify(part.input)
+      } else if (part.type === "text") {
+        key = `text:${message.role}:${m}:${p}`
+        text = part.text
+      } else continue
+      if (typeof text !== "string") continue
+      parts.set(key, text)
+      chars += text.length
+      if (previous?.get(key) === text) {
+        repeated += text.length
+        if (part.type === "result") repeatedResults += text.length
+      }
+    }
+  }
+  const counts = previous ? { chars, repeated, repeatedResults } : { chars }
+  return { parts, counts }
 }
 
 /**

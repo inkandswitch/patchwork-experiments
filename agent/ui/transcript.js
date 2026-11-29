@@ -11,6 +11,7 @@
  * pictures and approvals get full width.
  */
 
+import { formatCost } from "../session/usage.js"
 import { CALL } from "../session/schema.js"
 import { questionOptions } from "../session/calls.js"
 import { STOP, stoppedFromOutside } from "../session/status.js"
@@ -289,6 +290,70 @@ function prose(text) {
   return node
 }
 
+const number = (value) => value.toLocaleString("en")
+const percent = (part, total) => total ? `${Math.round(100 * part / total)}%` : "—"
+
+function renderUsage(doc, state) {
+  const usage = doc.usage
+  const details = el("details", "agent-usage")
+  const share = percent(usage.in, usage.in + usage.out)
+  const requests = `${number(usage.turns)} request${usage.turns === 1 ? "" : "s"}`
+  details.append(el("summary", null, `Usage · ${requests} · ${share} input`))
+  const body = el("div")
+  details.append(body)
+  const populate = () => {
+    if (body.childElementCount) return
+    body.append(el("p", null, `${number(usage.in)} input tokens · ${number(usage.out)} output tokens`))
+    const cache = Number.isFinite(usage.cached) ? `${number(usage.cached)} cached input tokens recorded` : "Cached input unrecorded"
+    const coverage = usage.cacheReports ? ` (reported on ${usage.cacheReports} of ${requests})` : ""
+    const cost = formatCost(usage)
+    body.append(el("p", null, cache + coverage + (cost ? ` · Recorded cost ${cost}` : "")))
+    if (doc.config?.providerId === "chatgpt") body.append(el("p", null, "ChatGPT plan quota charged is unavailable."))
+    if (usage.analysis) body.append(el("p", "agent-usage-analysis", String(usage.analysis)))
+    const receipts = doc.turns.filter(t => t.role === "assistant" && t.usage).map(t => t.usage)
+    if (!receipts.length) return
+    const table = el("table")
+    table.append(el("caption", null, "Recorded replies, in order"))
+    const row = (group, tag, cells) => {
+      const tr = el("tr")
+      group.append(tr)
+      for (const cell of cells) tr.append(el(tag, null, cell))
+    }
+    const head = el("thead")
+    const tbody = el("tbody")
+    table.append(head, tbody)
+    row(head, "th", ["Input", "Cached", "Output", "Tools offered", "Repeated text", "Cost"])
+    let repeated = 0
+    let results = 0
+    let compared = 0
+    for (const r of receipts) {
+      const text = r.text
+      const comparable = Number.isFinite(text?.repeated)
+      if (comparable) {
+        compared += text.chars
+        repeated += text.repeated
+        results += text.repeatedResults
+      }
+      row(tbody, "td", [number(r.in), Number.isFinite(r.cached) ? number(r.cached) : "—", number(r.out),
+        r.tools ?? "—", comparable ? percent(text.repeated, text.chars) : "—", formatCost(r) ?? "—"])
+    }
+    if (compared) {
+      body.append(el("p", null, `${percent(repeated, compared)} of visible text repeated across comparable requests (${number(repeated)} characters, including ${number(results)} in tool results).`))
+    }
+    body.append(table, el("p", null, "Repeated text counts matching messages, call arguments and results from the preceding request in the same run. It excludes schemas, media and provider-only data. A dash means unavailable."))
+  }
+  details.open = state.open.has("usage")
+  if (details.open) populate()
+  details.addEventListener("toggle", () => {
+    if (!details.parentNode) return
+    if (details.open) {
+      state.open.add("usage")
+      populate()
+    } else state.open.delete("usage")
+  })
+  return details
+}
+
 /**
  * Render the whole transcript into `container`.
  *
@@ -389,6 +454,8 @@ export function renderTranscript(container, doc, state, handlers) {
 
     if (node.childElementCount) container.append(node)
   }
+
+  if (doc.usage?.turns) container.append(renderUsage(doc, state))
 
   // What waits on the person at the end of the conversation — a spent budget,
   // the session's or its workflow's — answered right here, as a permission is.

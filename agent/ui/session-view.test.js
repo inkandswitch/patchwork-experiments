@@ -81,6 +81,24 @@ describe("switching provider from the header", () => {
 })
 
 describe("the render contract", () => {
+  it("shows the historical usage audit and distinguishes a missing cache report from a reported zero", () => {
+    const container = document.createElement("div")
+    const turn = makeTurn("assistant", [textBlock("done")])
+    const doc = { turns: [turn], config: { providerId: "chatgpt" }, usage: { in: 98, out: 2, turns: 1, analysis: "Offline replay." } }
+    const state = { open: new Set(["usage"]), names: new Map() }
+    renderTranscript(container, doc, state, {})
+    expect(container.querySelector("summary").textContent).toContain("98% input")
+    expect(container.textContent).toContain("Cached input unrecorded")
+    expect(container.textContent).toContain("Offline replay.")
+    doc.usage.cached = 0
+    doc.usage.cacheReports = 1
+    turn.usage = { in: 98, out: 2, cached: 0, tools: 7, text: { chars: 20, repeated: 10, repeatedResults: 8 } }
+    renderTranscript(container, doc, state, {})
+    expect(container.textContent).toContain("0 cached input tokens recorded (reported on 1 of 1 request)")
+    expect(container.textContent).toContain("50% of visible text repeated")
+    expect(container.querySelectorAll("tbody td")[1].textContent).toBe("0")
+  })
+
   it("mounts a root, a transcript and a composer", () => {
     const { element, cleanup } = mount(fakeHandle())
     expect(element.querySelector(".patchwork-agent")).toBeTruthy()

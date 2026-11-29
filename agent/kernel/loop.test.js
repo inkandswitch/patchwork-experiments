@@ -87,6 +87,23 @@ describe("a plain text turn", () => {
     expect(request.messages[0]).toEqual({ role: "user", content: [{ type: "text", text: "hello" }] })
   })
 
+  it("records usage and repeated tool text without sending the measurements to the model", async () => {
+    const store = session({ turns: [makeTurn("user", [textBlock("hello")])] })
+    const provider = makeMock([
+      [{ type: "call", id: "a", name: "doc_read", input: {} }, { type: "usage", in: 50, out: 5 }],
+      [{ type: "call", id: "b", name: "doc_read", input: {} }, { type: "usage", in: 80, out: 7, cached: 0 }],
+      [{ type: "text", delta: "done" }, { type: "usage", in: 90, out: 1, cached: 40 }],
+    ])
+    await run({ store, provider, toolset: fakeToolset([readTool(async () => "a tool result")]), runnerUrl: "a" })
+    const receipts = store.doc().turns.filter(t => t.role === "assistant").map(t => t.usage)
+    expect(receipts[0]).toMatchObject({ cached: null, text: { chars: 5 } })
+    expect(receipts[0].text.repeated).toBeUndefined()
+    expect(receipts[1]).toMatchObject({ cached: 0, text: { repeated: 5, repeatedResults: 0 } })
+    expect(receipts[2].text.repeatedResults).toBe("a tool result".length)
+    expect(store.doc().usage).toMatchObject({ in: 220, out: 13, cached: 40, cacheReports: 2 })
+    expect(JSON.stringify(provider.requests.at(-1).messages)).not.toContain("repeatedResults")
+  })
+
   it("creates no empty text block when the model only calls a tool", async () => {
     const store = session({ turns: [makeTurn("user", [textBlock("read it")])] })
     const provider = makeMock([

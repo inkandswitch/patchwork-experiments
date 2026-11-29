@@ -280,6 +280,20 @@
 }
 
 /* Collapsed reasoning: a duration, not a wall of text. */
+.patchwork-agent .agent-usage {
+  font-size: 0.875em;
+  color: var(--agent-muted);
+}
+.patchwork-agent .agent-usage > summary { cursor: pointer; }
+.patchwork-agent .agent-usage > div { overflow-x: auto; }
+.patchwork-agent .agent-usage-analysis { white-space: pre-line; }
+.patchwork-agent .agent-usage table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.patchwork-agent .agent-usage caption { text-align: start; }
+.patchwork-agent .agent-usage th, .patchwork-agent .agent-usage td {
+  padding: 0.2em 0.6em;
+  text-align: end;
+}
+
 .patchwork-agent .agent-reasoning {
   font-size: 0.78rem;
   color: var(--agent-muted);

@@ -344,7 +344,7 @@ export async function* decodeStream(chunks) {
       type: "usage",
       in: usage.prompt_tokens ?? 0,
       out: usage.completion_tokens ?? 0,
-      cached: usage.prompt_tokens_details?.cached_tokens ?? 0,
+      cached: usage.prompt_tokens_details?.cached_tokens ?? null,
       cacheWrite: usage.prompt_tokens_details?.cache_write_tokens ?? 0,
       reasoning: usage.completion_tokens_details?.reasoning_tokens ?? 0,
       // What the request actually cost, in dollars (OpenRouter credits),
