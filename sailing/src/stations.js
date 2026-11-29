@@ -66,7 +66,7 @@ import { ANCHOR, BOARD, HALYARD, HELM, MAINSHEET, RODE, SAIL, STATION, TILLER, W
 import { heldEitherSide, trimOf } from "./trim.js";
 import { apply, invert } from "./frames.js";
 import { bodyOf, rigContractOf } from "./body.js";
-import { LEANING_DROP, LEAN_RATE, OVERBOARD, RIGHTED_UP, RUDDER_TRAVEL, SEATED_EYE, SEAT_FORWARD, STANDING_EYE, boardFooting, crossed, dinghyOf, hikeOf, hikeStep, knockedDown, seatOn, seatedEye, sideOf } from "./dinghy.js";
+import { KNOCKED_UP, LEANING_DROP, LEAN_RATE, OVERBOARD, RIGHTED_UP, RUDDER_TRAVEL, SETTLED_ROLL, SEATED_EYE, SEAT_FORWARD, STANDING_EYE, boardFooting, climbsIn, crossed, dinghyOf, hikeOf, hikeStep, knockedDown, seatOn, seatedEye, sideOf } from "./dinghy.js";
 
 /** jibState's trim, written in place each frame (no allocation). */
 const JIB_TRIM = {};
@@ -818,7 +818,12 @@ export function stationCommands(api, ctx) {
     return [p[0], (Number.isFinite(h) ? h : p[1]) + 0.3, p[2]];
   }
 
-  function takeHelm(id) {
+  /**
+   * Take the helm (or a dinghy's tiller). `inboard`: having just climbed in
+   * from the water, a dinghy's sailor sits in, in the middle of her cockpit
+   * (dinghy.js), not where her crew were.
+   */
+  function takeHelm(id, { inboard = false } = {}) {
     let lost = false;
     let leave = null;
     const release = claiming.claim(id, STATION, {
@@ -835,10 +840,11 @@ export function stationCommands(api, ctx) {
     const tiller = !!traitOf(sc0, id, TILLER);
     const d = tiller ? dinghyOf(rigContractOf(api, ship)) : null;
     const travel = d?.travel ?? RUDDER_TRAVEL;
-    // where they sit (the physics' crew: −1..1 of the arm, + starboard): where her crew are now (her published
-    // read), so taking her over changes nothing, else on the windward side deck; where the eye has got to; along her
+    // where they sit (the physics' crew: −1..1 of the arm, + starboard): climbed in, in the middle; else where her
+    // crew are now (her published read), so taking her over changes nothing, else on the windward side deck; the
+    // side they'll hike out on (windward, sitting in); where the eye has got to; along her
     const read0 = ship ? ctx.sim.read(ship) : null;
-    const now = Number(read0?.crew);
+    const now = inboard ? 0 : Number(read0?.crew);
     let side = sideOf(Number.isFinite(now) ? now : 0, (read0?.apparentWind?.angle ?? 1) >= 0 ? 1 : -1);
     let crew = d ? (Number.isFinite(now) ? Math.max(-1, Math.min(1, now)) : seatOn(d, side)) : 0;
     let eyeAt = crew;
@@ -882,7 +888,7 @@ export function stationCommands(api, ctx) {
         }
         if (d && ev.code === "Space") {
           if (!ev.repeat) {
-            crew = crossed(d, crew);
+            crew = crossed(d, crew, side);
             side = sideOf(crew, side);
             say();
           }
@@ -984,6 +990,9 @@ export function stationCommands(api, ctx) {
     const side = sideOf(at?.[0] ?? 0);
     const boardZ = inBody(ship, originOf(id))?.[2] ?? 0;
     let lean = 0;
+    // how long she's lain settled (s, world time; dinghy.js climbsIn)
+    let calm = 0;
+    let calmT = null;
     const held = new Set();
     const leanSteps = worldSteps(() => clock.t());
     let closed = false;
@@ -1049,14 +1058,18 @@ export function stationCommands(api, ctx) {
             say();
           }
         }
-        // she's up: scramble back in, to the tiller if it's free, else into the water beside her
+        // she's up and settled (dinghy.js climbsIn): climb in, to the tiller if it's free, else into the water beside her
         const up = mastUpOf(ship);
-        if (up != null && up >= RIGHTED_UP) {
+        const roll = Number(ctx.sim.read(ship)?.roll);
+        const now = clock.t();
+        calm = up != null && Number.isFinite(roll) && Math.abs(roll) < SETTLED_ROLL && up > KNOCKED_UP ? calm + Math.max(0, now - (calmT ?? now)) : 0;
+        calmT = now;
+        if (up != null && Number.isFinite(roll) && climbsIn(up, roll, calm)) {
           const helmId = ctx.sim.stationsOf(ship)?.helm;
           const e = eye();
           if (helmId && !someoneElse(helmId)) {
             leave?.();
-            takeHelm(helmId);
+            takeHelm(helmId, { inboard: true });
           } else leave?.(e);
         }
       },
@@ -1064,7 +1077,12 @@ export function stationCommands(api, ctx) {
       // turn to her: the board's root
       look: () => originOf(id),
       left: close,
-      hint: () => `W / S lean back / come in · F let go · ${mastUpOf(ship) < -Math.SQRT1_2 ? `on the ${sideName(side)} gunwale` : "on the board"}, leaning ${Math.round(lean * 100)}%`,
+      hint: () => {
+        const up = mastUpOf(ship);
+        // she's up but still swinging: they hang on in the water till she settles, then climb in
+        if (up != null && up >= RIGHTED_UP) return "she's up: hold on till she settles, then climb in · F let go";
+        return `W / S lean back / come in · F let go · ${up < -Math.SQRT1_2 ? `on the ${sideName(side)} gunwale` : "on the board"}, leaning ${Math.round(lean * 100)}%`;
+      },
     });
     if (lost) leave?.();
   }

@@ -9,9 +9,11 @@
 // −1..1 of the contract crew's arm, + starboard. They sit on the side deck
 // (`seat`: her half-beam over the arm), hike out to 1 or sit in toward the
 // centreline, at HIKE_RATE; crossing puts them on the other side deck, and
-// the physics carries their weight across at its own CREW_RATE.
+// the physics carries their weight across at its own CREW_RATE. Climbing in
+// (from her board, or over her side from the water), they come in low, in
+// the middle of her cockpit (crew 0), and hike out from there.
 
-import { TURTLE_UP, rightingFooting } from "./physics.js";
+import { SAILOR_HIKED, SAILOR_LEANING, SAILOR_SEATED, SAILOR_STANDING, TURTLE_UP, rightingFooting } from "./physics.js";
 import { toBody } from "./rig-contract.js";
 
 const DEG = Math.PI / 180;
@@ -19,24 +21,28 @@ const DEG = Math.PI / 180;
 export const RUDDER_TRAVEL = 35 * DEG;
 /** How fast a sailor hikes out or sits in (of the arm, per second). */
 export const HIKE_RATE = 0.8;
-/** How high a sailor's eye is over the side deck, sitting on it (m). */
-export const SEATED_EYE = 0.8;
-/** How much lower it is, hiked right out (leaning back over the water, m), and how much further out than their weight (m). */
-export const HIKED_DROP = 0.45;
+/** How high a sailor's eye is over the side deck, sitting on it (m): the top of them (physics.js SAILOR_SEATED). */
+export const SEATED_EYE = SAILOR_SEATED;
+/** How much lower it is, hiked right out (leaning back over the water, m; SAILOR_HIKED), and how much further out than their weight (m). */
+export const HIKED_DROP = SAILOR_HIKED;
 export const HIKED_OUT = 0.15;
 /** How far forward of the tiller's stock a sailor sits (m): within reach of the extension. */
 export const SEAT_FORWARD = 0.7;
 /** Past this heel either way the sailor at the tiller goes over the side (rad). */
 export const OVERBOARD = 65 * DEG;
-/** Under this heel (cos: her mast this far up) she's righted: the sailor on the board scrambles back in. */
+/** Under this heel (cos: her mast this far up) she's righted: the sailor on the board climbs back in, once she's settled. */
 export const RIGHTED_UP = Math.cos(25 * DEG);
+/** She's settled when she's rolling slower than this (rad/s): a sailor doesn't climb into a boat still swinging. */
+export const SETTLED_ROLL = 15 * DEG;
+/** Settled short of righted but not knocked down (lying over on her other side, held there by her sail) this long (s), they climb in anyway. */
+export const SETTLED_WAIT = 2;
 /** Knocked down (cos: her mast no higher than this): the board can be climbed onto. */
 export const KNOCKED_UP = Math.cos(50 * DEG);
 /** How fast a sailor on the board leans back or comes in (per second). */
 export const LEAN_RATE = 0.6;
-/** How high a righting sailor's eye is over their footing, leaning back right out less (m). */
-export const STANDING_EYE = 1.5;
-export const LEANING_DROP = 0.7;
+/** How high a righting sailor's eye is over their footing, leaning back right out less (m): the top of them (physics.js SAILOR_STANDING, SAILOR_LEANING). */
+export const STANDING_EYE = SAILOR_STANDING;
+export const LEANING_DROP = SAILOR_LEANING;
 
 /**
  * A dinghy's sailor, from her rig contract (patchwork-rig v1 `extras.rig`),
@@ -66,8 +72,8 @@ export const sideOf = (crew, side = 1) => (crew < 0 ? -1 : crew > 0 ? 1 : side <
 /** Sitting on her side deck on `side`. */
 export const seatOn = (d, side) => sideOf(side) * d.seat;
 
-/** Across her: the other side deck from where they are (or are going). */
-export const crossed = (d, crew) => -sideOf(crew) * d.seat;
+/** Across her: the other side deck from where they are (or are going); from the middle, from `side`, the one they'd hike out on. */
+export const crossed = (d, crew, side = 1) => -sideOf(crew, side) * d.seat;
 
 /** Hiking out (`dir` +1) or sitting in (−1) for `dt` seconds, on the side they're on: never past the centreline or their arm. */
 export function hikeStep(crew, dir, dt, side = 1) {
@@ -96,6 +102,15 @@ export function seatedEye(d, crew, z) {
 export function boardFooting(d, lean, side, up) {
   return rightingFooting({ rootY: d.rootY, halfBeam: d.halfBeam, deckY: d.deckY }, lean, side, up);
 }
+
+/**
+ * Does the sailor on her board climb in? Once she's righted and settled
+ * (`up` cos of her heel, `roll` her roll rate, rad/s); or after she's lain
+ * settled, not knocked down, for SETTLED_WAIT (`calm`: how long, s). Climbing
+ * into her while she still swings, their weight going from the water to her
+ * cockpit, would carry her straight over the other way.
+ */
+export const climbsIn = (up, roll, calm) => Math.abs(roll) < SETTLED_ROLL && (up >= RIGHTED_UP || (up > KNOCKED_UP && calm >= SETTLED_WAIT));
 
 /** Is she knocked down far enough to climb onto her board (or turned turtle)? */
 export const knockedDown = (up) => up <= KNOCKED_UP;

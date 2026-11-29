@@ -198,7 +198,7 @@ describe("the Ship at anchor template", () => {
 });
 
 describe("the Laser at sea template", () => {
-  it("lays out the Laser under way on a reach in her breeze, her Sea's box covering her start and the landmarks, and a home view off her quarter, at her size", async () => {
+  it("lays out the Laser under way on a reach in her breeze, her main down (nobody's in her), her Sea's box covering her start and the landmarks, and a home view off her quarter, at her size", async () => {
     const { laserAtSea } = await import("./template.js");
     const { LASER_AIR, LASER_QUARTER } = await import("./layout.js");
     const { LASER } = await import("./laser.js");
@@ -215,7 +215,7 @@ describe("the Laser at sea template", () => {
     expect(yaw).toBeCloseTo(headTo(LASER_AIR.from) + REACH);
     const bow = turn([0, 0, -1], yaw);
     near(hull.traits["sailing.ship"].motion.velocity, bow.map((v) => v * WAY));
-    expect(own(by("Mast and sail").traits)).toEqual({ "sailing.sail": { raised: 1, sheet: 0.5 } });
+    expect(own(by("Mast and sail").traits)).toEqual({ "sailing.sail": { raised: 0, sheet: 0.5 } });
     expect(own(by("Tiller").traits)).toEqual({ "sailing.tiller": { angle: 0 } });
     expect(own(by("Centreboard").traits)).toEqual({ "sailing.board": {} });
     // her parts and the landmarks, nothing of the sloop's

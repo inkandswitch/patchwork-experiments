@@ -209,7 +209,7 @@ export const plugins = [
     id: "laser-at-sea",
     name: "Laser at sea",
     icon: "Sailboat",
-    description: "A Laser dinghy under way on a reach in a 10-knot breeze, ready for one sailor",
+    description: "A Laser dinghy in a 10-knot breeze, her sail down, ready for one sailor",
     async load() {
       return (await import("./template.js")).laserAtSea;
     },

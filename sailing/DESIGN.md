@@ -44,7 +44,7 @@ modules share.
 | `glb.js`, `ship.js` | yes | A procedural sloop as GLB bytes: hull, deck, mast, boom and sail, wheel, capstan, ladder, companionway and its hatch; the hull's connectors (`STAND`), the sail's size (`extras.sail`); the mesh builders (`Shape`, `prim`, `rod`, `foil`, …) laser.js draws with too |
 | `laser.js`, `laser-rig.js` | yes | The Laser (ILCA 7) as GLB bytes, drawn in her body frame from her rig contract ("The Laser", below): her hull (the contract's canoe body up to her sheer, a flat deck, her cockpit's footwell, the daggerboard trunk's slot), her rig (mast, boom and main, one piece swinging about the mast), her tiller (the rudder blade on it, turning about the stock) and her centreboard; `laserContract()`, naval's Laser fixture (`laser-rig.js`, a runtime copy of all of it but `predicted`) in her frame, naming her hull's family |
 | `parts.js` | yes but for files | The parts bin's parts (scene:part): the sloop whole, mast and sail, wheel, windlass and anchor, ladder, mainsheet, jib winches, companionway, the Laser whole, tiller, centreboard, buoys, islet; squared to the ship they're put on (`placement`), one GLB doc per kind per scene (`ctx.file`) |
-| `layout.js`, `template.js` | no | The "Ship at sea" template: the weather and a Sea (a water object with a sea on it, first in the order: `bringSea`; its `clip` the box of her layout, `seaClip`: her swing circle or start and the landmarks, 10 m to spare, centred and turned with the layout, so in a world with no open water she floats on a block of her own sea: water/WATER.md, "Clipped open water"), the Sloop part with her way on (`sailing.ship.motion`) on a beam reach, landmarks. "Ship at anchor" (`layOutShip(ctx, { anchored: true })`): head to wind, still, sail down and anchor down (`AT_ANCHOR`), off the islet (`ANCHORAGE`), in a moderate breeze (`ANCHORAGE_AIR`, 6.5 m/s). At anchor her jib is rolled away (`furl: 1`); B at the helm unrolls it backed to leave ("Leaving the anchor"). "Laser at sea" (`layOutShip(ctx, { boat: "laser" })`): the Laser part under way on the same reach past the same landmarks in a breeze she sails flat in with her sailor hiking (`LASER_AIR`, 5 m/s), seen from her quarter at her size (`LASER_QUARTER`) |
+| `layout.js`, `template.js` | no | The "Ship at sea" template: the weather and a Sea (a water object with a sea on it, first in the order: `bringSea`; its `clip` the box of her layout, `seaClip`: her swing circle or start and the landmarks, 10 m to spare, centred and turned with the layout, so in a world with no open water she floats on a block of her own sea: water/WATER.md, "Clipped open water"), the Sloop part with her way on (`sailing.ship.motion`) on a beam reach, landmarks. "Ship at anchor" (`layOutShip(ctx, { anchored: true })`): head to wind, still, sail down and anchor down (`AT_ANCHOR`), off the islet (`ANCHORAGE`), in a moderate breeze (`ANCHORAGE_AIR`, 6.5 m/s). At anchor her jib is rolled away (`furl: 1`); B at the helm unrolls it backed to leave ("Leaving the anchor"). "Laser at sea" (`layOutShip(ctx, { boat: "laser" })`): the Laser part under way on the same reach past the same landmarks in a breeze she sails flat in with her sailor hiking (`LASER_AIR`, 5 m/s), her main down (`EMPTY_DINGHY`: nobody's in her), seen from her quarter at her size (`LASER_QUARTER`) |
 | `rig-contract.js` | yes | The rig aid's contract (`extras.rig`, patchwork-rig v1) in her body frame: whether this ship takes it (`contractOn`: a contract naming the hull family it describes only on that family), its frame (`rigFrame`), the whole contract converted (`bodyRig`, with her drawn hull when it's the one the rig was designed on), the spec parts it fills (`rigSpecParts`), §3.13's elements in her body frame (`windageInBody`: a contract's, and the plain path's), the hull it was designed on checked (`checkSource`) |
 | `stock-rig.js`, `stock-rig-12m.js` | yes | The stock sloop's own contract (`stockContract(rigDrawing())`, on her `rig@4` GLB): the 12 m fixture's hull, its windage element, foils, resistance, sail model and loading (`stock-rig-12m.js`, a runtime copy of those parts), with her rig and its windage computed from where ship.js draws it by the specification's rules (`stockMain`, `stockJib`, `leadAt`, `lumpedSailOf`, `rollUp`, `windageOf`, `rm30Of`). See "Trim feedback" |
 | `windage.js` | yes | §3.13's windage elements and §6.1's force on one (`hullElement`, `rigElements`, `planOf`, `contractElement`, `elementForce`, the one force law physics.js flies): naval's `naval/windage.js` rules, copied (its header says what differs) |
@@ -57,7 +57,7 @@ modules share.
 | `sim.js` | stage side thin | ctx.sim: the ships as a process of the doc's clock (`start`, `step`, `save`, `stop`), physics per ship, the holds, the stations' values (pure helpers exported and tested) |
 | `looks.js` | stage side thin | What each view dresses for itself: floats bobbing (pure `floatPose`); on a rig with `extras.sail.cloth`, the sails' cloth, battens, bunt and roll, the mainsheet and jib sheets, the telltales, the masthead vane and the burgee, all from trim.js and cloth.js, written into buffers made once; a rig without cloth lowered, bellied to leeward and flat while it luffs (pure `fullness`) |
 | `cloth.js` | yes | A sail's cloth grid as a function of its look (`clothVertices`: belly, flog, σ, reef, furl, flat, flutter), its normals, battens and outline; ship.js draws the GLB's `Sail` and `Jib` with it at `NEUTRAL` |
-| `dinghy.js` | yes | A dinghy's sailor from her contract (`dinghyOf`: the crew's arm, the side deck as a fraction of it, her deck, her board's root, the rudder's travel): sitting out at the tiller (`seatOn`, `hikeStep`, `crossed`, `hikeOf`, `seatedEye`), going over the side (`overboard`), and righting her (`knockedDown`, `boardFooting`, the physics' `rightingFooting`). See "A dinghy's sailor" |
+| `dinghy.js` | yes | A dinghy's sailor from her contract (`dinghyOf`: the crew's arm, the side deck as a fraction of it, her deck, her board's root, the rudder's travel): sitting out at the tiller (`seatOn`, `hikeStep`, `crossed`, `hikeOf`, `seatedEye`), going over the side (`overboard`), and righting her (`knockedDown`, `boardFooting`, the physics' `rightingFooting`) and climbing back in (`climbsIn`). See "A dinghy's sailor" |
 | `crew.js` | stage side thin | ctx.crew: coming aboard (`api.body.enter("walk", hull)`: walking her deck is walk's) and the `station` body, pushed over walk, its eye walk's walker's at the station's stand spot (walk's `stand` contribution); what the viewer is doing (`viewerOf`: the top body, its declared keys, walk's `avatar`); the orbit following her before anyone is aboard |
 | `stations.js` | mostly | The verbs for the use prompt: the helm (with the sheet led aft to it), the sail and sheet (at the rig or the mast), the windlass (pure held-verb sessions, each moving by the world time it's held, in whole steps of the world's grid: `worldSteps`, "Determinism") |
 | `hud.js` | model pure | Crosshair, the sailing panel (speed over the ground, heading, a dial with the apparent and true wind, a row per sail on a contract ship (`sailRow`, from trim.js) or one Sail row, anchor), the hint line, and what to do head to wind before she's in irons (`luffing`) and once she is (`inIrons`) (`hudModel`). It only reads: (S1) it never holds a button; the way in is stations.js's `aboard` command (Enter, and `show: ["world"]`, so a *Come aboard* button on the stage's bar of tools in every body: scene HISTORY.md, TOOLS Decisions 10); (S2) that command applies exactly before you're aboard (the null target, not playing); (S3) the HUD shows where her doc is the world or while you're aboard. Before you're aboard the HUD is the dial alone and says nothing: what a click on her does is the base's (Look's comes aboard, Edit's selects, a seat's is the game's), which a package may not ask; its sheet's one `pointer-events` is the root's `none`, so no node of it takes a press in any state (`hud.test.js`; Decisions (N11) 1); aboard, the walking hint is the keys the top body declares (`keysHint`: walk's own) |
@@ -2270,7 +2270,8 @@ a scene:part in index.js under "Sailing":
   (`view.start`: a home view only, so Look).
   At anchor, her stations' settings are set over the parts' own
   (`sloopObjects(..., { settings })`): the sail lowered, the anchor down.
-  "Laser at sea" is the Laser part's objects with her way on, the same
+  "Laser at sea" is the Laser part's objects with her way on and her main
+  down (`laserObjects(..., { settings: EMPTY_DINGHY })`), the same
   landmarks and a home view off her quarter brought in to her size.
 
 ### The Laser
@@ -2627,7 +2628,11 @@ value, −1..1 of the arm, + starboard, sent as the tiller's live input
 (`crew`, beside `angle`; never written to the doc). Taking it, they start
 where her crew are (her published read carries `crew`), so taking her over
 changes nothing; with no read yet, on the windward side deck (`seat`: her
-half-beam over the arm, the Laser's 0.62). They face forward (the station's
+half-beam over the arm, the Laser's 0.62). Climbing in from the water (off
+her board, or over her side by it), they come in low, in the middle of her
+cockpit (crew 0), and hike out to windward from there: landing on her side
+deck, 80 kg out on a boat that's barely moving would roll her straight over
+to windward. They face forward (the station's
 `look`: a point 4 m ahead of the seat). W hikes out and
 S sits in on the side they're on, at HIKE_RATE (0.8 of the arm a second),
 from the centreline to the whole arm; Space crosses to the other side deck.
@@ -2636,15 +2641,23 @@ a cross takes about 1.2 s), and their eye follows at the same pace: over
 their weight, SEATED_EYE (0.8 m) above the deck, leaning out HIKED_OUT
 further and HIKED_DROP lower hiked right out (`seatedEye`), SEAT_FORWARD
 (0.7 m) forward of the stock. Q / E trim the main and hold R hoists, as at
-a wheel. With nobody at the tiller, the physics places the crew itself, as
-it always has (the user's call, 2026-11-28): a dinghy sailing on her own
-keeps her feet.
+a wheel. With nobody in her (nobody at her tiller or on her board: sim.js
+`controlsOf` says `aboard: false` for a ship with a board), she's empty: the
+physics takes her crew out where her cgM has them (`crewEmpty`), their
+weight (an upward force there), their mass from what moves and their
+inertia from hers. She still turns about the centre of gravity she has with
+them, so her statics are right and her swing is close. Empty with her main
+up, nobody sits her out: on a reach in 5 m/s she rounds up and wallows to
+50°, so Laser at sea starts with it down (layout.js `EMPTY_DINGHY`). While
+she's empty the physics' crew goes to the middle, so whoever takes her
+tiller sits in, and hikes out from there. Any other ship's crew, with nobody
+at her helm, the physics places itself.
 
 **Going over.** Past OVERBOARD (65°) of heel, the sailor at the tiller goes
 over the side: the station is left with an exit (crew.js `leave(exit)`),
 the eye at the water's surface beside her bottom by her board, and walk
 resumes them there, swimming (walk/DESIGN.md, P1), abreast of her board
-and within reach of it. The physics' crew is the wind's again. From the
+and within reach of it. She's empty again: a swimmer isn't in her. From the
 water the helm isn't offered: you climb aboard first.
 
 **Her rig in the water.** What holds a capsized dinghy on her side for a
@@ -2657,6 +2670,26 @@ stiffer than the 120 Hz step: each piece's drag is capped at its share of
 what stops it in one substep (her rigid, at her least inertia), so the
 explicit step can't overshoot. Left alone on her side, the Laser lies there
 a few seconds and then turns turtle.
+
+**A sailor's body.** The crew is half a Laser's weight, so where they are
+changes more than her heel. Her inertia: the contract's gyradii have the
+crew on her centreline at their station, and moving them out by (ox, oy)
+adds their own term about her old centre less the whole's about her new
+one, which has moved crew/whole of the way (`movedInertia`: exact for point
+masses; the products of inertia left out, as hers are); a sailor out on her
+board doubles her roll inertia. And the water: a person is about as dense
+as water, so what of them is under the surface weighs nothing. Their body
+stands upright in the world from their feet (on the board or a gunwale, or
+the side deck under them at the tiller) to their head: SAILOR_STANDING
+(1.5 m) tall standing, SAILOR_LEANING less leaning right back; SAILOR_SEATED
+(0.8 m) sitting, SAILOR_HIKED less hiked right out; dinghy.js puts their eye
+at the top. The bottom `under` of that is buoyed up, and dragged (a bluff
+body, SAILOR_CDA 0.5 m², capped per substep as the rig's pieces are), at
+its middle: `under` of the way from their feet to their weight, so all
+under they weigh nothing wherever they stand. Righting her, that is what
+stops her coming straight over the top: as she comes up the board goes
+down and the sailor on it into the water, their pull fades and their drag
+slows her.
 
 **Righting her.** From the water, with her knocked down (her mast no
 higher than 50° from flat: `knockedDown`), F at her board climbs onto it
@@ -2672,8 +2705,14 @@ offset: how high above their footing they stand changes nothing. Their eye
 stands over their weight, never under the water's surface (ABOVE_WATER),
 and moves to a new footing at EYE_SPEED (2 m/s) of world time: they climb,
 they don't jump. Once her
-mast is within 25° of upright (RIGHTED_UP) they scramble back in to the
-tiller if it's free, else into the water beside her; F lets go. A dinghy
+mast is within 25° of upright (RIGHTED_UP) and she's settled, rolling
+slower than SETTLED_ROLL (15°/s, her published `roll`), they climb in, to
+the tiller if it's free (into the middle of her cockpit), else into the
+water beside her; while she still swings the hint says to hold on.
+Climbing into a boat still swinging, their weight going from the water to
+her cockpit, carries her straight over the other way. Lying settled on her
+other side short of that but not knocked down (held there by her sail) for
+SETTLED_WAIT (2 s), they climb in anyway (`climbsIn`). F lets go. A dinghy
 has no ladder, so with her upright the board is also the way aboard from
 the water ("Climb aboard": straight to her tiller), and the swimming hint
 names it.
@@ -2687,8 +2726,16 @@ one resists the roll; left alone she lies on her side and then turns
 turtle; righted from her side within 5 s, from turtle from either gunwale,
 and from 150° on either side without leaving finite numbers; the seat, the
 hike, the cross and the eye on either side; the tiller's turn; going over
-past 65°; the board offered only from the water with her down; righted, back
-to the tiller.
+past 65°; the board offered only from the water with her down; righted and
+settled, back to the tiller in the middle of her cockpit, never while she
+swings, and after SETTLED_WAIT lying settled short of righted (`climbsIn`'s
+cases); dry, a sailor's moment exactly their weight at their offset, all
+under the water the same wherever they stand, and their drag against her
+roll; `movedInertia` against the sum over point masses. End to end
+(`righting.slow.test.js`): from her side and from turtle, in 3 and 5 m/s from
+every 45°, leaning back fully or a little, climbing in by `climbsIn` and
+reacting in half a second or a second, she stays up (in 8 m/s a sailor
+who takes a second to hike still sometimes goes straight back over).
 
 ## Walking: walk's, on her deck
 

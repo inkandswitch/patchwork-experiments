@@ -72,6 +72,38 @@ const CREW_LEAD = 0.3;
 // horizontal offset: how high above their footing they stand changes nothing.
 export const BOARD_STAND = 0.25;
 export const BOARD_LEAN = 0.9;
+
+// A sailor's body, for how much of them is in the water (a person is about
+// as dense as water: what is under weighs nothing, and drags): upright in
+// the world, from their footing to their head. Standing (righting her),
+// SAILOR_STANDING tall, SAILOR_LEANING less leaning right back; sitting on
+// her side deck (at the tiller), SAILOR_SEATED, SAILOR_HIKED less hiked
+// right out. dinghy.js puts their eye at the top.
+export const SAILOR_STANDING = 1.5;
+export const SAILOR_LEANING = 0.7;
+export const SAILOR_SEATED = 0.8;
+export const SAILOR_HIKED = 0.45;
+/**
+ * What moving a mass `mass` of a body of mass `M` by (ox, oy) (body x, y)
+ * from `c0` (body, from the whole's centre of gravity) adds to the whole's
+ * moments of inertia about its centre of gravity, body axes [pitch (x), yaw
+ * (y), roll (z)], into `out`: its own term about the old centre,
+ * mass·(|c₁⊥|² − |c₀⊥|²), less the whole's about the new one, which has moved
+ * mass/M of the way: M·|s⊥|², s = mass·o/M. (The products of inertia it adds
+ * are left out, as the diagonal inertia leaves out hers.)
+ */
+export function movedInertia(M, mass, c0, ox, oy, out = [0, 0, 0]) {
+  const x0 = c0[0], y0 = c0[1];
+  const x1 = x0 + ox, y1 = y0 + oy;
+  const sx = (mass * ox) / M, sy = (mass * oy) / M;
+  out[0] = mass * (y1 * y1 - y0 * y0) - M * sy * sy;
+  out[1] = mass * (x1 * x1 - x0 * x0) - M * sx * sx;
+  out[2] = mass * (x1 * x1 - x0 * x0 + y1 * y1 - y0 * y0) - M * (sx * sx + sy * sy);
+  return out;
+}
+
+/** A sailor's drag in the water (Cd·A, m²): a person, bluff whichever way they're pulled through it. */
+const SAILOR_CDA = 0.5;
 /** The rudder's full travel for a spec (rad): her contract's rudder's, else RUDDER_MAX. As createShip steers by it. */
 export const rudderTravel = (spec) => (spec?.rig && Number.isFinite(spec?.rudder?.maxDeg) ? spec.rudder.maxDeg * DEG : RUDDER_MAX);
 
@@ -113,7 +145,7 @@ const WET_MAST = 6;
 const CD_PLATE = 1.2;
 const CD_SPAR = 1.0;
 const WET_BAND = 3;
-const WET_N = WET_MAST + WET_SAIL * WET_SAIL;
+const WET_N = WET_MAST + WET_SAIL * WET_SAIL + 1; // and a sailor in the water (forces: the crew)
 /** The appendage kinds a sailor can stand on to right her (the contract's §3.5 kinds). */
 const BOARDS = new Set(["centreboard", "daggerboard"]);
 // A rig contract's headsails (spec.rig.sails) swing on their sheets as the
@@ -363,9 +395,20 @@ export function createShip(input) {
     ? { rootY: Math.max(keelA.cornersM.rootLE[1], keelA.cornersM.rootTE?.[1] ?? -Infinity), span: keelA.spanM }
     : null;
   const crewY = Number.isFinite(rig?.crew?.stations?.[0]?.atM?.[1]) ? rig.crew.stations[0].atM[1] : spec.freeboard;
+  // her side deck's height (body y): where a crew sits, and a righting sailor's gunwale
+  const crewDeckY = Number.isFinite(rig?.hull?.stemheadM?.[1]) ? Math.min(rig.hull.stemheadM[1], rig.hull.sternM?.[1] ?? Infinity) : spec.freeboard;
   // what a righting sailor stands on: her board's root, her gunwales (rightingFooting)
-  const footing = boardOf ? { rootY: boardOf.rootY, halfBeam: spec.beam / 2, deckY: Number.isFinite(rig?.hull?.stemheadM?.[1]) ? Math.min(rig.hull.stemheadM[1], rig.hull.sternM?.[1] ?? Infinity) : spec.freeboard } : null;
+  const footing = boardOf ? { rootY: boardOf.rootY, halfBeam: spec.beam / 2, deckY: crewDeckY } : null;
   const crewO = [0, 0];
+  const crewF = [0, 0];
+  // where cgM has the crew, from her centre of gravity (body: on the centreline at their station), and their mass
+  const crewC = crew ? [0, crewY - CG[1], (Number.isFinite(rig.crew.stations?.[0]?.atM?.[2]) ? rig.crew.stations[0].atM[2] : CG[2]) - CG[2]] : null;
+  const crewM = crew ? rig.crew.massKg : 0;
+  // what the crew's moving adds to her inertia about her centre of gravity (body axes [pitch, yaw, roll]; crewInertia)
+  const crewI = [0, 0, 0];
+  // how far hiked out a crew position is: 0 on the side deck (or in from it) to 1 at their arm
+  const crewSeat = crew ? Math.min(1, spec.beam / 2 / crew.arm) : 1;
+  const hikeFrac = (c) => (crewSeat >= 1 ? 0 : clamp((Math.abs(c) - crewSeat) / (1 - crewSeat), 0, 1));
 
   // A contract's sails (§6.2–6.3; rig-sails.js), when it states them: each
   // its own foil, with its own area, CE, lift slope and family's
@@ -425,6 +468,10 @@ export function createShip(input) {
   // a contract's crew: where they sit, −1..1 of their arm (+ starboard); NaN: not yet known (where the wind puts them)
   let crewAt = NaN;
   let crewGoal = 0;
+  // nobody in her (`controls.aboard` false): the crew's mass that has gone from her (kg; integrate), else 0
+  let crewGone = 0;
+  // how much of her main is out of the water, this substep (mainDry): the air drives only that (riggedSails)
+  let sailDry = 1;
   // what planformForce found: the foil's lift coefficient, and its lift across her (body x, N)
   let foilCl = 0;
   let foilLiftX = 0;
@@ -736,7 +783,7 @@ export function createShip(input) {
       const be = side * from;
       const cl = flat * sCl[i];
       const cd = sCd[i] + (are > 0 ? (cl * CL) / (Math.PI * are) : 0);
-      const q = 0.5 * rs.rho * v2 * area;
+      const q = 0.5 * rs.rho * v2 * area * (rs.sails[i].main ? sailDry : 1);
       const sb = Math.sin(be), cb = Math.cos(be);
       const fx = -side * q * (cl * cb + cd * sb); // the heeling force, to leeward
       const fz = -q * (cl * sb - cd * cb); // the drive, forward (−z)
@@ -832,6 +879,33 @@ export function createShip(input) {
     apply(fx, fy, fz, ax, ay, az);
   }
 
+  /**
+   * How much of her main is out of the water (0..1): wetRig's WET_SAIL²
+   * patches of it, each in the air or under. Lying on the water, a sail is
+   * no sail: the air drives only what's out (riggedSails), as the water
+   * drags what's in (wetRig).
+   */
+  function mainDry(t, water, raised) {
+    if (!(raised > 0) || !(wetFoot > 0)) return 1;
+    const r0 = R[0], r1 = R[1], r2 = R[2], r3 = R[3], r4 = R[4], r5 = R[5], r6 = R[6], r7 = R[7], r8 = R[8];
+    const b = Number.isFinite(boomAt) ? boomAt : 0;
+    const fx = wetFoot * Math.sin(b), fz = wetFoot * Math.cos(b);
+    const lx = wetLuff[0] * raised, ly = wetLuff[1] * raised, lz = wetLuff[2] * raised;
+    // as wetPiece: nothing this high over her centre of gravity is near the water
+    const top = -CG[1] * r4 + WET_BAND;
+    let under = 0;
+    const n = wetUV.length / 2;
+    for (let i = 0; i < wetUV.length; i += 2) {
+      const u = wetUV[i], v = wetUV[i + 1];
+      const bx = wetTack[0] + u * lx + v * fx, by = wetTack[1] + u * ly, bz = wetTack[2] + u * lz + v * fz;
+      const ay = r3 * bx + r4 * by + r5 * bz;
+      if (ay > top) continue;
+      const x = P[0] + r0 * bx + r1 * by + r2 * bz, z = P[2] + r6 * bx + r7 * by + r8 * bz;
+      if (P[1] + ay < water.heightAt(x, z, t)) under++;
+    }
+    return n > 0 ? 1 - under / n : 1;
+  }
+
   /** Her mast and her main (hoisted `raised`, swung to the boom) meeting the water. */
   function wetRig(t, water, raised) {
     // the mast, sealed: WET_MAST lengths of it, each its own spar
@@ -868,6 +942,29 @@ export function createShip(input) {
       wetP[2] = wetTack[2] + u * lz + v * fz;
       wetPiece(t, water, wetP, wetW, true, CD_PLATE * patch, 0, 0);
     }
+  }
+
+  /** The crew moved by (ox, oy) from where cgM has them (body): what that adds to her inertia, into crewI (movedInertia). */
+  function crewInertia(ox, oy) {
+    movedInertia(m, crewM, crewC, ox, oy, crewI);
+  }
+
+  /**
+   * Nobody in her: her crew taken out of her, from where cgM has them. Their
+   * weight comes off there (an upward force crew.w at crewC), their mass off
+   * what moves (crewGone), and their inertia off hers about her centre of
+   * gravity (−crewM·r⊥² per axis). She still turns about the CG she has
+   * with them (the rest's lies crewM·crewC/(m − crewM) away): her statics
+   * are right, her swing about that point is close.
+   */
+  function crewEmpty() {
+    const r0 = R[0], r1 = R[1], r2 = R[2], r3 = R[3], r4 = R[4], r5 = R[5], r6 = R[6], r7 = R[7], r8 = R[8];
+    const x = crewC[0], y = crewC[1], z = crewC[2];
+    apply(0, crew.w, 0, r0 * x + r1 * y + r2 * z, r3 * x + r4 * y + r5 * z, r6 * x + r7 * y + r8 * z);
+    crewI[0] = -crewM * (y * y + z * z);
+    crewI[1] = -crewM * (x * x + z * z);
+    crewI[2] = -crewM * (x * x + y * y);
+    crewGone = crewM;
   }
 
   /** The sum of forces and torques about the centre of gravity, into F and T. */
@@ -1174,7 +1271,8 @@ export function createShip(input) {
         // a contract's own sails, each in its own air
         diag.awSpeed = Math.hypot(ux, uz);
         diag.awAngle = Math.atan2(-ux, uz);
-        if (crew) crewTo(ux, r3, controls.crew);
+        if (crew) crewTo(ux, r3, controls.aboard === false ? 0 : controls.crew);
+        sailDry = mainDry(t, water, clamp(controls.sail ?? 0, 0, 1));
         riggedSails(t, controls, wind, px, py, pz, vx, vy, vz, w0, w1, w2);
       } else {
       // where the boom would lie if let go (amidships in a flat calm)
@@ -1186,7 +1284,7 @@ export function createShip(input) {
       diag.boom = boom;
       diag.awSpeed = Math.hypot(ux, uz);
       diag.awAngle = Math.atan2(-ux, uz);
-      if (crew) crewTo(ux, r3, controls.crew);
+      if (crew) crewTo(ux, r3, controls.aboard === false ? 0 : controls.crew);
       diag.sailForce = 0;
       const raised = clamp(controls.sail ?? 0, 0, 1);
       if (raised > 0) {
@@ -1213,15 +1311,47 @@ export function createShip(input) {
     // The crew's weight out to windward: a moment, their weight off the
     // centreline by crewAt·arm; or on her centreboard, below her (body −y).
     // A weight w at body offset o from where cgM has it adds (r_z·w, 0, −r_x·w), r = R·o.
-    if (crew) {
-      if (!Number.isFinite(crewAt)) crewAt = crewGoal;
+    // Nobody in her (a dinghy whose sailor is in the water, or not yet aboard): she's
+    // empty, her crew's weight gone from where cgM has them (crewEmpty).
+    crewGone = 0;
+    if (crew && !Number.isFinite(crewAt)) crewAt = crewGoal;
+    if (crew && controls.aboard === false) crewEmpty();
+    else if (crew) {
       const lean = boardOf ? controls.board : NaN;
       // righting her, where they stand (rightingFooting), from where cgM has them (on the centreline at their station's height)
-      if (Number.isFinite(lean)) rightingFooting(footing, lean, controls.boardSide < 0 ? -1 : controls.boardSide > 0 ? 1 : r3 > 0 ? -1 : 1, r4, crewO);
+      const bside = controls.boardSide < 0 ? -1 : controls.boardSide > 0 ? 1 : r3 > 0 ? -1 : 1;
+      if (Number.isFinite(lean)) {
+        rightingFooting(footing, lean, bside, r4, crewO);
+        rightingFooting(footing, 0, bside, r4, crewF); // their feet: leaning back moves their weight, not where they stand
+      }
       const ox = Number.isFinite(lean) ? crewO[0] : crewAt * crew.arm;
       const oy = Number.isFinite(lean) ? crewO[1] - crewY : 0;
       T[0] += (r6 * ox + r7 * oy) * crew.w;
       T[2] -= (r0 * ox + r1 * oy) * crew.w;
+      crewInertia(ox, oy);
+      // their footing (their feet on the board or a gunwale; at the tiller, her side deck under their weight),
+      // from her centre of gravity (body) and in the world, and how tall they are above it
+      const cx = Number.isFinite(lean) ? crewF[0] : crewC[0] + ox, cy = (Number.isFinite(lean) ? crewF[1] : crewDeckY) - CG[1], cz = crewC[2];
+      const tall = Number.isFinite(lean) ? SAILOR_STANDING - SAILOR_LEANING * clamp(lean, 0, 1) : SAILOR_SEATED - SAILOR_HIKED * hikeFrac(crewAt);
+      const fx0 = r0 * cx + r1 * cy + r2 * cz, fy0 = r3 * cx + r4 * cy + r5 * cz, fz0 = r6 * cx + r7 * cy + r8 * cz;
+      // their weight, in the world: their body runs straight from their feet through it to their head, so what
+      // of them is under the surface (the bottom `under` of `tall`) is buoyed up, and dragged, at its middle:
+      // `under` of the way from their feet to their weight (all under, at their weight: they weigh nothing)
+      const gx = r0 * (crewC[0] + ox) + r1 * (crewC[1] + oy) + r2 * cz, gz = r6 * (crewC[0] + ox) + r7 * (crewC[1] + oy) + r8 * cz;
+      const eta = water.heightAt(px + fx0, pz + fz0, t);
+      const under = clamp((eta - (py + fy0)) / tall, 0, 1);
+      const wx = fx0 + under * (gx - fx0), wy = fy0 + (under * tall) / 2, wz = fz0 + under * (gz - fz0);
+      if (under > 0) {
+        // and dragged through it, a bluff body (SAILOR_CDA) whichever way they go, as much as is under:
+        // no more than stops them in a substep, as the rig's pieces (wetPiece)
+        const wv0 = water.velocityAt(px + wx, py + wy, pz + wz, t, wv);
+        const ux = vx + w1 * wz - w2 * wy - wv0[0];
+        const uy = vy + w2 * wx - w0 * wz - wv0[1];
+        const uz = vz + w0 * wy - w1 * wx - wv0[2];
+        const cap = 1 / (WET_N * SUBSTEP * (1 / m + (wx * wx + wy * wy + wz * wz) * wetInvI));
+        const k = -Math.min(0.5 * RHO * SAILOR_CDA * under * Math.hypot(ux, uy, uz), cap);
+        apply(k * ux, k * uy + under * crew.w, k * uz, wx, wy, wz);
+      }
     }
 
     wetRig(t, water, clamp(controls.sail ?? 0, 0, 1));
@@ -1269,9 +1399,9 @@ export function createShip(input) {
   function integrate(h) {
     const r0 = R[0], r1 = R[1], r2 = R[2], r3 = R[3], r4 = R[4], r5 = R[5], r6 = R[6], r7 = R[7], r8 = R[8];
     // linear: in the body frame, where the added mass is diagonal
-    const fx = (r0 * F[0] + r3 * F[1] + r6 * F[2]) / (m * (1 + ADDED_MASS[0] * subRatio));
-    const fy = (r1 * F[0] + r4 * F[1] + r7 * F[2]) / (m * (1 + ADDED_MASS[1] * subRatio));
-    const fz = (r2 * F[0] + r5 * F[1] + r8 * F[2]) / (m * (1 + ADDED_MASS[2] * subRatio));
+    const fx = (r0 * F[0] + r3 * F[1] + r6 * F[2]) / ((m - crewGone) * (1 + ADDED_MASS[0] * subRatio));
+    const fy = (r1 * F[0] + r4 * F[1] + r7 * F[2]) / ((m - crewGone) * (1 + ADDED_MASS[1] * subRatio));
+    const fz = (r2 * F[0] + r5 * F[1] + r8 * F[2]) / ((m - crewGone) * (1 + ADDED_MASS[2] * subRatio));
     V[0] += (r0 * fx + r1 * fy + r2 * fz) * h;
     V[1] += (r3 * fx + r4 * fy + r5 * fz) * h;
     V[2] += (r6 * fx + r7 * fy + r8 * fz) * h;
@@ -1285,11 +1415,11 @@ export function createShip(input) {
     let ox = r0 * W[0] + r3 * W[1] + r6 * W[2];
     let oy = r1 * W[0] + r4 * W[1] + r7 * W[2];
     let oz = r2 * W[0] + r5 * W[1] + r8 * W[2];
-    const lx = I[0] * ox, ly = I[1] * oy, lz = I[2] * oz;
+    const lx = (I[0] + crewI[0]) * ox, ly = (I[1] + crewI[1]) * oy, lz = (I[2] + crewI[2]) * oz;
     const gx = oy * lz - oz * ly, gy = oz * lx - ox * lz, gz = ox * ly - oy * lx;
-    ox += ((tx - gx) / (I[0] * (1 + ADDED_INERTIA[0] * subRatio))) * h;
-    oy += ((ty - gy) / (I[1] * (1 + ADDED_INERTIA[1] * subRatio))) * h;
-    oz += ((tz - gz) / (I[2] * (1 + ADDED_INERTIA[2] * subRatio))) * h;
+    ox += ((tx - gx) / (I[0] * (1 + ADDED_INERTIA[0] * subRatio) + crewI[0])) * h;
+    oy += ((ty - gy) / (I[1] * (1 + ADDED_INERTIA[1] * subRatio) + crewI[1])) * h;
+    oz += ((tz - gz) / (I[2] * (1 + ADDED_INERTIA[2] * subRatio) + crewI[2])) * h;
     const wx = r0 * ox + r1 * oy + r2 * oz;
     const wy = r3 * ox + r4 * oy + r5 * oz;
     const wz = r6 * ox + r7 * oy + r8 * oz;
@@ -1500,6 +1630,8 @@ export function createShip(input) {
         speed,
         heading: Math.atan2(fx, -fz),
         heel: Math.asin(clamp(-sy, -1, 1)),
+        // how fast her heel is changing (rad/s, the heel's sense): her spin about her bow-to-stern axis
+        roll: -(R[2] * W[0] + R[5] * W[1] + R[8] * W[2]),
         pitch: Math.asin(clamp(fy, -1, 1)),
         leeway: Math.hypot(speed, sway) > 0.05 ? Math.atan2(sway, Math.abs(speed)) : 0,
         apparentWind: { speed: diag.awSpeed, angle: diag.awAngle },

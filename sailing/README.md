@@ -73,11 +73,13 @@ built, and the conventions its modules share, are in [DESIGN.md](DESIGN.md).
 ## A Laser
 
 - **From the template.** In an empty scene, pick **Laser at sea**: a Laser
-  (ILCA 7) under way on a reach in a 10-knot breeze (5 m/s) from the
-  north-east, past the same buoys and islet as Ship at sea, people starting
-  off her quarter, close in. Click her (or press Enter) to come aboard: you
-  come aboard where her helmsman stands, in her cockpit forward of the
-  tiller.
+  (ILCA 7) drifting on a reach in a 10-knot breeze (5 m/s) from the
+  north-east, her sail down, past the same buoys and islet as Ship at sea,
+  people starting off her quarter, close in. Click her (or press Enter) to
+  come aboard: you come aboard where her helmsman stands, in her cockpit
+  forward of the tiller. Take the tiller (F) and hold R to raise her sail.
+  Nobody in her, she's empty: with her sail up and nobody to sit her out,
+  she'd go over.
 - **From the parts bin.** Drag **Laser** onto the view and she's on the
   water where you dropped her, rigged, her bow away from you (and the
   scene gets a Sea, a 30 m box of it, and a breeze if it had no open water).
@@ -197,7 +199,7 @@ your body: scene/STAGE.md, "Keys"). Where pointer lock is refused, drag to look.
 | At the windlass | hold F raise the anchor (it says how much chain is out) · F drop it |
 | Looking at the hatch, on the cabin top over the companionway | F slide it open / shut |
 | At a tiller (F), on a dinghy | A / D steer · Q / E haul in / ease out the sheet · hold R raise or lower the sail · W / S hike out / sit in · Space cross the boat · F leave |
-| In the water by a capsized dinghy | F at her centreboard to climb onto it (turned turtle, onto her gunwale) · W / S lean back / come in · F let go. Righted, you're back at the tiller |
+| In the water by a capsized dinghy | F at her centreboard to climb onto it (turned turtle, onto her gunwale) · W / S lean back / come in · F let go. Righted, once she stops swinging, you climb in to the tiller |
 | In the water | WASD swim · F at the ladder to climb aboard |
 
 On a touchscreen nothing locks the pointer: drag to look, and the stage's
@@ -217,9 +219,12 @@ Left to leeward, or hiked out with no wind to hold you, she rolls over. Past
 65° of heel you're in the water by her board. Her mast floats and her sail
 lies on the water, so she rests on her side for a few seconds before she
 turns turtle. Swim to her board and climb onto it (F), or onto her upturned
-gunwale if she's turtled, and lean back (W) until she comes up: you scramble
-back in at the tiller. Fall in with her still upright and her board is
-your way aboard too (F, Climb aboard). With nobody at the tiller her crew sit out by
+gunwale if she's turtled, and lean back (W) until she comes up. You hang on
+in the water till she stops swinging, then climb in, low, into the middle of
+her cockpit with the tiller in your hand: hike out (W) as soon as the sail
+fills, or she'll go straight back over. Fall in with her still upright and
+her board is your way aboard too (F, Climb aboard), into the middle the same
+way. With nobody at the tiller her crew sit out by
 themselves, so a dinghy sailing on her own stays up (DESIGN.md, "A dinghy's
 sailor").
 

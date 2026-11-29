@@ -5,7 +5,7 @@
 // weight at its offset; the rest by what a sailor sees: she lies on her side
 // for a while and then turns turtle, and from either a sailor rights her.
 import { describe, it, expect } from "vitest";
-import { BOARD_LEAN, BOARD_STAND } from "./physics.js";
+import { BOARD_LEAN, BOARD_STAND, movedInertia } from "./physics.js";
 import { contractShip, heelQuat } from "./test/agreement-harness.js";
 import laser from "./test/rig-contract/laser-ilca7.json";
 import j24 from "./test/rig-contract/j24.json";
@@ -69,8 +69,9 @@ describe("whoever holds the tiller sits where they choose (controls.crew)", () =
 
 describe("righting her (controls.board): their weight where they stand, leaning back", () => {
   const ship = contractShip(laser);
-  /** The righting crew's moment about +z (body = world but for the heel), against the same pose with them in the middle. */
-  const momentZ = (deg, controls) => ship.wrench(heeled(deg, 0), {}, controls, {}).torque[2] - ship.wrench(heeled(deg, 0), {}, { crew: 0 }, {}).torque[2];
+  /** The righting crew's moment about +z (body = world but for the heel), against the same pose with them in the middle: held up out of the water, all their weight. */
+  const dry = (deg) => ({ ...heeled(deg, 0), position: [0, 10, 0] });
+  const momentZ = (deg, controls) => ship.wrench(dry(deg), {}, controls, {}).torque[2] - ship.wrench(dry(deg), {}, { crew: 0 }, {}).torque[2];
 
   it("on her side, on her board: BOARD_STAND down it, leaning up to BOARD_LEAN further, at that reach across", () => {
     for (const deg of [60, 90, 120]) {
@@ -108,6 +109,100 @@ describe("righting her (controls.board): their weight where they stand, leaning 
   });
 });
 
+describe("a sailor in the water (SAILOR_*): what of them is under weighs nothing, and drags", () => {
+  const ship = contractShip(laser);
+  /** Her pose heeled `deg`, sunk well under: every sailor all under. */
+  const sunk = (deg) => ({ ...heeled(deg, 0), position: [0, -10, 0] });
+  const torque = (pose, controls, motion = {}) => ship.wrench(pose, motion, controls, {}).torque;
+
+  it("all under, where they are makes no difference: on her board leaning or not, on either gunwale, at the tiller anywhere", () => {
+    for (const deg of [30, 90, 160]) {
+      const pose = sunk(deg);
+      const base = torque(pose, { crew: 0 });
+      for (const c of [{ board: 0 }, { board: 1 }, { board: 1, boardSide: -1 }, { board: 0.5, boardSide: 1 }, { crew: 1 }, { crew: -0.6 }]) {
+        const t = torque(pose, c);
+        for (let k = 0; k < 3; k++) expect(t[k]).toBeCloseTo(base[k], 6);
+      }
+    }
+  });
+
+  it("dragged through it, they resist her roll: under, out on her board, more than sitting in her middle", () => {
+    const pose = sunk(40);
+    for (const spin of [0.8, -0.8]) {
+      const motion = { velocity: [0, 0, 0], spin: [0, 0, spin] };
+      const onBoard = torque(pose, { board: 1 }, motion)[2] - torque(pose, { board: 1 })[2];
+      const inMiddle = torque(pose, { crew: 0 }, motion)[2] - torque(pose, { crew: 0 })[2];
+      expect(Math.sign(onBoard - inMiddle)).toBe(-Math.sign(spin));
+    }
+  });
+
+  it("their moving shifts her inertia as the masses do: movedInertia against the sum over point masses about each centre", () => {
+    // her as point masses (body x, y, z), the last the crew
+    const pts = [[40, [0.2, -0.3, 1.1]], [25, [-0.5, 0.4, -0.8]], [15, [0, 2.5, 0.3]], [80, [0, 0.11, 0.9]]];
+    const inertia = (ps) => {
+      const M = ps.reduce((a, [mk]) => a + mk, 0);
+      const g = [0, 1, 2].map((k) => ps.reduce((a, [mk, p]) => a + mk * p[k], 0) / M);
+      const I = [0, 0, 0];
+      for (const [mk, p] of ps) {
+        const d = p.map((v, k) => v - g[k]);
+        I[0] += mk * (d[1] * d[1] + d[2] * d[2]);
+        I[1] += mk * (d[0] * d[0] + d[2] * d[2]);
+        I[2] += mk * (d[0] * d[0] + d[1] * d[1]);
+      }
+      return { M, g, I };
+    };
+    const before = inertia(pts);
+    for (const [ox, oy] of [[1.1, 0], [-0.7, 0.2], [0.3, -1.6], [0, 0]]) {
+      const c = pts[3][1];
+      const after = inertia([...pts.slice(0, 3), [80, [c[0] + ox, c[1] + oy, c[2]]]]);
+      const c0 = c.map((v, k) => v - before.g[k]);
+      const d = movedInertia(before.M, 80, c0, ox, oy);
+      for (let k = 0; k < 3; k++) expect(before.I[k] + d[k]).toBeCloseTo(after.I[k], 9);
+    }
+  });
+});
+
+describe("nobody in her (controls.aboard false): she's empty, her crew's weight gone from where cgM has them", () => {
+  const ship = contractShip(laser);
+  // where cgM has the crew, above her centre of gravity (body y; contract z)
+  const cy = crewY - laser.loading.cgM[2];
+
+  it("their weight comes off at their point: W less down, and the moment of W up there, at any heel", () => {
+    for (const deg of [0, 10, 40, 90, 150]) {
+      // out of the water, so the sailor aboard is dry (in it, what of them is under weighs nothing)
+      const pose = { ...heeled(deg, 0), position: [0, 10, 0] };
+      const crewed = ship.wrench(pose, {}, { crew: 0 }, {});
+      const empty = ship.wrench(pose, {}, { aboard: false }, {});
+      expect(empty.force[1] - crewed.force[1]).toBeCloseTo(W, 6);
+      // a weight up there, heeled to port, heels her further: taken off, it heels her back to starboard (−z)
+      expect(empty.torque[2] - crewed.torque[2]).toBeCloseTo(-W * cy * Math.sin(deg * RAD), 6);
+    }
+  });
+
+  it("her crew (the physics' crew, read and stepped) go to the middle while she's empty, from wherever they were or from nothing", () => {
+    for (const from of [undefined, 0.9, -0.6]) {
+      let st = { ...ship.rest(), ...(from == null ? null : { crew: from }) };
+      for (let i = 0; i < 2 * 120; i++) st = ship.step(st, { aboard: false }, {}, 1 / 120);
+      expect(st.crew).toBeCloseTo(0, 6);
+      expect(ship.read(st, { aboard: false }, {}).crew).toBeCloseTo(0, 6);
+    }
+  });
+
+  it("in calm water she floats higher than with them aboard, and sits upright", () => {
+    const crewed = settle(ship, 0, { crew: 0 }, 10);
+    const empty = settle(ship, 0, { aboard: false }, 10);
+    expect(empty.state.position[1]).toBeGreaterThan(crewed.state.position[1] + 0.02);
+    expect(Math.min(...empty.ups.slice(5 * 120))).toBeGreaterThan(Math.cos(5 * RAD));
+  });
+
+  it("left on her side, nobody hikes her over: she lies there, where her crew's weight, left aboard, turns her turtle", () => {
+    const empty = settle(ship, 90, { sail: 1, aboard: false }, 12);
+    const crewed = settle(ship, 90, { sail: 1 }, 12);
+    expect(Math.min(...empty.ups)).toBeGreaterThan(-0.5);
+    expect(crewed.ups.at(-1)).toBeLessThan(-0.95);
+  });
+});
+
 describe("a dinghy knocked down: her rig in the water, and a sailor righting her", () => {
   const ship = contractShip(laser);
 
@@ -124,6 +219,14 @@ describe("a dinghy knocked down: her rig in the water, and a sailor righting her
     const up = ship.wrench(pose, motion, { sail: 1, crew: 0 }, {});
     const down = ship.wrench(pose, motion, { sail: 0, crew: 0 }, {});
     expect(up.torque[2] - down.torque[2]).toBeLessThan(0);
+  });
+
+  it("a sail under the water is no sail: the air drives only what of her main is out of it (mainDry)", () => {
+    const breeze = { wind: { at: (x, z, t, out = [0, 0]) => ((out[0] = 0), (out[1] = 5), out) } };
+    const c = { sail: 1, sheet: 0.5, crew: 0 };
+    // heeled to 60°, all of it in the air: it flies; turned past 100° in still water, all of it under: nothing
+    expect(ship.read(heeled(60, 0), c, breeze).sailForce).toBeGreaterThan(20);
+    for (const deg of [100, 120, 150]) expect(ship.read(heeled(deg, 0), c, breeze).sailForce).toBe(0);
   });
 
   it("left alone on her side, she lies there a while and then turns turtle", () => {

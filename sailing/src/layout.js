@@ -84,10 +84,18 @@ export const LASER_AIR = Object.freeze({ speed: 5, from: 45 });
 /** Off the Laser's starboard quarter, in her frame: the Laser at sea's home view, the sloop's QUARTER brought in to her size (her mast is 6 m, the sloop's 15). */
 export const LASER_QUARTER = Object.freeze({ position: Object.freeze([5, 2.8, 7]), target: Object.freeze([0, 1.6, 0]) });
 
-/** What layOutShip puts on the water: her files, her objects, her length (for the Sea's clip) and the view off her quarter. */
+/**
+ * A dinghy's stations under way with nobody in her: her main down. Empty
+ * (sim.js controlsOf: nobody at her tiller or on her board), nobody sits
+ * her out, and with it up she'd go over before anyone got aboard; whoever
+ * takes her tiller raises it (hold R).
+ */
+export const EMPTY_DINGHY = Object.freeze({ [SAIL]: Object.freeze({ raised: 0 }) });
+
+/** What layOutShip puts on the water: her files, her objects, her stations' settings under way, her length (for the Sea's clip) and the view off her quarter. */
 const BOATS = Object.freeze({
-  sloop: { files: sloopFiles, objects: sloopObjects, loa: SLOOP.length, quarter: QUARTER },
-  laser: { files: laserFiles, objects: laserObjects, loa: LASER.loa, quarter: LASER_QUARTER },
+  sloop: { files: sloopFiles, objects: sloopObjects, settings: null, loa: SLOOP.length, quarter: QUARTER },
+  laser: { files: laserFiles, objects: laserObjects, settings: EMPTY_DINGHY, loa: LASER.loa, quarter: LASER_QUARTER },
 });
 
 /** Her stations at anchor: the main down, the jib rolled away, the anchor down with its rode out. */
@@ -154,7 +162,8 @@ export function seaClip({ anchored = false, at = [0, 0, 0], yaw = 0, loa = SLOOP
  * sail and weighing the anchor gets her under way as ever.
  *
  * `boat`: "sloop", or "laser" for the Laser part's dinghy (under way only:
- * she has no anchor), the view off her quarter brought in to her size.
+ * she has no anchor; her main down, EMPTY_DINGHY), the view off her quarter
+ * brought in to her size.
  * @param {{ file?, repo?, change, newId }} ctx
  * @param {{ wind?: { speed, from }, seed?: number, at?: number[], anchored?: boolean, boat?: "sloop" | "laser" }} [opts]
  * @returns {Promise<string>} the hull's id
@@ -173,7 +182,7 @@ export async function layOutShip(ctx, { wind = WIND, seed = Math.floor(Math.rand
 
   const ship = anchored
     ? b.objects({ position: at, yaw: course }, files, ctx.newId, {}, { settings: AT_ANCHOR })
-    : b.objects({ position: at, yaw: course }, files, ctx.newId, { motion: { velocity: ahead.map((v) => v * WAY), spin: [0, 0, 0] } });
+    : b.objects({ position: at, yaw: course }, files, ctx.newId, { motion: { velocity: ahead.map((v) => v * WAY), spin: [0, 0, 0] } }, { settings: b.settings });
   const group = ctx.newId("g");
   const marks = landmarks.flatMap((l) =>
     objectsFor(l.part, { parent: null, transform: { position: turn(l.at, yaw, at), rotation: [0, yaw + (l.yaw ?? 0), 0] } }, files, ctx.newId, { group, locked: true }),

@@ -4,7 +4,7 @@
 // hiked right out; crossing; going over the side past OVERBOARD; and on the
 // board on her side, on her gunwale turned turtle, and righted.
 import { describe, it, expect } from "vitest";
-import { HIKED_DROP, HIKED_OUT, HIKE_RATE, KNOCKED_UP, LEANING_DROP, LEAN_RATE, OVERBOARD, RIGHTED_UP, RUDDER_TRAVEL, SEATED_EYE, SEAT_FORWARD, STANDING_EYE, boardFooting, crossed, dinghyOf, hikeOf, hikeStep, knockedDown, overboard, seatOn, seatedEye, sideOf } from "./dinghy.js";
+import { HIKED_DROP, HIKED_OUT, HIKE_RATE, KNOCKED_UP, LEANING_DROP, LEAN_RATE, OVERBOARD, RIGHTED_UP, RUDDER_TRAVEL, SETTLED_ROLL, SETTLED_WAIT, SEATED_EYE, SEAT_FORWARD, STANDING_EYE, boardFooting, climbsIn, crossed, dinghyOf, hikeOf, hikeStep, knockedDown, overboard, seatOn, seatedEye, sideOf } from "./dinghy.js";
 import { BOARD_LEAN, BOARD_STAND, rightingFooting } from "./physics.js";
 import { controlsOf } from "./sim.js";
 import { stationCommands } from "./stations.js";
@@ -42,6 +42,9 @@ describe("sitting out: hiking, sitting in, crossing", () => {
     expect(seatOn(d, -1)).toBe(-d.seat);
     expect(crossed(d, 0.9)).toBe(-d.seat);
     expect(crossed(d, -0.2)).toBe(d.seat);
+    // from the middle, across from the side they'd hike out on
+    expect(crossed(d, 0, -1)).toBe(d.seat);
+    expect(crossed(d, 0, 1)).toBe(-d.seat);
     expect(sideOf(0, -1)).toBe(-1);
     expect(sideOf(0)).toBe(1);
   });
@@ -109,10 +112,17 @@ describe("controlsOf: the sailor's live input is the physics' crew; nothing in t
     expect("boardSide" in controlsOf({ board: { lean: 0, side: 7 } }, null, spec)).toBe(false);
   });
 
-  it("nobody there (the trait's own fields only): no crew, no board, so the physics places her crew", () => {
+  it("nobody in a dinghy (the trait's own fields only, and she has a board): no crew, no board, and she's empty", () => {
     const c = controlsOf({ helm: { angle: 0 }, board: {} }, null, spec);
     expect("crew" in c).toBe(false);
     expect("board" in c).toBe(false);
+    expect(c.aboard).toBe(false);
+    expect("aboard" in controlsOf({ helm: { angle: 0, crew: 0.2 }, board: {} }, null, spec)).toBe(false);
+    expect("aboard" in controlsOf({ helm: { angle: 0 }, board: { lean: 0 } }, null, spec)).toBe(false);
+  });
+
+  it("nobody at a ship's helm with no board: the physics places her crew (not empty)", () => {
+    expect("aboard" in controlsOf({ helm: { angle: 0 } }, null, spec)).toBe(false);
   });
 });
 
@@ -152,7 +162,7 @@ function stage() {
     scene,
     claims: {},
     values: { tiller: { angle: 0 }, rig: { raised: 1, sheet: 0.5 }, board: {} },
-    read: { heel: 0, apparentWind: { angle: 0.6 } }, // the wind from starboard
+    read: { heel: 0, roll: 0, apparentWind: { angle: 0.6 } }, // the wind from starboard, and she isn't rolling
     inputs: [],
     commits: [],
     me: { playing: true, swimming: false, station: null, eye: [0.9, 0.2, -0.3] },
@@ -399,6 +409,66 @@ describe("the centreboard", () => {
     s.cmd("board").run("board");
     s.run(1 / 60);
     expect(s.taken.id).toBe("tiller");
+  });
+
+  it("climbed in, they sit in the middle of her cockpit, not where her crew were, to hike out to windward from", () => {
+    const s = stage();
+    s.me.swimming = true;
+    s.read.crew = 0.9; // her crew (the wind's) right out to starboard
+    s.cmd("board").run("board");
+    s.run(1 / 60);
+    expect(s.taken.id).toBe("tiller");
+    expect(s.input("tiller").crew).toBe(0);
+    // the wind from starboard: W hikes them out that way
+    expect(s.taken.handlers.hint()).toMatch(/starboard, sitting in/);
+  });
+
+  it("she comes up still swinging: they hang on in the water, and climb in only once she's settled (SETTLED_ROLL)", () => {
+    const s = stage();
+    s.me.swimming = true;
+    s.heel(90);
+    s.cmd("board").run("board");
+    s.heel(15);
+    s.read.roll = 1.5 * SETTLED_ROLL;
+    s.run(0.5);
+    expect(s.taken.id).toBe("board");
+    expect(s.taken.handlers.hint()).toMatch(/hold on till she settles/);
+    s.read.roll = -1.5 * SETTLED_ROLL;
+    s.run(0.5);
+    expect(s.taken.id).toBe("board");
+    s.read.roll = 0.5 * SETTLED_ROLL;
+    s.run(1 / 60);
+    expect(s.taken.id).toBe("tiller");
+  });
+
+  it("lying settled on her other side, short of righted but not knocked down, they climb in after SETTLED_WAIT", () => {
+    const s = stage();
+    s.me.swimming = true;
+    s.heel(90);
+    s.cmd("board").run("board");
+    s.heel(-40);
+    s.run(SETTLED_WAIT - 0.1);
+    expect(s.taken.id).toBe("board");
+    // she rolls: the wait starts again
+    s.read.roll = 2 * SETTLED_ROLL;
+    s.run(0.2);
+    s.read.roll = 0;
+    s.run(SETTLED_WAIT - 0.1);
+    expect(s.taken.id).toBe("board");
+    s.run(0.2);
+    expect(s.taken.id).toBe("tiller");
+  });
+
+  it("climbsIn: righted and settled; or settled, not knocked down, for SETTLED_WAIT; never while she swings", () => {
+    const up = (deg) => Math.cos(deg * DEG);
+    expect(climbsIn(up(10), 0, 0)).toBe(true);
+    expect(climbsIn(RIGHTED_UP, 0.99 * SETTLED_ROLL, 0)).toBe(true);
+    expect(climbsIn(up(10), SETTLED_ROLL, 0)).toBe(false);
+    expect(climbsIn(up(10), -SETTLED_ROLL, 99)).toBe(false);
+    expect(climbsIn(up(40), 0, SETTLED_WAIT - 1e-9)).toBe(false);
+    expect(climbsIn(up(40), 0, SETTLED_WAIT)).toBe(true);
+    expect(climbsIn(KNOCKED_UP, 0, 99)).toBe(false);
+    expect(climbsIn(up(120), 0, 99)).toBe(false);
   });
 
   it("their eye stays above the water leaning back off her upturned gunwale, and climbs (EYE_SPEED), not jumps, as their footing changes", () => {

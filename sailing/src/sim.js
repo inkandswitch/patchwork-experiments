@@ -202,8 +202,10 @@ export function anchorReaches(at, state, spec, rode) {
  * contract's jib trimmed with the main, rolled away as the main comes down.
  * A tiller's sailor (`v.helm.crew`, their live input) is the physics' crew,
  * and someone on her board (`v.board`: `lean`, `side`, theirs too) its
- * board and boardSide; neither is ever in the doc, so with nobody there the
- * physics places her crew itself.
+ * board and boardSide; neither is ever in the doc. A ship with a board (a
+ * dinghy: her sailor is her crew) with neither is empty (`aboard` false: the
+ * physics takes her crew out); any other ship's crew, with nobody at her
+ * helm, the physics places itself.
  * @param {{ helm?: object | null, sail?: object | null, anchor?: object | null, jib?: object | null, board?: object | null }} v
  * @param {number[] | null} at
  * @param {{ freeboard: number }} spec
@@ -222,6 +224,7 @@ export function controlsOf(v, at, spec) {
     out.board = clamp(Number(v.board.lean), 0, 1);
     if (Number(v.board.side) === -1 || Number(v.board.side) === 1) out.boardSide = Number(v.board.side);
   }
+  if (v.board && !("crew" in out) && !("board" in out)) out.aboard = false;
   const j = v.jib;
   if (j) {
     if (Number.isFinite(Number(j.sheet))) out.jibSheet = clamp(Number(j.sheet), 0, 1);
@@ -334,6 +337,7 @@ export function published(diag, state) {
     speed: r(diag.speed),
     heading: r(diag.heading),
     heel: r(diag.heel),
+    roll: r(diag.roll),
     pitch: r(diag.pitch),
     leeway: r(diag.leeway),
     apparentWind: { speed: r(diag.apparentWind.speed), angle: r(diag.apparentWind.angle) },

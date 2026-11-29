@@ -9,14 +9,13 @@
 // (sailing-probe.html, view A only; B never joins). A picks "Laser at sea" on
 // the start screen. Then:
 //  1. she's laid out, all her content loads, nothing warns; with nobody
-//     aboard she sails (over 1 m/s) and steadily (her heel's range over 10 s
-//     of world time small);
+//     in her (empty: no crew weight) and her sail down she lies quietly;
 //  2. A comes aboard (a click on her) at her helmsman's spot, looks at her
 //     tiller and F takes it: A's station is the tiller, the doc's station
-//     claim names A, the hint names steering, hiking and Space cross; A sits
-//     on the windward side deck, and the view looks forward over her; Q
-//     trims the template's luffing main until it draws, and a balancing
-//     sailor (S / W on her heel and its rate: balance()) keeps her up;
+//     claim names A, the hint names steering, hiking and Space cross; taking
+//     her empty, A sits in the middle of her cockpit, and the view looks
+//     forward over her; R raises her main, Q trims it until it draws, and a
+//     balancing sailor (S / W on her heel and its rate: balance()) keeps her up;
 //  3. D turns the tiller to port (her bow to starboard) as drawn, and she
 //     turns to starboard; A the other way (a small push each way: at full
 //     helm a Laser tacks in a second and a half);
@@ -26,10 +25,11 @@
 //     about a second;
 //  6. crossed to leeward with the main drawing, she goes over: past 65° A
 //     is in the water (where, against her board), the tiller's claim gone;
-//     how long she lies on her side before she turns turtle;
+//     empty (A in the water), she lies on her side: nobody hikes her turtle;
 //  7. from the water by her board, the prompt offers to climb onto her
-//     (turned turtle); F takes it, W leans back, she comes up within about
-//     10 s of world time and A is back at the tiller, and stays up;
+//     board; F takes it, W leans back, she comes up within about
+//     10 s of world time and A is back at the tiller (climbed in once she'd
+//     settled, into the middle of her cockpit: dinghy.js climbsIn), and stays up;
 //     7b. over again, and righted from her side ("Climb onto the board");
 //  8. nothing threw (walk's invariant asserted on every step: the page's
 //     __WALK_ASSERT__), nothing warned.
@@ -210,7 +210,8 @@ try {
   const { hull, tiller, board, rig } = ids;
   report.measured.resumedAt = await P("resume()");
   await b.rest(1500);
-  // with nobody aboard: sailing, and steady (her automatic crew sits out)
+  // with nobody in her and her sail down: empty, she drifts and lies quietly (with her sail up, nobody
+  // sitting her out, she'd go over before anyone got aboard)
   const alone = [];
   const t0 = await P("clock('a')");
   for (let i = 0; i < 40; i++) {
@@ -221,8 +222,8 @@ try {
   const heels = alone.map((x) => x[2]), speeds = alone.map((x) => x[1]);
   const span = alone.length ? alone.at(-1)[0] - alone[0][0] : 0;
   report.measured.alone = { worldSeconds: n2(span), speed: { min: Math.min(...speeds), max: Math.max(...speeds) }, heelDeg: { min: Math.min(...heels), max: Math.max(...heels), mean: n2(mean(heels)) }, readCrew: (await P(`read('${hull}', 'a')`))?.crew ?? "absent" };
-  check("with nobody aboard she sails: over 1 m/s throughout", alone.length > 20 && Math.min(...speeds) > 1, report.measured.alone);
-  check("and steadily: her heel's range over 10 s of world time under 10°, never past 25°", span > 9 && Math.max(...heels) - Math.min(...heels) < 10 && Math.max(...heels.map(Math.abs)) < 25, report.measured.alone);
+  // (empty, half her weight gone, she rolls in the waves: 20° measured 2026-11-28; well short of going over)
+  check("with nobody in her and her sail down she lies quietly: over 10 s of world time her heel never past 30°", alone.length > 20 && span > 9 && Math.max(...heels.map(Math.abs)) < 30, report.measured.alone);
   check("the view opens in Look", (await P("bodyLabel('a')")) === "Look", await P("bodyLabel('a')"));
   await shot("1-quarter");
 
@@ -271,24 +272,50 @@ try {
   const rd0 = await P(`read('${hull}', 'a')`);
   const windSide = (rd0?.apparentWind?.angle ?? 1) >= 0 ? 1 : -1; // +1 the wind from starboard
   report.measured.windSide = windSide > 0 ? "starboard" : "port";
-  check("taking it, A sits on her windward side deck: the live crew on the windward side, at the seat", Number.isFinite(cv0) && Math.sign(cv0) === windSide && Math.abs(cv0) > 0.4, { crew: cv0, apparentWind: rd0?.apparentWind });
+  check("taking her empty, A sits in the middle of her cockpit (the live crew within 0.15 of 0)", Number.isFinite(cv0) && Math.abs(cv0) < 0.15, { crew: cv0, apparentWind: rd0?.apparentWind });
   // where the seat's eye is (her frame) and which way it looks (yaw from her bow, + to port; pitch)
   report.measured.seatLook = await camLook();
   check("at the tiller the view looks forward over her (within 100° of her bow), not out astern", Math.abs(report.measured.seatLook.yawOffBowDeg) < 100, report.measured.seatLook);
   report.measured.seat = { autoCrewBefore: n3(autoCrew), crewTaken: n3(cv0), physicsCrewAfter: n3(await crewOf()), main: (await P("text('[data-k=\"main\"]', 'a')"))[0] ?? null };
   await shot("2-seat");
-  // the template leaves her sheet at 50%, which the HUD calls luffing: no heeling force to sit out against. A sailor
-  // trims first (Q until the HUD's main row says drawing) and sits in or hikes to keep her up (balance())
+  // the template leaves her sail down: hold R at the tiller to raise it (sitting in or hiking to keep her up as it fills)
   const mainRow = async () => (await P("text('[data-k=\"main\"]', 'a')"))[0] ?? "";
-  const trim = { before: await mainRow(), heelBefore: deg((await P(`read('${hull}', 'a')`)).heel) };
-  await keyDown("q");
-  await until(`/drawing|stalled/.test(window.__p.text('[data-k="main"]', 'a')[0] ?? "")`, 4000);
-  await keyUp("q");
+  const trim = { raisedBefore: n3((await P(`value('${rig}', 'a')`)).raised) };
+  await keyDown("r");
+  trim.raising = await balance(ids, 4500);
+  await keyUp("r");
+  trim.raised = n3((await P(`value('${rig}', 'a')`)).raised);
+  check("R at the tiller raises her main (all the way in 4 s), A kept at the tiller", trim.raisedBefore < 0.05 && trim.raised > 0.99 && trim.raising.aboard, trim);
+  // its sheet at 50%: on a Laser that drifted nearly to a stop, the HUD calls it stalled (the air across her), or
+  // luffing once she has way on. A sailor trims to it (E eases a stalled main, Q sheets in a luffing one) until the
+  // HUD's main row says drawing (or soft) for a second, as she gathers way, and sits in or hikes to keep her up (balance())
+  trim.before = await mainRow();
+  trim.heelBefore = deg((await P(`read('${hull}', 'a')`)).heel);
+  trim.rows = [];
+  {
+    let held = null, drawingSince = null;
+    const t0 = await P("clock('a')");
+    const hold = async (k) => { if (held === k) return; if (held) await keyUp(held); if (k) await keyDown(k); held = k; };
+    try {
+      for (let i = 0; i < 80; i++) {
+        const row = await mainRow(), t = (await P("clock('a')")) - t0;
+        const want = /stall/.test(row) ? "e" : /luff/.test(row) ? "q" : null;
+        await hold(want);
+        if (i % 3 === 0) trim.rows.push([n2(t), row, want]);
+        drawingSince = want ? null : drawingSince ?? t;
+        if (drawingSince != null && t - drawingSince > 1) break;
+        if (t > 10) break;
+        await b.rest(100);
+      }
+    } finally {
+      await hold(null);
+    }
+  }
   trim.after = await mainRow();
   trim.sheet = n3((await P(`value('${rig}', 'a')`)).sheet);
   trim.balanced = await balance(ids, 6000);
   report.measured.trim = trim;
-  check("trimmed in (Q) until the main draws, and kept up by sitting in / hiking (S / W) for 6 s: still at the tiller, heel within ±30°", trim.balanced.aboard && /drawing|soft/.test(trim.after) && trim.balanced.rows.every(([, h]) => Math.abs(h) < 30), trim);
+  check("trimmed (E / Q) until the main draws, and kept up by sitting in / hiking (S / W) for 6 s: still at the tiller, heel within ±30°", trim.balanced.aboard && /drawing|soft/.test(trim.after) && trim.balanced.rows.every(([, h]) => Math.abs(h) < 30), trim);
 
   // ─── 3. steering ──────────────────────────────────────────────────────────
   section("steer");
@@ -416,7 +443,8 @@ try {
     const rd = await P(`read('${hull}', 'a')`);
     const m = await P("me('a')");
     if (i % 4 === 0) cap.trace.push([n2(t), deg(rd.heel), n2(rd.speed), m.station === tiller ? "tiller" : m.swimming ? "swim" : m.station ?? "walk"]);
-    if (m.swimming || m.station !== tiller) { over = { t: n2(t), clock: await P("clock('a')"), sinceCross: n2(t + cap.fromCross), heelDeg: deg(rd.heel), me: m }; break; }
+    // her and her board read in the same tick as A's eye: she keeps moving after she goes over
+    if (m.swimming || m.station !== tiller) { over = { t: n2(t), clock: await P("clock('a')"), sinceCross: n2(t + cap.fromCross), heelDeg: deg(rd.heel), me: m, mH: await P(`worldOf('${hull}', 'a')`), mB: await P(`worldOf('${board}', 'a')`) }; break; }
     if (t > 45) break;
     await b.rest(100);
   }
@@ -427,10 +455,10 @@ try {
   check(`she goes over (${cap.how}): past 65° A is in the water, swimming, off the tiller`, !!over && over.me.swimming === true && over.me.station == null && Math.abs(over.heelDeg) > 60, { over, trace: cap.trace.slice(-12) });
   check("and the tiller's station claim is gone", claimGone, (await P("doc()")).objects[tiller].claims);
   if (over) {
-    const mH = await P(`worldOf('${hull}', 'a')`);
+    const { mH } = over;
     const e = over.me.eye;
     const water = await js(`window.__p.ctx('a').sea.oceanAt([${e[0]}, null, ${e[2]}], '${hull}')?.heightAt(${e[0]}, ${e[2]}, window.__p.clock('a'))`);
-    const mB = await P(`worldOf('${board}', 'a')`);
+    const { mB } = over;
     cap.inWater = { eyeOverWater: n3(e[1] - (water ?? 0)), toBoardRoot: n2(Math.hypot(e[0] - mB[12], e[2] - mB[14])), eyeLocal: r3(toLocal(mH, e)), boardRootLocal: r3(toLocal(mH, [mB[12], mB[13], mB[14]])) };
     check("over the side, A's eye is at the water (within 0.5 m over it) by her board (within 2.5 m of its root)", Math.abs(cap.inWater.eyeOverWater) < 0.5 && cap.inWater.toBoardRoot < 2.5, cap.inWater);
   }
@@ -442,8 +470,8 @@ try {
     check("where A comes up, the board is in reach: looking at it, the prompt offers to climb onto it", cap.fromLanding.verbs.some((v) => v.command === "board"), cap.fromLanding);
   }
   await shot("6-capsized");
-  // how long she lies on her side before she turns turtle: from going over, when she's down to 80° (flat: her
-  // mast within 10° of the water) and when past 135° (turtle), each in world time since A went over
+  // how she lies, empty, A in the water: from going over, when she's down to 80° (flat: her mast within 10° of the
+  // water) and whether she goes past 135° (turtle), each in world time since A went over
   const tOver = over?.clock ?? (await P("clock('a')"));
   const lying = [];
   let flat = null, turtle = null, nearFlat = 0, last = null;
@@ -456,12 +484,12 @@ try {
     if (i % 3 === 0) lying.push([n2(t), n3(up), n2((await P(`read('${hull}', 'a')`)).speed)]);
     if (flat == null && up <= Math.cos((80 * Math.PI) / 180)) flat = n2(t);
     if (up < -Math.SQRT1_2) { turtle = n2(t); break; }
-    if (t > 40) break;
+    if (t > 15) break;
     await b.rest(100);
   }
   cap.lying = { rows: "[t since overboard, mast up (1 upright, 0 flat, −1 turtle), speed m/s]", trace: lying, flatAt: flat, turtleAt: turtle, onSide: flat != null && turtle != null ? n2(turtle - flat) : null, within15degOfFlat: n2(nearFlat) };
   report.measured.capsize = cap;
-  check("left alone she lies on her side a few seconds (from 80° of heel to turtle: 2–30 s of world time) and then turns turtle", cap.lying.onSide != null && cap.lying.onSide >= 2 && cap.lying.onSide <= 30, cap.lying);
+  check("left alone, empty (A in the water), she lies on her side: past 80° of heel within 5 s, and not turtle (past 135°) 10 s after", cap.lying.flatAt != null && cap.lying.flatAt < 5 && cap.lying.turtleAt == null, cap.lying);
   await shot("6-turtle");
 
   // ─── 7. righting ──────────────────────────────────────────────────────────
@@ -530,7 +558,12 @@ try {
     }
     if (!leanShot && t > 1.5) { leanShot = true; await shot("7-leaning"); }
     if (up25 == null && upOf(m) >= Math.cos((25 * Math.PI) / 180)) up25 = n2(t);
-    if (me.station !== board) { back = { t: n2(t), me }; break; }
+    if (me.station !== board) {
+      // the moment A climbs in: where they sit (the tiller's live crew), and how fast she was rolling (her published read)
+      const rd = await P(`read('${hull}', 'a')`);
+      back = { t: n2(t), me, crew: me.station === tiller ? n3((await P(`value('${tiller}', 'a')`)).crew) : null, rollDegS: deg(rd?.roll), heelDeg: deg(rd?.heel) };
+      break;
+    }
     if (t > 25) break;
     await b.rest(100);
   }
@@ -544,6 +577,8 @@ try {
   report.measured.right.after = { station: after.station, swimming: after.swimming, hint: after.hint, claimT2, heelDeg: deg((await P(`read('${hull}', 'a')`)).heel), crew: (await P(`value('${tiller}', 'a')`)).crew };
   check("leaning back (W held), she comes up within 10 s of world time", up25 != null && up25 <= 10, { up25, righting: righting.slice(-10) });
   check("righted, A is back at the tiller (station and claim)", after.station === tiller && claimT2?.session === sessA, report.measured.right.after);
+  // (the rule climbs in under SETTLED_ROLL, 15°/s; the probe reads her a poll later, as A's weight comes into her: 20°/s)
+  check("A climbed in once she'd settled (rolling under 20°/s by the probe's next look), and came in to the middle of her cockpit (crew within 0.15 of 0)", back?.rollDegS != null && Math.abs(back.rollDegS) < 20 && back?.crew != null && Math.abs(back.crew) < 0.15, back);
   report.measured.right.lookOnBoard = righting.length ? "rows: [t, up, lean, station, camera over water m]" : null;
   await shot("7-righted");
   // and then: A sails her as at the start (sits in or hikes to keep her up: balance()), 8 s of world time: does she stay up?
