@@ -132,6 +132,7 @@ describe("a step's prompt, checked before it starts", () => {
   // [what the prompt names, worker step, host step, research step]
   const NAMES = [
     ["nothing", "Summarise the battery datasheets.", null, null, null],
+    ["document creation", "Create the report with doc_create.", null, null, "fail"],
     ["a worker built-in", "Use doc_edit on the report.", null, null, "fail"],
     ["a page built-in", "Open it with view_mount and check it.", "host", null, "fail"],
     ["a worker plugin", "Record each value with repo_tool.", null, null, "fail"],

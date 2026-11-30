@@ -793,7 +793,8 @@ the result. Put only prerequisites for starting work in \`after\`.
 - **\`subject\` is its main document** — the report it writes, the model it
   edits. Its session is attached to it, so \`doc_read\`, \`doc_edit\` and
   \`doc_watch\` work on it without a url. A step without one passes a url on
-  every call. Research steps take none.
+  every call. A worker can create its own deliverable with \`doc_create\` and
+  return its URL. Research steps take no subject.
 - **\`tools\` lists the tools it cannot do without**, by id. They are checked
   when it starts: one no installed package provides fails the step at once
   ("Not installed: …"), and a worker step listing one that needs the page
@@ -807,7 +808,7 @@ the result. Put only prerequisites for starting work in \`after\`.
   \`why\` — the person sees it beside the step.
 - **where: worker** unless the step needs the page: mounting or driving a view
   (\`view_mount\`, \`view_interact\`, \`view_inspect\`), screenshots,
-  \`package_test\`, \`doc_create\`, \`registry_list\` or \`plugin_source\`. A
+  \`package_test\` or \`plugin_source\`. A
   worker step has every other tool, the tools of installed packages included
   (an assumptions register's, say), unless a package declares that one needs
   the page. Worker steps run side by side; host steps take turns on the page, one

@@ -514,8 +514,7 @@ export const docCreate = {
   // offered "this document", which was not what it was going to touch.
   target: "none",
   description: "Create a native Patchwork document by installed datatype, optionally in a folder. If you know the intended use but not the datatype, pass query to see matching types and package actions. A query only lists choices.",
-  // Host tier: it needs the datatype from the page's plugin registry.
-  where: "host",
+  where: "worker",
   risk: "edit",
   input_schema: {
     type: "object",

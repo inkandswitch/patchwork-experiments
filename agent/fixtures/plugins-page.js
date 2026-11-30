@@ -1,7 +1,7 @@
 // Stands in for @inkandswitch/patchwork-plugins in ui/switch-checked.test.js,
 // the page's registry and the in-process pool's alike: one installed agent
 // tool declared for a page (`fake_echo`, which a burst offers and parks), and
-// one datatype (`note`) for doc_create, a built-in page tool.
+// one datatype (`note`) for doc_create in the pool.
 
 export const ECHO = {
   id: "fake_echo",
