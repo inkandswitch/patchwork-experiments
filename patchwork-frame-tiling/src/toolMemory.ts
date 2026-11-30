@@ -13,6 +13,24 @@ import type { ToolPreferences } from "./types";
  */
 
 /**
+ * The datatype's default tool: `fallback` unless it takes `type` only through
+ * a `*` (raw, an inspector). Such a tool opens anything, so it isn't this
+ * datatype's tool, and naming it as the view's `tool-id` would keep
+ * `<patchwork-view>` from offering the doc's `suggestedImportUrl`. Same rule as
+ * the view's own fallback.
+ */
+export function datatypeDefaultTool(
+  fallback: { id: string; supportedDatatypes?: string | string[] } | undefined,
+  type: string | undefined,
+): string | undefined {
+  if (!fallback || !type) return undefined;
+  const datatypes = fallback.supportedDatatypes;
+  const list = datatypes === "*" ? ["*"] : (datatypes ?? []);
+  if (list.includes("*") && !list.includes(type)) return undefined;
+  return fallback.id;
+}
+
+/**
  * Resolve the tool a panel should use, in precedence order:
  *   1. the panel's explicit choice (`explicitToolId`)
  *   2. the last tool chosen for *this document*

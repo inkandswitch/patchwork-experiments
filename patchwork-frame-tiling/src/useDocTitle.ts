@@ -11,7 +11,7 @@ import {
 } from "@inkandswitch/patchwork-plugins";
 import { PluginRegistry } from "@inkandswitch/patchwork-plugins/dist/registry/registry";
 import { useEffect, useMemo, useState } from "react";
-import { resolvePreferredTool } from "./toolMemory";
+import { datatypeDefaultTool, resolvePreferredTool } from "./toolMemory";
 import type { ToolPreferences } from "./types";
 
 /** A document's datatype id (`@patchwork.type`), once it has loaded. */
@@ -145,7 +145,10 @@ export function useTaggedComponents(tag: string): SlotTool[] {
 export type SupportedTools = {
   /** Listed tools that can render this document, sorted by relevance. */
   tools: ToolDescription[];
-  /** Id of the tool used when no explicit tool is chosen. */
+  /**
+   * Id of the tool used when no explicit tool is chosen; undefined when only a
+   * `*` tool opens this type, so the view offers the doc's suggested package.
+   */
   fallbackId: string | undefined;
   /** The document's `@patchwork.type`, used to key per-datatype preferences. */
   type: string | undefined;
@@ -177,7 +180,7 @@ export function useSupportedTools(url?: AutomergeUrl): SupportedTools {
   const fallbackId = useMemo(() => {
     if (!doc || !type) return undefined;
     try {
-      return getFallbackTool(doc)?.id;
+      return datatypeDefaultTool(getFallbackTool(doc), type);
     } catch {
       return undefined;
     }
