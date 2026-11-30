@@ -22,7 +22,7 @@ try {
   const page = await browser.newPage()
   page.on("console", m => (m.type() === "error" ? console.log(`  [console] ${m.text()}`) : null))
   page.on("pageerror", e => console.log(`  [pageerror] ${e.message}`))
-  await page.goto(`http://127.0.0.1:${PORT}/dist/probe.html`)
+  await page.goto(`http://127.0.0.1:${PORT}/dist/probe.html?worker`)
   const r = await page.evaluate(() => window.probe)
   if (r.error) throw new Error(r.error)
   console.log(r.report)
@@ -42,6 +42,9 @@ try {
   expect(/It is up to date/.test(r.afterRename), "renaming the register doesn't make it stale")
   expect(/It is stale: "Nootka assumptions \(renamed\)" changed/.test(r.afterChange), "a changed value makes it stale, and says which document")
   expect(/It was stale/.test(r.rerun) && r.outputsAfter[2] === "boat_drag_N 1046.6\n", `a rerun of one cell carries on in the same kernel and reads the new value (${JSON.stringify(r.outputsAfter[2])})`)
+  await page.goto(`http://127.0.0.1:${PORT}/dist/probe.html`)
+  const pageRun = await page.evaluate(() => window.probe)
+  expect(/2 ok in/.test(pageRun.report ?? ""), pageRun.error ?? "the same plugin still runs in a page")
 } catch (error) {
   failed = true
   console.log(`FAIL ${error.message}`)

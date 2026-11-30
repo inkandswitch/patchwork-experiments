@@ -24,6 +24,7 @@ export default defineConfig({
     target: "es2022",
     assetsDir: "",
     assetsInlineLimit: 0,
+    modulePreload: false,
     rollupOptions: {
       input: {
         harness: fileURLToPath(new URL("./harness.html", import.meta.url)),
