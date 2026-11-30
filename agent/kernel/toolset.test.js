@@ -1,5 +1,5 @@
-import { expect, it } from "vitest"
-import { requestSchemas, toolsetOf } from "./toolset.js"
+import { expect, it, vi } from "vitest"
+import { fullTools, requestSchemas, toolsetOf } from "./toolset.js"
 
 it("appends newly discovered actions without moving the request's existing schemas", () => {
   const set = toolsetOf(
@@ -27,4 +27,21 @@ it("appends newly discovered actions without moving the request's existing schem
   expect(ids()).toEqual(["doc_read", "registry_list", "a"])
   doc.turns.push({ role: "user", blocks: [{ type: "summary", upToTurnId: "turn-2", text: "Later work" }] })
   expect(ids()).toEqual(["doc_read", "registry_list"])
+})
+
+
+it("offers a nested-worker plugin in a browser worker and preserves the page fallback on Node", async () => {
+  const { pluginTool } = await import("./tool.js")
+  const descriptor = { id: "compute", where: "worker", requiresWebWorker: true }
+  for (const available of [false, true]) {
+    vi.stubGlobal("Worker", available ? class Worker {} : undefined)
+    try {
+      const tool = pluginTool(descriptor, null)
+      expect(tool.where).toBe(available ? "worker" : "host")
+      expect(fullTools({ tools: { where: "worker" } }, { plugins: [tool] })).toHaveLength(available ? 1 : 0)
+      expect(fullTools({}, { plugins: [tool] })).toContain(tool)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  }
 })

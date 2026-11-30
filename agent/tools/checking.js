@@ -24,6 +24,7 @@
  * Host tier throughout: they need a DOM and a real module import.
  */
 
+import { viewsForDatatype } from "../kernel/toolset.js"
 import { hostImport } from "../host/import.js"
 import { truncate, preview, changesBetween } from "../documents/format.js"
 import { capture, HOLDER_STYLE } from "./screenshot.js"
@@ -261,18 +262,7 @@ async function resolveRegisteredTool(input, ctx, notes) {
     // is specific to it over a wildcard inspector.
     const target = (await ctx.repo.find(input.docUrl)).doc()
     const type = target?.["@patchwork"]?.type
-    const candidates = registry
-      .all()
-      .filter((p) => !p.unlisted)
-      .filter((p) => {
-        const supported = [].concat(p.supportedDatatypes ?? [])
-        return supported.includes(type) || supported.includes("*")
-      })
-      .sort((a, b) => {
-        const aWild = [].concat(a.supportedDatatypes ?? []).includes("*") ? 1 : 0
-        const bWild = [].concat(b.supportedDatatypes ?? []).includes("*") ? 1 : 0
-        return aWild - bWild
-      })
+    const candidates = viewsForDatatype(registry.all(), type)
     if (!candidates.length) {
       throw new Error(`No installed tool supports datatype '${type ?? "unknown"}'. Use registry_list to see what exists.`)
     }

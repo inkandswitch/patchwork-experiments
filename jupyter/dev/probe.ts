@@ -1,4 +1,4 @@
-// notebook_run end to end in a page, with no notebook view mounted: a
+// notebook_run through the built plugin entry, in a worker or a page: a
 // notebook that imports an assumptions register and another notebook, and
 // loads the register with patchwork.load, run headless in Pyodide; then the
 // register changes, in a value the run read and in one it didn't, and
@@ -14,7 +14,7 @@ import initSubduction, { MemorySigner } from "@automerge/automerge-subduction/sl
 import * as A from "@automerge/automerge/slim"
 import automergeWasm from "@automerge/automerge/automerge.wasm?url"
 import subductionWasm from "@automerge/automerge-subduction/wasm?url"
-import { notebookRun } from "../src/agent-tool"
+import type { notebookRun as NotebookRun } from "../src/agent-tool"
 
 declare global {
   interface Window {
@@ -38,7 +38,12 @@ const registerType = {
 }
 const plugins = { getRegistry: (type: string) => (type === "patchwork:datatype" ? { get: (id: string) => (id === "assumptions" ? { id } : undefined), load: async (id: string) => (id === "assumptions" ? { module: registerType } : undefined) } : undefined) }
 
-window.probe = (async () => {
+async function runProbe() {
+  const entry = new URL(/* @vite-ignore */ "./index.js", import.meta.url).href
+  const { plugins: installed } = await import(/* @vite-ignore */ entry)
+  const tool = installed.find((plugin: { id: string }) => plugin.id === "notebook_run")
+  if (tool?.where !== "worker" || !tool.supportedDatatypes?.includes("jupyter-notebook")) throw new Error("Notebook tool registration is missing")
+  const notebookRun: typeof NotebookRun = await tool.load()
   await Promise.all([initializeWasm(new Request(automergeWasm)), initSubduction(new Request(subductionWasm))])
   const repo = new Repo({ signer: MemorySigner.fromBytes(crypto.getRandomValues(new Uint8Array(32))), peerId: `patchwork-tab-${crypto.randomUUID()}` as PeerId, subductionWebsocketEndpoints: [] } as any)
   const make = (value: any) => {
@@ -87,4 +92,21 @@ window.probe = (async () => {
   const afterChange = await notebookRun.execute({ url: model2.url, check: true }, ctx as any)
   const rerun = await notebookRun.execute({ url: model2.url, cells: [3] }, ctx as any)
   return { asked, notebook: model2.url, report, elapsed, run, outputs, counts, afterRename, afterChange, rerun, outputsAfter: model2.doc().cells.map((c: any) => (c.outputs ?? []).map((o: any) => String(o.text ?? "")).join("")) }
-})().catch(error => ({ error: String(error?.stack ?? error) }))
+}
+
+if (typeof document === "undefined") {
+  runProbe().then(result => globalThis.postMessage(result), error => globalThis.postMessage({ error: String(error?.stack ?? error) }))
+} else {
+  window.probe = location.search === "?worker"
+    ? new Promise(resolve => {
+        const worker = new Worker(import.meta.url, { type: "module" })
+        worker.onmessage = event => { resolve(event.data); worker.terminate() }
+        worker.onerror = event => { resolve({ error: event.message }); worker.terminate() }
+      })
+    : runProbe().catch(error => ({ error: String(error?.stack ?? error) }))
+  window.probe.then(result => {
+    const output = document.createElement("pre")
+    output.textContent = JSON.stringify(result, null, 2)
+    document.body.append(output)
+  })
+}

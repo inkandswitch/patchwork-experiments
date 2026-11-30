@@ -80,7 +80,7 @@ in a document.
 | `ctx.signal` | aborted when the person stops the run, or its task is cancelled or taken by another run |
 | `ctx.events` | how to tell the session something later (*Waking the session*). In a burst it only records: what is opened there delivers nothing |
 | `ctx.recall` | earlier results of this session, in full |
-| `ctx.hasTool(id)`, `ctx.findActions(query)` | availability by ID, or (in discovery tools) up to six matching action names and IDs |
+| `ctx.hasTool(id)`, `ctx.findActions(query)`, `ctx.actionsForDatatype(datatype, packageIsSpecific)` | availability by ID, keyword search, or actions for a registered datatype |
 | `ctx.fetchImpl` | the only way to the network: a guarded fetch (`net/guard.js`). There is no fallback to the platform's |
 | `ctx.search`, `ctx.direct` | web search, with the key from the task's input or the page, and whether fetches reach sites directly (a Node host, or the relay) |
 | `ctx.rootFolderUrl`, `ctx.sensitiveDocs` | the account's root folder, and the documents that always ask |
@@ -175,13 +175,13 @@ A package registers an `agent:tool` plugin beside its views and datatypes:
     {
       type: "agent:tool",
       id, name, description, input_schema, where, risk,
-      target?, group?, groupCovers?, alwaysAsk?, scoped?,
+      target?, group?, groupCovers?, alwaysAsk?, scoped?, supportedDatatypes?, requiresWebWorker?,
       async load() { return (await import("./agent.js")).default },   // { execute, summarize? }
     }
 
 - The metadata is plain JSON at the top level, as a registry's entries cross
   into a pool's workers as plain descriptions; the code is behind `load()`.
-- It cannot take a built-in's id. `risk` defaults to `write`, `where` to `"worker"`.
+- IDs cannot shadow built-ins. Defaults are `risk: "write"` and `where: "worker"`. `requiresWebWorker: true` hands calls to a page on hosts without Web Workers.
 - A burst offers each tool of its pool's registry as declared, read once with
   the lookups a page makes in its own (`assembly/plugins.js`): a package
   installed mid-burst is offered from the next. Code is looked up at each
@@ -189,10 +189,8 @@ A package registers an `agent:tool` plugin beside its views and datatypes:
   registered now, with the burst's context, `present` and `summarize` read
   from it; a `"host"` tool's never in the pool, as its calls park for a page.
   Code that does not load, or a package gone since, fails that call, saying so.
-- What a burst offers is what its pool has: in a browser, the page's packages
-  kept in automerge (not the site's built-in plugins, served over http:
-  tasks/PLANS.md); on a Node host, what its `--modules` settings name that
-  loads in Node. A Node host with no module list has only the task client, so
+- Browser pools mirror the page’s Automerge and HTTP packages. Node pools offer
+  the packages in their `--modules` settings that load in Node. A Node host with no module list has only the task client, so
   a burst there offers the agent's built-in tools alone.
 
 **What this exposes, for the isolation work:** other packages' tool code now

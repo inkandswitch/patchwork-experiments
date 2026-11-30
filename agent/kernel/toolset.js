@@ -36,6 +36,19 @@ export function matchingActions(entries, query, limit = 6) {
   return scored.sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id)).slice(0, limit).map(({ entry }) => entry)
 }
 
+/** Editors offered by the registry, with datatype-specific views before generic inspectors. */
+export function viewsForDatatype(views, datatype) {
+  const specific = []
+  const generic = []
+  for (const view of views) {
+    if (view.unlisted) continue
+    const supported = [].concat(view.supportedDatatypes ?? [])
+    if (supported.includes(String(datatype))) specific.push(view)
+    else if (supported.includes("*")) generic.push(view)
+  }
+  return [...specific, ...generic]
+}
+
 const EVERYDAY = new Set(["doc_read", "doc_search", "doc_tree", "doc_edit", "doc_create", "registry_list", "ask_user"])
 
 /** Only descriptions sent to the model change. Pending calls keep the same executor and scope. */
@@ -64,7 +77,14 @@ export function requestSchemas(toolset, doc) {
 /** Descriptions are safe to pass to tool discovery. Never pass executable tool objects. */
 export function discoveryContext(toolset, tool) {
   if (!tool?.discoversActions) return {}
-  return { findActions: (query) => findActions(toolset, query) }
+  return {
+    findActions: (query) => findActions(toolset, query),
+    actionsForDatatype: (datatype, packageIsSpecific) => toolset.tools.filter((action) => {
+      const supported = [].concat(action.supportedDatatypes ?? [])
+      if (supported.length) return supported.includes(datatype.id) || supported.includes("*")
+      return packageIsSpecific && action.source === datatype.importUrl
+    }).slice(0, 6).map((action) => action.id),
+  }
 }
 
 export function findActions(toolset, query) {

@@ -63,7 +63,7 @@ document.getElementById("run").onclick = async function () {
     registerPlugins(plugins, location.origin + "/draft/assumptions/index.js")
     const { docRead, docCreate } = await import("/draft/agent/tools/docs.js")
     const { buildToolset } = await import("/draft/agent/assembly/toolset.js")
-    const { findActions, requestSchemas } = await import("/draft/agent/kernel/toolset.js")
+    const { discoveryContext, requestSchemas } = await import("/draft/agent/kernel/toolset.js")
     const { fileSessionArtifacts } = await import("/draft/agent/session/folders.js")
     const { recordArtifact } = await import("/draft/agent/session/made.js")
     const { notesFolder, notesSection } = await import("/draft/agent/knowledge/notes.js")
@@ -72,7 +72,7 @@ document.getElementById("run").onclick = async function () {
     const session = await repo.create2()
     session.change((doc) => initSession(doc, { title: "Sourced estimate" }))
     const set = await buildToolset(session.doc())
-    const ctx = { repo, rootFolderUrl: project.url, findActions: (q) => findActions(set, q) }
+    const ctx = { repo, rootFolderUrl: project.url, hasTool: (id) => !!set.get(id), ...discoveryContext(set, docCreate) }
     check(
       "Patchwork package registry and repo",
       isValidAutomergeUrl(project.url) && getRegistry("patchwork:datatype").has("assumptions"),

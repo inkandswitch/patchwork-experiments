@@ -158,9 +158,9 @@ version, marked when changed since).
   <register>, name: "reg" }] }`, then `import reg` in a cell. Another
   notebook's functions: link it and `import model_1`. Or read any document
   with `patchwork.load("automerge:…")`, writing the URL in the cell.
-- Run: `notebook_run { url }` runs every code cell; `cells: [3, 5]` (cell
+- Run: `notebook_run { url }` runs every code cell in the browser pool’s dedicated worker; `cells: [3, 5]` (cell
   numbers from 1, as the report prints them, or ids) runs some, in the
-  kernel earlier calls left; `restart: true` starts fresh. Outputs and
+  kernel earlier calls left in that runner. A fresh runner or `restart: true` starts fresh. Outputs and
   execution counts are written into the notebook as they arrive.
 - The report: whether the notebook was stale before the run and why, one
   line per cell (ok, or the error and its traceback's tail), the `id value`

@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from "vitest"
 import { generateAutomergeUrl } from "@automerge/automerge-repo"
 import { fsWrite, fsList, fsRead, fsDelete, fsEdit } from "./folders.js"
+import { runTool, pluginTool } from "../kernel/tool.js"
+import { discoveryContext, toolsetOf } from "../kernel/toolset.js"
 import * as host from "../host/import.js"
 import { docCreate, fileInFolder } from "./docs.js"
 import { needsApproval as approval, askOf } from "../session/grants.js"
@@ -33,6 +35,21 @@ describe("fs_write creates what does not exist", () => {
     expect(file.content).toBe("hello")
     expect(file.mimeType).toBe("text/markdown")
     expect(file["@patchwork"].type).toBe("file")
+  })
+
+  it("keeps new SVGs viewable and editable as UTF-8, including batch writes", async () => {
+    const repo = fakeRepo()
+    const path = "Plan.SVG"
+    const first = '<svg xmlns="http://www.w3.org/2000/svg"><title>épure</title></svg>'
+    await fsWrite.execute({ files: { [path]: first } }, ctx(repo))
+    const file = repo.docs.get(entry(repo, "automerge:root", path).url)
+    expect(file).toMatchObject({ extension: "svg", mimeType: "image/svg+xml" })
+    expect(new TextDecoder().decode(file.content)).toBe(first)
+    await fsEdit.execute({ path, edits: [{ op: "replace", find: "épure", text: "coupe" }] }, ctx(repo))
+    expect(new TextDecoder().decode(file.content)).toBe(first.replace("épure", "coupe"))
+    await fsWrite.execute({ path, content: first }, ctx(repo))
+    expect(new TextDecoder().decode(file.content)).toBe(first)
+    expect(await fsRead.execute({ path }, ctx(repo))).toContain("épure")
   })
 
   it("creates intermediate folders", async () => {
@@ -372,6 +389,43 @@ describe("data kept as a file is pointed at a datatype instead", () => {
 })
 
 describe("doc_create files what it makes", () => {
+
+  it("distinguishes discovery, unsupported requests, and real document creation", async () => {
+    const repo = fakeRepo()
+    const type = { id: "drawing", name: "Drawing", importUrl: "design-package", module: {} }
+    const types = { load: async (id) => id === type.id ? type : null, all: () => [type] }
+    const views = { all: () => [{ id: "draw", supportedDatatypes: ["drawing"] }] }
+    const stub = vi.spyOn(host, "hostImport").mockResolvedValue({
+      getRegistry: (kind) => kind === "patchwork:datatype" ? types : views,
+      async createDocOfDatatype2(_type, repo, init) {
+        const handle = await repo.create2()
+        handle.change(init)
+        return handle
+      },
+    })
+    const tools = toolsetOf([
+      pluginTool({ id: "measure", supportedDatatypes: ["drawing"] }, null),
+      pluginTool({ id: "save", importUrl: "design-package" }, null),
+      pluginTool({ id: "unrelated", description: "Tests a drawing package" }, null),
+      { id: "view_mount" },
+    ])
+    const context = { ...ctx(repo), ...discoveryContext(tools, docCreate), hasTool: id => !!tools.get(id) }
+    try {
+      const unknown = await runTool(docCreate, { datatype: "missing" }, context)
+      expect(unknown).toMatchObject({ isError: true, summary: "doc_create failed" })
+      expect(unknown.output).toMatch(/Nothing was created/)
+      const found = await runTool(docCreate, { query: "drawing", datatype: "drawing" }, context)
+      expect(found).toMatchObject({ isError: false, doc: null, summary: "matching document types", facts: { offeredTools: ["measure", "save"] } })
+      expect(repo.docs.size).toBe(1)
+      const created = await runTool(docCreate, { datatype: "drawing", title: "Plan" }, context)
+      expect(created).toMatchObject({ isError: false, summary: "created drawing · Plan", doc: { kind: "drawing" }, facts: { offeredTools: ["measure", "save", "view_mount"] } })
+      types.all = () => [type, { ...type, id: "invoice" }]
+      const headless = await runTool(docCreate, { datatype: "drawing" }, { ...context, hasTool: () => false })
+      expect(headless.facts.offeredTools).toEqual(["measure"])
+    } finally {
+      stub.mockRestore()
+    }
+  })
 
   it("resolves an explicit workspace root before creating and distinguishes an omitted destination", async () => {
     const repo = fakeRepo()

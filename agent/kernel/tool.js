@@ -89,7 +89,9 @@ export function pluginTool(description, current) {
     name: description.name ?? description.id,
     description: description.description ?? "",
     input_schema: description.input_schema ?? { type: "object", properties: {} },
-    where: description.where ?? "worker",
+    supportedDatatypes: description.supportedDatatypes,
+    // An ordinary session on a Node host can still hand a browser-only operation to its page.
+    where: description.requiresWebWorker && typeof Worker !== "function" ? "host" : description.where ?? "worker",
     risk: description.risk ?? "write",
     alwaysAsk: description.alwaysAsk ?? false,
     // The package's word that this tool works only through the context

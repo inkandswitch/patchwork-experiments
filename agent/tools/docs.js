@@ -10,7 +10,7 @@
  * what it is looking at.
  */
 
-import { matchingActions } from "../kernel/toolset.js"
+import { matchingActions, viewsForDatatype } from "../kernel/toolset.js"
 import { hostImport } from "../host/import.js"
 import { applyOps, opLabel, valueAtOrThrow, OP_NAMES } from "../documents/ops.js"
 import { isBytes, isLines, textForm, textOf, valueAt } from "../documents/values.js"
@@ -528,14 +528,20 @@ export const docCreate = {
   async execute(input, ctx) {
     const { getRegistry, createDocOfDatatype2 } = await hostImport("plugins")
     const types = getRegistry("patchwork:datatype")
-    const datatype = !input.query && input.datatype ? await types.load(input.datatype) : null
-    if (!datatype) {
+    const related = (type) => {
+      if (!ctx.actionsForDatatype) return []
+      const packageIsSpecific = !!type.importUrl && !types.all().some((other) => other.id !== type.id && other.importUrl === type.importUrl)
+      return ctx.actionsForDatatype(type, packageIsSpecific)
+    }
+    if (input.query || !input.datatype) {
       const query = input.query ?? input.datatype ?? ""
       const choices = matchingActions(types.all(), query)
-      const actions = ctx.findActions?.(query) ?? []
-      const lines = [...choices.map((p) => "Datatype " + p.id + " — " + (p.name ?? p.id)), ...actions.map((p) => p.id + " — " + p.name)]
-      return { text: lines.length ? "Available choices (nothing created):\n" + lines.join("\n") : "No matching datatype or action. Try a shorter query.", facts: { offeredTools: actions.map((p) => p.id) } }
+      const actions = [...new Set(choices.flatMap(related))].slice(0, 6)
+      const lines = [...choices.map((p) => "Datatype " + p.id + " — " + (p.name ?? p.id)), ...actions]
+      return { text: lines.length ? "Available choices (nothing created):\n" + lines.join("\n") : "No matching datatype or action. Try a shorter query.", facts: { offeredTools: actions } }
     }
+    const datatype = await types.load(input.datatype)
+    if (!datatype) throw new Error(`Datatype '${input.datatype}' is unavailable here. Nothing was created. Use doc_create with query to find an installed datatype.`)
     // Check the destination before creating a document that might otherwise be orphaned.
     const destination = input.folder === "root" ? ctx.rootFolderUrl : input.folder
     if (input.folder === "root" && !destination) throw new Error("The workspace root is unavailable here. Pass a destination folder URL.")
@@ -549,20 +555,22 @@ export const docCreate = {
 
     const filed = folder ? await fileInFolder(ctx.repo, folder.url, { name: input.title || input.datatype, type: input.datatype, url: handle.url }) : null
 
-    const actions = ctx.findActions?.(input.datatype) ?? []
-    const next = actions.length ? "\nRelated actions: " + actions.map((p) => p.id).join(", ") : ""
+    const actions = related(datatype)
+    if (ctx.hasTool?.("view_mount") && viewsForDatatype(getRegistry("patchwork:tool").all(), datatype.id).length) actions.push("view_mount")
+    const next = actions.length ? "\nRelated actions: " + actions.join(", ") : ""
     return {
-      text: `Created ${input.datatype} document: ${handle.url}${filed ? ` — filed in ${filed}` : " — no destination folder supplied"}. Use its native actions where available, or doc_read the fields you need to edit.` + next,
+      text: `Created ${input.datatype} document: ${handle.url}${filed ? ` — filed in ${filed}` : " — no destination folder supplied"}. Read its fields with doc_read and change them with doc_edit.` + next,
       // Without this the new document is reachable from this one line of the
       // transcript and nowhere else — the shortest path to losing the thing the
       // user just asked for.
       doc: { url: handle.url, name: input.title || input.datatype, kind: input.datatype },
-      facts: { plugins: [{ type: "patchwork:datatype", id: input.datatype }], offeredTools: actions.map((p) => p.id) },
+      facts: { plugins: [{ type: "patchwork:datatype", id: input.datatype }], offeredTools: actions },
     }
   },
-  summarize(input) {
-    if (input?.query || !input?.datatype) return "matching document types"
-    return `created ${input.datatype}${input.title ? " · " + input.title : ""}`
+  summarize(input, _output, facts) {
+    const created = facts?.plugins?.[0]?.id
+    if (!created) return "matching document types"
+    return `created ${created}${input.title ? " · " + input.title : ""}`
   },
 }
 
