@@ -28,16 +28,16 @@ export const importModule = (importUrl: string): Promise<any> =>
 /**
  * This worker's plugin registry, the one a task's code gets by importing
  * `@inkandswitch/patchwork-plugins` through the page's import map, made to
- * agree with each snapshot it is handed. A plugin's load() is core's
- * `importPluginFromFolderDocUrl`, as on the page: its package is served by
- * this site's service worker; its module is imported only then, so `own`,
+ * agree with each snapshot it is handed. Core's package loader resolves
+ * HTTP packages and pinned Automerge packages as it does on the page.
+ * The module is imported on first use, so `own`,
  * which stands where nothing installed has its type and id (`mirror`), needs
  * only the registry's.
  */
 export async function pluginMirror(own: { type: string; id: string }[]): Promise<(plugins: PluginsHere) => void> {
   const registry = await (self as any).importShim('@inkandswitch/patchwork-plugins');
   const agree = mirror(registry.getRegistry, async (importUrl, type, id) =>
-    (await (self as any).importShim('@inkandswitch/patchwork-filesystem')).importPluginFromFolderDocUrl(importUrl, type, id), own);
+    (await (self as any).importShim('@inkandswitch/patchwork-filesystem')).importPluginFromPackage(importUrl, type, id), own);
   return ({ snapshot }) => agree(snapshot);
 }
 

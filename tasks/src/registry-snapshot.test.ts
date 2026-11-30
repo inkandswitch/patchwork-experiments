@@ -128,16 +128,18 @@ describe('the sending side', () => {
     vi.useRealTimers();
   });
 
-  it('a snapshot is every plugin from a package kept in automerge, as plain data with its type and url', async () => {
+  it('a snapshot includes HTTP and Automerge packages and omits registrations with no source', async () => {
     const pkg = aPackage();
     const page = realm();
     page.getRegistry('patchwork:library').register({ id: 'maths', type: 'patchwork:library', name: 'Maths', load: async () => ({}) }, pkg(1));
     page.getRegistry('patchwork:tool').register({ id: 'here', type: 'patchwork:tool', name: 'Here', load: async () => ({}) }, 'https://example.invalid/here/');
     page.getRegistry('patchwork:tool').register({ id: 'view', type: 'patchwork:tool', name: 'View', icon: 'eye', render: () => {}, load: async () => ({}) }, pkg(1));
+    page.getRegistry('patchwork:tool').register({ id: 'local', type: 'patchwork:tool', name: 'Local', load: async () => ({}) }, undefined as any);
     await page.getRegistry('patchwork:library').load('maths');
     const snapshot = snapshotOf(page);
     expect(snapshot).toEqual([
       { id: 'maths', type: 'patchwork:library', name: 'Maths', importUrl: pkg(1) },
+      { id: 'here', type: 'patchwork:tool', name: 'Here', importUrl: 'https://example.invalid/here/' },
       { id: 'view', type: 'patchwork:tool', name: 'View', icon: 'eye', importUrl: pkg(1) },
     ]);
     expect(structuredClone(snapshot)).toEqual(snapshot);

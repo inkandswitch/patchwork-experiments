@@ -175,11 +175,10 @@ new version. A module the code already has stays the version it was.
 A pool's workers find out nothing themselves. In a browser, the tab that runs the pool sends its
 pool's worker its own registry, which core filled, as the pool starts and whenever any registry
 changes (registry types made later too); the pool's worker hands it to each run worker, in its
-settings as it starts and again on each change. What crosses is a snapshot: every plugin of a
-package kept in automerge, as its plain description, with the url, at heads, its package is
-imported from (`src/registry-snapshot.ts`). A run worker's registry is made to agree with the
+settings as it starts and again on each change. What crosses is a snapshot: each installed plugin’s description and
+its package URL, an HTTP(S) URL or an Automerge URL pinned to heads (`src/registry-snapshot.ts`). A run worker's registry is made to agree with the
 latest snapshot before any task's code is imported, and each plugin's `load()` imports its
-package in that worker, through the site's service worker, as the page's does. On a Node host,
+package in that worker with the same loader the page uses. On a Node host,
 `--modules automerge:…` names a module-settings document: the host runs core's ModuleWatcher on
 it, imports each package from disk (its files written by the same materialise that fetches task
 code), fills its own registry, and sends its threads the same snapshot with where each package is
