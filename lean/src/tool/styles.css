@@ -1,0 +1,108 @@
+.lean {
+  --lean-fg: #1f2328;
+  --lean-muted: #6b7280;
+  --lean-bg: #ffffff;
+  --lean-panel: #f6f7f9;
+  --lean-line: #e3e5e8;
+  --lean-good: #1a7f37;
+  --lean-bad: #cf222e;
+  --lean-warn: #9a6700;
+  --lean-info: #0969da;
+  --lean-busy: #8250df;
+  --lean-processing: rgba(130, 80, 223, 0.08);
+  color: var(--lean-fg);
+  background: var(--lean-bg);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  font: 13px/1.45 system-ui, -apple-system, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  .lean {
+    --lean-fg: #e6e6e6;
+    --lean-muted: #9aa0a6;
+    --lean-bg: #1b1d21;
+    --lean-panel: #23262b;
+    --lean-line: #34383e;
+    --lean-good: #3fb950;
+    --lean-bad: #f85149;
+    --lean-warn: #d29922;
+    --lean-info: #58a6ff;
+    --lean-busy: #bc8cff;
+    --lean-processing: rgba(188, 140, 255, 0.1);
+  }
+}
+.lean .bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--lean-line);
+  flex-wrap: wrap;
+}
+.lean .bar .name { font-weight: 600; }
+.lean .bar .server { margin-left: auto; color: var(--lean-muted); }
+.lean .chip { display: inline-flex; align-items: center; gap: 6px; }
+.lean .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--lean-muted); }
+.lean .dot[data-state="online"] { background: var(--lean-good); }
+.lean .good { color: var(--lean-good); }
+.lean .bad { color: var(--lean-bad); }
+.lean .busy { color: var(--lean-busy); }
+.lean .hint { color: var(--lean-muted); }
+.lean button {
+  font: inherit;
+  padding: 3px 10px;
+  border: 1px solid var(--lean-line);
+  border-radius: 6px;
+  background: var(--lean-panel);
+  color: var(--lean-fg);
+  cursor: pointer;
+}
+.lean button.link { border: none; background: none; padding: 0; color: var(--lean-info); }
+.lean .connect { padding: 10px 12px; border-bottom: 1px solid var(--lean-line); background: var(--lean-panel); }
+.lean .connect p { margin: 0 0 8px; max-width: 70ch; }
+.lean .connect .row { display: flex; gap: 8px; margin-top: 6px; }
+.lean .connect input {
+  flex: 1;
+  min-width: 0;
+  font: 12px ui-monospace, monospace;
+  padding: 4px 8px;
+  border: 1px solid var(--lean-line);
+  border-radius: 6px;
+  background: var(--lean-bg);
+  color: var(--lean-fg);
+}
+.lean .body { flex: 1; min-height: 0; display: flex; }
+.lean .editor { flex: 1; min-width: 0; overflow: auto; }
+.lean .editor .cm-editor { height: 100%; }
+.lean .editor .cm-scroller { font: 14px/1.5 "JuliaMono", "Menlo", ui-monospace, monospace; }
+.lean .editor .cm-editor.cm-focused { outline: none; }
+.lean .editor .cm-gutters { background: var(--lean-bg); color: var(--lean-muted); border-right: 1px solid var(--lean-line); }
+.lean .editor .cm-activeLine, .lean .editor .cm-activeLineGutter { background: color-mix(in srgb, var(--lean-info) 6%, transparent); }
+.lean .lean-processing { background: var(--lean-processing); }
+.lean .side {
+  width: 38%;
+  max-width: 560px;
+  min-width: 260px;
+  border-left: 1px solid var(--lean-line);
+  background: var(--lean-panel);
+  overflow: auto;
+  padding: 8px 12px 24px;
+}
+.lean .side h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--lean-muted); margin: 12px 0 6px; }
+.lean pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: 13px/1.45 "JuliaMono", "Menlo", ui-monospace, monospace; }
+.lean pre.goal { padding: 6px 8px; background: var(--lean-bg); border: 1px solid var(--lean-line); border-radius: 6px; margin-bottom: 6px; }
+.lean .done { color: var(--lean-good); }
+.lean .msg { padding: 6px 8px; border-left: 3px solid var(--lean-muted); background: var(--lean-bg); border-radius: 0 6px 6px 0; margin-bottom: 6px; }
+.lean .msg.error { border-left-color: var(--lean-bad); }
+.lean .msg.warning { border-left-color: var(--lean-warn); }
+.lean .msg.information { border-left-color: var(--lean-info); }
+.lean .msg .sev { font-size: 11px; text-transform: uppercase; color: var(--lean-muted); }
+.lean .msg a { color: var(--lean-info); text-decoration: none; font-size: 12px; }
+.lean .page { padding: 16px; max-width: 760px; }
+.lean table.figures td { padding: 2px 16px 2px 0; vertical-align: top; }
+@media (max-width: 720px) {
+  .lean .body { flex-direction: column; }
+  .lean .side { width: auto; max-width: none; min-width: 0; border-left: none; border-top: 1px solid var(--lean-line); max-height: 45%; }
+}
