@@ -128,10 +128,14 @@ function renderImage(image_, state) {
   const caption = el("figcaption")
   const updateCaption = () => {
     if (figure.dataset.size === "large") caption.textContent = "click to shrink"
-    else caption.textContent = figure.dataset.tall ? "center detail · click to enlarge" : "click to enlarge"
+    else caption.textContent = figure.dataset.tall ? "the top of it · click to see all of it" : "click to enlarge"
   }
   image.addEventListener("load", () => {
-    if (image.naturalHeight > 2 * image.naturalWidth) figure.dataset.tall = "yes"
+    // At the panel's width, taller than the preview's height cap (styles.css)
+    // lets it be: only its top shows.
+    const width = image.clientWidth || figure.clientWidth || image.naturalWidth
+    const cap = parseFloat(globalThis.getComputedStyle?.(image).maxHeight) || 352
+    if (image.naturalWidth && (image.naturalHeight / image.naturalWidth) * width > cap) figure.dataset.tall = "yes"
     updateCaption()
   }, { once: true })
   image.alt = "what the agent captured"

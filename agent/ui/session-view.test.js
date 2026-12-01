@@ -538,7 +538,7 @@ describe("transcript rendering", () => {
     Object.defineProperties(img, { naturalWidth: { value: 600 }, naturalHeight: { value: 3429 } })
     img.dispatchEvent(new Event("load"))
     expect(figure.dataset.tall).toBe("yes")
-    expect(figure.textContent).toContain("center detail")
+    expect(figure.textContent).toContain("the top of it")
     figure.click()
     expect(figure.textContent).toBe("click to shrink")
     expect(img.getAttribute("src")).toBe(image)
