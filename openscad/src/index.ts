@@ -9,6 +9,7 @@ export const plugins = [
 		type: "patchwork:datatype",
 		id: "openscad",
 		name: "OpenSCAD",
+		description: "A parametric 3D CAD model written as OpenSCAD source, with a live preview: parts to print, cut or place in a scene.",
 		icon: "Box",
 		async load() {
 			return (await import("./datatype")).OpenscadDatatype
