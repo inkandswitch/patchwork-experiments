@@ -91,7 +91,18 @@ async function runProbe() {
   register.change((d: any) => (d.entries.boat_mass_kg.value.nominal = 8900))
   const afterChange = await notebookRun.execute({ url: model2.url, check: true }, ctx as any)
   const rerun = await notebookRun.execute({ url: model2.url, cells: [3] }, ctx as any)
-  return { asked, notebook: model2.url, report, elapsed, run, outputs, counts, afterRename, afterChange, rerun, outputsAfter: model2.doc().cells.map((c: any) => (c.outputs ?? []).map((o: any) => String(o.text ?? "")).join("")) }
+  const outputsAfter = model2.doc().cells.map((c: any) => (c.outputs ?? []).map((o: any) => String(o.text ?? "")).join(""))
+
+  // `code`: a cell added and run in one call. In the kernel still up from the
+  // rerun, only the new cell runs; in a notebook as doc_create makes it (no
+  // cells), a fresh kernel; and a plot comes back as an image.
+  const textOf = (out: any) => (typeof out === "string" ? out : out.text)
+  const added = textOf(await notebookRun.execute({ url: model2.url, code: "doubled = round(d * 2, 1)\ndoubled" }, ctx as any))
+  const scratch = make({ "@patchwork": { type: I("jupyter-notebook") }, title: I("Scratch"), nbformat: 4, nbformat_minor: 5, metadata: {}, cells: [] })
+  const first = textOf(await notebookRun.execute({ url: scratch.url, code: "import numpy as np\nint(np.arange(4).sum())" }, ctx as any))
+  const plot = await notebookRun.execute({ url: scratch.url, code: "import matplotlib.pyplot as plt\nplt.plot([1, 2, 3], [2, 4, 1])\nplt.show()" }, ctx as any)
+  const plotted = { text: textOf(plot), image: typeof plot === "string" ? null : plot.image.slice(0, 40) }
+  return { asked, notebook: model2.url, report, elapsed, run, outputs, counts, afterRename, afterChange, rerun, outputsAfter, added, first, plotted, scratchCells: scratch.doc().cells.length }
 }
 
 if (typeof document === "undefined") {

@@ -8,7 +8,7 @@ import { NotebookWriter } from "../shared/notebook-writer"
 import { forDocument, runHooks } from "../shared/run"
 import { syncedWithServer, syncNote } from "../shared/sync"
 import type { KernelClient } from "../native/src/kernel/types"
-import { linkImports, pickCells, registerIds, report, staleLine } from "../src/notebook-run"
+import { cellsToRun, figureOf, linkImports, pickCells, registerIds, report, staleLine } from "../src/notebook-run"
 
 /** A DocHandle over an Automerge document, as far as the writer needs one. */
 function handleOf(doc: any) {
@@ -46,6 +46,9 @@ function fakeKernel(): KernelClient & { silent: string[]; restartCount: number; 
       for (const line of source.split("\n")) {
         const [verb, ...rest] = line.split(" ")
         if (verb === "print") onIOPub({ header: { msg_type: "stream" }, content: { name: "stdout", text: `${rest.join(" ")}\n` } })
+        // A cell's last expression, as IPython reports it; `\n` in it stands for a line break.
+        if (verb === "value") onIOPub({ header: { msg_type: "execute_result" }, content: { execution_count: count, data: { "text/plain": rest.join(" ").replaceAll("\\n", "\n") }, metadata: {} } })
+        if (verb === "draw") onIOPub({ header: { msg_type: "display_data" }, content: { data: { "image/png": "iVBORw0KGgo=\n", "text/plain": "<Figure>" }, metadata: {} } })
         if (verb === "raise") {
           const traceback = ["\x1b[31mTraceback (most recent call last)\x1b[0m", `  File "<cell>", line 1`, `ValueError: ${rest.join(" ")}`]
           onIOPub({ header: { msg_type: "error" }, content: { ename: "ValueError", evalue: rest.join(" "), traceback } })
@@ -461,5 +464,58 @@ describe("syncing with the server before a run", () => {
   test("every connected server must have caught us up", async () => {
     const f = fake(["a", "b"], { a: true, b: false })
     expect(await syncedWithServer(f.repo, f.handle, { timeoutMs: 20 })).toEqual({ status: "timeout" })
+  })
+})
+
+describe("notebook_run with code: one call adds a cell and runs it", () => {
+  test("the cell is added after the last one, in the shape the view's own cells have", () => {
+    const { handle, writer } = setup([{ id: "m", cell_type: "markdown", source: "# M", metadata: {} }, code("a", "print 1")])
+    const id = writer.appendCodeCell("value 42")
+    const cells = (handle.doc() as any).cells
+    expect(cells.map((c: any) => String(c.id))).toEqual(["m", "a", id])
+    const added = JSON.parse(JSON.stringify(cells[2]))
+    const earlier = JSON.parse(JSON.stringify(cells[1]))
+    expect(Object.keys(added).sort()).toEqual(Object.keys(earlier).sort())
+    expect(added).toMatchObject({ cell_type: "code", source: "value 42", outputs: [], execution_count: null, metadata: {} })
+  })
+
+  test("adds to a notebook that has no cells yet", () => {
+    const { handle, writer } = setup([])
+    const id = writer.appendCodeCell("value 1")
+    expect((handle.doc() as any).cells.map((c: any) => String(c.id))).toEqual([id])
+  })
+
+  const doc = { cells: [{ id: "m", cell_type: "markdown" }, { id: "a", cell_type: "code" }, { id: "new", cell_type: "code" }] }
+  test.each([
+    [{ added: "new", live: true }, {}, ["new"]],
+    [{ added: "new", live: false }, {}, ["a", "new"]],
+    [{ added: null, live: true }, {}, ["a", "new"]],
+    [{ added: "new", live: true }, { cells: [2] }, ["a"]],
+    [{ added: "new", live: false }, { cells: "all" }, ["a", "new"]],
+  ])("with %j and %j it runs %j", (state, input, ids) => {
+    expect(cellsToRun(doc, input as any, state as any)).toEqual(ids)
+  })
+
+  test("the report gives the cell's value and says it drew, and the figure can be handed to the model", async () => {
+    const { handle, writer, runner, hooks } = setup([code("a", "print setup")])
+    const id = writer.appendCodeCell("value 0.4567\ndraw")
+    const outcome = await runner.run(cellsToRun(handle.doc(), {}, { added: id, live: false }))
+    const text = report({ title: "Model 2", doc: handle.doc(), outcome, last: hooks.last(), elapsedMs: 10 })
+    expect(text).toMatch(/cell 1 ok \[1\]\ncell 2 ok \[2\]/)
+    expect(text).toContain("Values (each cell's last expression):\n  cell 2 → 0.4567")
+    expect(text).toContain("Figures: cell 2 drew a figure.")
+    expect(figureOf(handle.doc(), id)).toBe("data:image/png;base64,iVBORw0KGgo=")
+    expect(figureOf(handle.doc(), "a")).toBeNull()
+  })
+
+  test("a value over several lines (a table) keeps its rows, bounded", async () => {
+    const rows = Array.from({ length: 30 }, (_, i) => `row ${i}`).join("\\n")
+    const { handle, writer, runner, hooks } = setup([])
+    const id = writer.appendCodeCell(`value header\\n${rows}`)
+    const outcome = await runner.run([id])
+    const text = report({ title: "T", doc: handle.doc(), outcome, last: hooks.last(), elapsedMs: 10 })
+    expect(text).toContain("  cell 1 → header\n      row 0\n      row 1")
+    expect(text).toContain("… 15 more lines")
+    expect(text).not.toContain("row 29")
   })
 })

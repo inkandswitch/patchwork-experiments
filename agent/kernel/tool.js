@@ -99,6 +99,10 @@ export function pluginTool(description, current) {
     // (kernel/toolset.js scopedTools). Read from the metadata, as plain JSON,
     // and only as exactly true.
     scoped: description.scoped === true,
+    // The package's word that a model should know of this tool from the
+    // first request (kernel/toolset.js requestSchemas), not only once a
+    // search finds it. Plain JSON, and only as exactly true.
+    ...(description.upfront === true ? { upfront: true } : {}),
     // What a call is about, and which tools its grants are shared with, for
     // approval (session/grants.js askOf).
     target: description.target,

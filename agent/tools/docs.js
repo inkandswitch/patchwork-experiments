@@ -210,6 +210,7 @@ async function readDocuments({ url, query, ...options }, ctx) {
 
 export const docRead = {
   id: "doc_read",
+  upfront: true,
   present: {
     verb: "read",
     detail: (i, subject) => i.query ?? (Array.isArray(i.url) ? i.url.length + " documents" : pathLabel(i.path) ?? (i.shapeOnly ? "shape" : shortDoc(i.url, subject))),
@@ -389,6 +390,7 @@ const MAX_REPORT = 6000
 
 export const docEdit = {
   id: "doc_edit",
+  upfront: true,
   present: { verb: "edit", detail: (i) => describeOps(i.ops), body: "edits" },
   name: "Edit document",
   // The url defaults to the session's subject in execute(), so it does here.
@@ -507,6 +509,7 @@ export const docEdit = {
 
 export const docCreate = {
   id: "doc_create",
+  upfront: true,
   discoversActions: true,
   present: { verb: "create", detail: (i) => i.title || i.datatype || null },
   name: "Create document",

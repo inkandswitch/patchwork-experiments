@@ -49,9 +49,24 @@ export function viewsForDatatype(views, datatype) {
   return [...specific, ...generic]
 }
 
-const EVERYDAY = new Set(["doc_read", "doc_search", "doc_tree", "doc_edit", "doc_create", "registry_list", "ask_user"])
+/**
+ * Does this tool describe itself in every request? Its own word (`upfront:
+ * true`), a built-in's or a package's alike: the everyday operations, and
+ * whatever an installed package says a model should know it can reach for
+ * from the start — a notebook to compute in, say — rather than find out by
+ * searching for something it does not know is there.
+ */
+export const isUpfront = (tool) => tool?.upfront === true
 
-/** Only descriptions sent to the model change. Pending calls keep the same executor and scope. */
+/**
+ * The tool descriptions a request carries. Only descriptions sent to the
+ * model change: pending calls keep the same executor and scope.
+ *
+ * In a session that discovers its actions (it has registry_list and no list
+ * of enabled tools): the tools that are upfront, then each action discovered
+ * or called since the last summary, in the order it was found, so the
+ * request's prefix stays byte-stable as the work finds more.
+ */
 export function requestSchemas(toolset, doc) {
   if (!toolset.get("registry_list") || Array.isArray(doc.tools?.enabled)) return toolset.schemas
   const turns = (doc.turns ?? []).filter((turn) => !turn.streaming)
@@ -65,11 +80,11 @@ export function requestSchemas(toolset, doc) {
       }
     }
   }
-  // Keep the existing schema prefix byte-stable as the task discovers more actions.
-  const schemas = toolset.schemas.filter((schema) => EVERYDAY.has(schema.id))
+  const upfront = (id) => isUpfront(toolset.get(id))
+  const schemas = toolset.schemas.filter((schema) => upfront(schema.id))
   const byId = new Map(toolset.schemas.map((schema) => [schema.id, schema]))
   for (const id of discovered) {
-    if (!EVERYDAY.has(id) && byId.has(id)) schemas.push(byId.get(id))
+    if (!upfront(id) && byId.has(id)) schemas.push(byId.get(id))
   }
   return schemas
 }

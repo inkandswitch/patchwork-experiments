@@ -99,6 +99,7 @@ export async function walkTree(
 
 export const docSearch = {
   id: "doc_search",
+  upfront: true,
   present: { verb: "search docs", detail: (i) => (i.query ? `“${i.query}”` : null) },
   name: "Find documents",
   description:
@@ -218,6 +219,7 @@ export async function searchDocuments(input, ctx, options) {
 
 export const docTree = {
   id: "doc_tree",
+  upfront: true,
   present: { verb: "browse", detail: () => null },
   name: "Outline my documents",
   description:

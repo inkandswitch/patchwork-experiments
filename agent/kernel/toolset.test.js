@@ -8,6 +8,7 @@ it("appends newly discovered actions without moving the request's existing schem
       name: id,
       description: id,
       input_schema: { type: "object" },
+      ...(id === "doc_read" || id === "registry_list" ? { upfront: true } : {}),
     })),
   )
   const doc = { turns: [{ role: "user", blocks: [] }] }
@@ -44,4 +45,24 @@ it("offers a nested-worker plugin in a browser worker and preserves the page fal
       vi.unstubAllGlobals()
     }
   }
+})
+
+it("describes from the first request whatever declares itself upfront, a package's tool as much as a built-in", async () => {
+  const { pluginTool } = await import("./tool.js")
+  const builtin = (id, upfront) => ({ id, name: id, description: id, input_schema: { type: "object" }, ...(upfront ? { upfront } : {}) })
+  const notebook = pluginTool({ id: "notebook_run", description: "Python in a notebook", upfront: true }, null)
+  const other = pluginTool({ id: "observable_run", description: "JavaScript in a notebook", upfront: true }, null)
+  const quiet = pluginTool({ id: "openfoam_case", description: "CFD" }, null)
+  const set = toolsetOf([builtin("doc_read", true), builtin("registry_list", true), builtin("web_fetch"), notebook, quiet, other])
+  const doc = { turns: [{ role: "user", blocks: [] }] }
+  expect(requestSchemas(set, doc).map((s) => s.id)).toEqual(["doc_read", "registry_list", "notebook_run", "observable_run"])
+  // Calling one changes nothing about where it sits: it was already there.
+  doc.turns.push({ id: "t1", role: "assistant", blocks: [{ type: "call", tool: "notebook_run" }, { type: "call", tool: "web_fetch" }] })
+  expect(requestSchemas(set, doc).map((s) => s.id)).toEqual(["doc_read", "registry_list", "notebook_run", "observable_run", "web_fetch"])
+})
+
+it("takes a package's upfront only as exactly true, as it takes scoped", async () => {
+  const { pluginTool } = await import("./tool.js")
+  for (const upfront of ["true", 1, "yes", {}, null]) expect(pluginTool({ id: "x", upfront }, null)).not.toHaveProperty("upfront")
+  expect(pluginTool({ id: "x", upfront: true }, null).upfront).toBe(true)
 })

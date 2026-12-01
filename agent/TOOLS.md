@@ -8,7 +8,7 @@ own transcript, it does through one.
       where, risk,                             who can run it, and whether it asks
       target?, group?, groupCovers?,           what a call is about, for approval
       alwaysAsk?, askWhen?,
-      scoped?, needs?,                         which sessions are offered it
+      scoped?, needs?, upfront?,               which sessions are offered it, and when
       present?,                                how its calls read in the log
       execute(input, ctx),
       summarize?(input, output),
@@ -33,6 +33,7 @@ decides anything about a tool.
 | `askWhen` | for an `edit` tool, a function of the input naming the calls that write source code, which need a grant |
 | `scoped` | `true`: a research step may have it too. `"only"`: a research step alone. Absent: full-access sessions alone |
 | `needs` | what it needs of the session, by name (`session/capabilities.js`) |
+| `upfront` | `true`: its description is in every request, so a model knows from the start it can reach for it (the everyday document operations; a package's notebook). Otherwise a model learns of it when a search finds it |
 | `asksHuman` | its call is a question to the person, answered and never approved |
 | `present` | `{ verb, detail, body?, format? }`, each a string or a function of the input: how a call reads in the log, and how it opens — `body` names a layout for its input (`files`, `edits`, `question`), `format` says what its result's text is (`markdown`, or a language such as `js`). It is worked out when the call is written and kept on the call, since a view has only the document. A package's tool exports `present` beside `execute` |
 
@@ -41,7 +42,7 @@ decides anything about a tool.
 `kernel/toolset.js` decides, from the declarations and the session document:
 
 - A **full-access session** can call its enabled built-ins and plugins. By default,
-  each model request describes the everyday operations and actions discovered or used
+  each model request describes the tools that declare `upfront` and the actions discovered or used
   in the visible conversation. Follow-up messages retain these actions until compaction removes their discovery or use. An explicit `tools.enabled` list supplies its schemas directly.
 - A **research step** (`session.scope`) is offered the built-ins that declare
   `scoped`, and the plugins that declare `scoped: true` and `where: "worker"`.
@@ -175,7 +176,7 @@ A package registers an `agent:tool` plugin beside its views and datatypes:
     {
       type: "agent:tool",
       id, name, description, input_schema, where, risk,
-      target?, group?, groupCovers?, alwaysAsk?, scoped?, supportedDatatypes?, requiresWebWorker?,
+      target?, group?, groupCovers?, alwaysAsk?, scoped?, upfront?, supportedDatatypes?, requiresWebWorker?,
       async load() { return (await import("./agent.js")).default },   // { execute, summarize? }
     }
 

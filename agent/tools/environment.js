@@ -80,6 +80,7 @@ export function listRegistries(registries, options) {
 
 export const registryList = {
   id: "registry_list",
+  upfront: true,
   discoversActions: true,
   present: { verb: "installed", detail: (i) => i.search || i.type || null },
   name: "List installed plugins",

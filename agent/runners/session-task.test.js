@@ -192,6 +192,14 @@ describe("the tools a burst has: its pool's registry", () => {
     expect(JSON.stringify(requests[0].body.messages[0])).not.toContain("pkg-howto")
   })
 
+  it("describes a package's tool from the first request when it says it is upfront", async () => {
+    installed["agent:tool"] = [{ ...tool("pkg_compute", "worker", () => "42"), upfront: true }, tool("pkg_count", "worker", () => "3")]
+    const requests = provider(["Fine."])
+    const { input, ctx } = await world()
+    expect((await sessionTask(input, ctx)).outcome).toBe("idle")
+    expect(offered(requests[0]).sort()).toEqual([...everyday, "pkg_compute"].sort())
+  })
+
   it("runs a worker tool of another package in the burst, with the burst's context, and its result lands in the session, said as its code says", async () => {
     const seen = []
     const counting = tool("pkg_count", "worker", (input, ctx) => (seen.push({ input, ctx }), `counted ${input.what}`))

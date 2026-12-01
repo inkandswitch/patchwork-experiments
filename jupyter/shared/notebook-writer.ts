@@ -2,8 +2,8 @@ import type { DocHandle } from "@automerge/automerge-repo"
 import type * as nbformat from "@jupyterlab/nbformat"
 import { automerge } from "./automerge"
 import { emptyList, emptyMap, readString, toAutomerge } from "./json"
-import { asList, findCellIndex, outputsToDoc } from "./notebook-doc"
-import type { CellDoc, NotebookDoc } from "./schema"
+import { asList, cellToDoc, findCellIndex, outputsToDoc } from "./notebook-doc"
+import type { CellDoc, CellJSON, NotebookDoc } from "./schema"
 
 /**
  * The changes running a cell makes to a notebook document: outputs and
@@ -30,6 +30,17 @@ export class NotebookWriter {
     if (!doc) return undefined
     const index = findCellIndex(doc, id)
     return index < 0 ? undefined : doc.cells![index]
+  }
+
+  /** Adds a code cell holding `source` after the last cell, as the view's "add cell" does, and returns its id. */
+  appendCodeCell(source: string): string {
+    const id = crypto.randomUUID()
+    this.change(doc => {
+      if (!doc.cells) doc.cells = emptyList()
+      const cell: CellJSON = { id, cell_type: "code", source, metadata: {}, outputs: [], execution_count: null }
+      asList(doc.cells).insertAt(doc.cells.length, cellToDoc(cell))
+    })
+    return id
   }
 
   clearOutputs(id: string): void {
