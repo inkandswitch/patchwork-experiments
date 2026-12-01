@@ -4,7 +4,7 @@ import { makeTurn, callBlock, resultBlock } from "../session/blocks.js"
 import { toRequest, MAX_IMAGES_IN_REQUEST } from "../session/request.js"
 import { toOpenAIMessages } from "../providers/openrouter.js"
 import { runTool } from "../kernel/tool.js"
-import { canvasWithin, viewScreenshot, layOut } from "./screenshot.js"
+import { canvasWithin, canvasFilling, viewScreenshot, layOut, boxOf, tooSmall, framing, captureElement, MIN_SIDE, MAX_TALL } from "./screenshot.js"
 
 const IMAGE = "data:image/jpeg;base64,AAAA"
 
@@ -14,6 +14,12 @@ describe("a tool that answers with a picture", () => {
     const result = await runTool(tool, {}, {})
     expect(result.image).toBe(IMAGE)
     expect(result.output).toBe("Captured 800×600")
+  })
+
+  it("lets a tool report a failure without throwing", async () => {
+    const tool = { id: "view_screenshot", execute: async () => ({ text: "Screenshot not taken. It is 0×0.", isError: true }) }
+    const result = await runTool(tool, {}, {})
+    expect(result).toMatchObject({ isError: true, image: null, output: "Screenshot not taken. It is 0×0.", summary: "view_screenshot failed" })
   })
 
   it("leaves ordinary string results alone", async () => {
@@ -112,12 +118,122 @@ describe("view_screenshot", () => {
     ).rejects.toThrow(/No mount 'nope'/)
   })
 
-  it("refuses an element with no size, and says why", async () => {
+  it("refuses an element with no size: a failed call that says why, with no picture", async () => {
     const element = document.createElement("div")
     document.body.append(element)
-    await expect(
-      viewScreenshot.execute({ mountId: "m" }, { getMount: () => ({ container: element }) })
-    ).rejects.toThrow(/no size/)
+    const result = await runTool(viewScreenshot, { mountId: "m" }, { getMount: () => ({ container: element }) })
+    expect(result.isError).toBe(true)
+    expect(result.image).toBeNull()
+    expect(result.output).toMatch(/^Screenshot not taken\. The view has no size \(0×0\)/)
+    expect(result.summary).toBe("screenshot not taken")
+  })
+
+  it("refuses a sliver rather than sending a 2px-wide picture", async () => {
+    const element = sized("div", 2, 400)
+    document.body.append(element)
+    const result = await runTool(viewScreenshot, { mountId: "m" }, { getMount: () => ({ container: element }) })
+    expect(result.isError).toBe(true)
+    expect(result.image).toBeNull()
+    expect(result.output).toMatch(/is 2×400 pixels/)
+  })
+
+  it("on the live page, skips a <patchwork-view> with no box for the first one that has one", async () => {
+    const page = document.createElement("div")
+    const empty = document.createElement("patchwork-view") // a component view: display: contents, nothing drawn yet
+    empty.style.display = "contents"
+    const shown = sized("patchwork-view", 600, 400)
+    const canvas = sized("canvas", 600, 400)
+    let read = false
+    canvas.toDataURL = () => ((read = true), "x")
+    shown.append(canvas)
+    page.append(empty, shown)
+    document.body.append(page)
+    try {
+      const result = await viewScreenshot.execute({}, { element: page })
+      expect(read).toBe(true) // it photographed the second view
+      expect(result.isError).toBe(true) // "x" is no picture: refused, not thrown
+      expect(result.text).toMatch(/canvas read back empty/)
+    } finally {
+      page.remove()
+    }
+  })
+})
+
+/** An element with a layout size, as a browser would give it. */
+function sized(tag, width, height) {
+  const element = document.createElement(tag)
+  Object.defineProperties(element, { offsetWidth: { value: width }, offsetHeight: { value: height } })
+  return element
+}
+
+describe("judging a picture's size", () => {
+  it("passes anything at least MIN_SIDE on each side", () => {
+    expect(tooSmall({ width: MIN_SIDE, height: MIN_SIDE })).toBeNull()
+    expect(tooSmall({ width: 800, height: 20 })).toBeNull() // a toolbar is fine
+  })
+
+  it("names the two ways it fails: no size, and a sliver", () => {
+    expect(tooSmall({ width: 0, height: 0 })).toMatch(/has no size \(0×0\): it is hidden/)
+    expect(tooSmall({ width: 600, height: 0 })).toMatch(/600×0 pixels/)
+    expect(tooSmall({ width: 1, height: 300 }, "'.chart'")).toMatch(/^'\.chart' is 1×300 pixels/)
+    expect(tooSmall({ width: MIN_SIDE - 1, height: 500 })).not.toBeNull()
+  })
+
+  it("captures the top of something too tall to shrink into one picture", () => {
+    expect(framing({ width: 400, height: 400 * MAX_TALL })).toEqual({ width: 400, height: 400 * MAX_TALL, cropped: false })
+    expect(framing({ width: 400, height: 9000 })).toEqual({ width: 400, height: 400 * MAX_TALL, cropped: true })
+    expect(framing({ width: 2000, height: 30 })).toEqual({ width: 2000, height: 30, cropped: false })
+  })
+})
+
+describe("measuring an element however its page styled it", () => {
+  it("an inline element, which has no clientWidth, by its drawn rectangle", () => {
+    const span = document.createElement("span")
+    span.getBoundingClientRect = () => ({ left: 0, top: 0, width: 120.4, height: 18 })
+    expect(boxOf(span)).toEqual({ width: 120, height: 18 })
+  })
+
+  it("a display: contents element by what its children draw", () => {
+    const view = document.createElement("patchwork-view")
+    view.style.display = "contents"
+    const a = sized("div", 300, 100)
+    a.getBoundingClientRect = () => ({ left: 10, top: 20, width: 300, height: 100 })
+    const b = sized("div", 200, 50)
+    b.getBoundingClientRect = () => ({ left: 10, top: 120, width: 200, height: 50 })
+    view.append(a, b, document.createElement("div")) // a child with no box adds nothing
+    document.body.append(view)
+    expect(boxOf(view)).toEqual({ width: 300, height: 150 })
+    view.remove()
+  })
+
+  it("a display: contents element with nothing drawn yet as 0×0", () => {
+    const view = document.createElement("patchwork-view")
+    view.style.display = "contents"
+    document.body.append(view)
+    expect(boxOf(view)).toEqual({ width: 0, height: 0 })
+    view.remove()
+  })
+})
+
+describe("canvasFilling", () => {
+  it("reads a lone canvas only when it is the picture, not a 1px one in a corner", () => {
+    const view = sized("div", 600, 400)
+    const tiny = sized("canvas", 1, 1)
+    view.append(tiny)
+    expect(canvasWithin(view)).toBe(tiny)
+    expect(canvasFilling(view, boxOf(view))).toBeNull()
+
+    const full = sized("canvas", 600, 380)
+    const other = sized("div", 600, 400)
+    other.append(full)
+    expect(canvasFilling(other, boxOf(other))).toBe(full)
+  })
+
+  it("a canvas that is too small is refused before it is read", async () => {
+    const canvas = sized("canvas", 2, 2)
+    canvas.toDataURL = () => { throw new Error("must not be read") }
+    const shot = await captureElement(canvas, { doc: document })
+    expect(shot.rejected).toMatch(/2×2 pixels/)
   })
 })
 
@@ -151,9 +267,12 @@ describe("a mount whose transcript view is collapsed", () => {
     let measuredLaidOut = null
     const canvas = document.createElement("canvas")
     canvas.toDataURL = () => (measuredLaidOut = laidOut(), "x") // too short to be a picture: stops after the size check
+    // It fills the container, so it is read directly.
+    Object.defineProperties(canvas, { clientWidth: { get: () => (laidOut() ? 600 : 0) }, clientHeight: { get: () => (laidOut() ? 400 : 0) } })
     container.append(canvas)
-    const attempt = viewScreenshot.execute({ mountId: "m" }, { getMount: () => ({ container }) })
-    await expect(attempt).rejects.toThrow(/canvas read back empty/)
+    const result = await viewScreenshot.execute({ mountId: "m" }, { getMount: () => ({ container }) })
+    expect(result.isError).toBe(true)
+    expect(result.text).toMatch(/canvas read back empty/)
     expect(measuredLaidOut).toBe(true)
     expect(container.parentElement).toBe(hidden)
   })

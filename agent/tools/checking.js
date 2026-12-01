@@ -27,7 +27,7 @@
 import { viewsForDatatype } from "../kernel/toolset.js"
 import { hostImport } from "../host/import.js"
 import { truncate, preview, changesBetween } from "../documents/format.js"
-import { capture, HOLDER_STYLE } from "./screenshot.js"
+import { captureElement, HOLDER_STYLE, VIEW_BOX_STYLE } from "./screenshot.js"
 import { treeNode, treeEntries } from "../documents/tree.js"
 import { contentText } from "../documents/values.js"
 
@@ -433,9 +433,9 @@ export function viewElementFields({ ctx, handle, toolId }) {
 async function finishMount({ render, handle, toolId, doc, notes, ctx }) {
   const container = doc.createElement("div")
   container.className = "agent-mount"
-  // Give percentage-sized tools a viewport both here and when the transcript
-  // adopts them. A minimum height lets a long editor size its sibling canvas.
-  container.style.cssText = "position:relative;width:100%;height:100%;box-sizing:border-box;overflow:auto"
+  // The box `<patchwork-view>` gives a tool, so it lays out as it will in
+  // Patchwork and has a size to photograph (VIEW_BOX_STYLE says why).
+  container.style.cssText = VIEW_BOX_STYLE
   // What a tool finds on the element Patchwork mounts it in (`<patchwork-view>`,
   // PatchworkViewElementBase in core/elements). Without it the container was a
   // bare div: OpenSCAD's `element.repo.find` threw, so every import bound as
@@ -603,12 +603,13 @@ function requireMount(mountId, ctx) {
  * person watching nothing at all. A thumbnail costs a few kilobytes and answers
  * both. Best effort: a capture that fails must not fail the mount.
  */
-async function captureMount(container, doc) {
-  try {
-    return (await capture({ maxWidth: 520 }, container, doc)).image
-  } catch {
+async function captureMount(container, doc, notes) {
+  const shot = await captureElement(container, { doc, maxWidth: 520, what: "The mounted view" })
+  if (shot.rejected) {
+    notes?.push(`No picture: ${shot.rejected}`)
     return null
   }
+  return shot.image
 }
 
 const MOUNT_PROPS = {
@@ -676,7 +677,7 @@ export const viewMount = {
     notes.push("")
     notes.push(`mountId: ${mountId} — use view_interact / view_inspect with it, then view_unmount.`)
 
-    const image = mount.mounted && input.screenshot === true ? await captureMount(mount.container, doc) : null
+    const image = mount.mounted && input.screenshot === true ? await captureMount(mount.container, doc, notes) : null
     // What a view beside the call adopts, and what the call used, for code
     // that goes by it (knowledge/guides.js): the package folder it mounted
     // from, else the installed tool the document opened in.
@@ -944,7 +945,7 @@ export const toolCheck = {
       if (mount.mounted) {
         await settle(150)
         notes.push(...describeRender(mount.container))
-        if (input.screenshot !== false) image = await captureMount(mount.container, doc)
+        if (input.screenshot !== false) image = await captureMount(mount.container, doc, notes)
 
         const buttons = [...mount.container.querySelectorAll("button")]
         if (input.interact !== false && buttons.length) {
