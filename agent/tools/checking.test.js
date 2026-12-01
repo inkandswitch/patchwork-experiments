@@ -263,6 +263,18 @@ describe("driving a view with the granular tools", () => {
     expect(viewMount.summarize({}, out.text, out.facts)).toBe("could not mount")
   })
 
+  it("gives the tool the box a <patchwork-view> gives it, whatever the page's CSS", async () => {
+    let given = null
+    const { out } = await mount((h, element) => { given = element })
+    expect(given.style.display).toBe("block")
+    expect(given.style.width).toBe("100%")
+    expect(given.style.height).toBe("100%")
+    expect(given.style.contain).toBe("layout")
+    // happy-dom lays nothing out, so the thumbnail is refused, with its reason.
+    expect(out.image).toBeUndefined()
+    expect(out.text).toMatch(/No picture: The mounted view has no size/)
+  })
+
   it("returns a mountId and leaves the tool running", async () => {
     const { mountId, out } = await mount()
     expect(out.text).toMatch(/Mounted without throwing/)

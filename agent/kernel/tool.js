@@ -147,6 +147,10 @@ export async function runTool(tool, input, ctx) {
     let made = null
     let facts = null
     let output
+    // A tool that ran and found it could not do the job says so with
+    // `isError` rather than by throwing: a screenshot of nothing is refused
+    // with its reason, and shown as the failure it is.
+    let failed = false
     if (
       result &&
       typeof result === "object" &&
@@ -165,6 +169,7 @@ export async function runTool(tool, input, ctx) {
       // the transcript links beside the call; `made` is everything created.
       made = Array.isArray(result.made) ? result.made : null
       output = result.text ?? ""
+      failed = result.isError === true
     } else {
       output = typeof result === "string" ? result : JSON.stringify(result, null, 2)
     }
@@ -174,7 +179,7 @@ export async function runTool(tool, input, ctx) {
     } catch {
       summary = null // a broken summarizer must not fail the call
     }
-    return { output, image, file, doc, made, facts, isError: false, summary: summary ?? `${tool.id} ok` }
+    return { output, image, file, doc, made, facts, isError: failed, summary: summary ?? (failed ? `${tool.id} failed` : `${tool.id} ok`) }
   } catch (err) {
     const message = String(err?.message ?? err)
     // Not a result at all: the call had no effect and runs again when the
