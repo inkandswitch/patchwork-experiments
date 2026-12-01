@@ -11,6 +11,7 @@ export const plugins = [
 		type: "patchwork:datatype",
 		id: "alloy",
 		name: "Alloy model",
+		description: "An Alloy model or concept specification, checked in the browser: run it, and check its rules to find counterexamples to a design.",
 		icon: "Boxes",
 		async load() {
 			return (await import("./datatype")).AlloyDatatype
