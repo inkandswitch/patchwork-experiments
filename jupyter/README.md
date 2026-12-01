@@ -36,11 +36,11 @@ pnpm push        # build, then pushwork sync
 pnpm typecheck                                    # root (native, shared) and lab/extension
 pnpm test                                         # root (test/) and lab/extension unit tests (vitest)
 vite build --config dev/vite.config.ts
-node dev/probe.mjs                                # notebook_run headless in Chromium
+node dev/probe.mjs                                # notebook_run headless in Chromium (PROBE_PORT=… if 8766 is taken)
 node dev/e2e.mjs [lab] [native]                   # headless Chrome; CHROME_PATH to pick one
 ```
 
-`dev/harness.html?tool=native` (or `lab`) shows either tool on a local repo. `dev/kernel.html` starts the native Pyodide kernel on its own. `dev/probe.html` runs `notebook_run` on a notebook that imports a register and another notebook, then changes the register and checks staleness.
+`dev/harness.html?tool=native` (or `lab`) shows either tool on a local repo. `dev/kernel.html` starts the native Pyodide kernel on its own. `dev/probe.html` runs `notebook_run` on a notebook that imports a register and another notebook, then changes the register and checks staleness; then adds cells with `code` (in the live kernel, in an empty notebook, and a matplotlib plot).
 
 ## Reading other documents
 
@@ -175,6 +175,17 @@ version, marked when changed since).
 
 ## For agents
 
+`notebook_run` declares `upfront: true` (the agent's TOOLS.md), so a model is
+told of it in every request, by a description that says what it is for:
+numbers that follow from other numbers, tables and plots, worked in a document
+someone can read and rerun rather than in the model's head.
+
+- Compute: `notebook_run { url, code }` adds `code` as a new cell after the
+  last and runs it, in one call. With the notebook's kernel still up from an
+  earlier call, only the new cell runs; otherwise every code cell runs in order
+  first. The report gives the cell's value (its last expression) besides what
+  it printed, and a figure it drew comes back as an image. A notebook made by
+  `doc_create` (datatype `jupyter-notebook`) with no cells takes `code` too.
 - Link documents instead of pasting them: `notebook_run { url, link: [{ url:
   <register>, name: "reg" }] }`, then `import reg` in a cell. Another
   notebook's functions: link it and `import model_1`. Or read any document
@@ -187,7 +198,8 @@ version, marked when changed since).
   line per cell (ok, or the error and its traceback's tail), the `id value`
   result lines the cells printed (only lines whose id is an entry of a linked
   assumptions register, an import or a `patchwork.load`; none when no register
-  is linked), and the tail of what they printed. No need to read outputs back cell by cell.
+  is linked), the tail of what they printed, each cell's value, and which cells
+  drew figures. No need to read outputs back cell by cell.
 - Before it runs, notebook_run waits (up to 4 s) until this realm holds
   everything the sync server last advertised for the notebook
   (`handle.isCaughtUpWith`, `remote-heads`; `shared/sync.ts`), so a change made

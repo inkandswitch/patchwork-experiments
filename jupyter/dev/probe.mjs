@@ -8,7 +8,8 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { chromium } from "playwright-core"
 
-const PORT = 8766
+// PROBE_PORT when another server already holds the default: the page would come from its folder.
+const PORT = Number(process.env.PROBE_PORT ?? 8766)
 const ROOT = new URL("..", import.meta.url).pathname
 const server = spawn("python3", ["-m", "http.server", String(PORT), "--bind", "127.0.0.1"], { cwd: ROOT, stdio: "ignore" })
 const browser = await chromium.launch({ executablePath: chromiumPath() })
@@ -42,6 +43,13 @@ try {
   expect(/It is up to date/.test(r.afterRename), "renaming the register doesn't make it stale")
   expect(/It is stale: "Nootka assumptions \(renamed\)" changed/.test(r.afterChange), "a changed value makes it stale, and says which document")
   expect(/It was stale/.test(r.rerun) && r.outputsAfter[2] === "boat_drag_N 1046.6\n", `a rerun of one cell carries on in the same kernel and reads the new value (${JSON.stringify(r.outputsAfter[2])})`)
+  console.log("--- code in the live kernel:\n" + r.added)
+  console.log("--- code in an empty notebook:\n" + r.first)
+  console.log("--- a plot:\n" + r.plotted.text)
+  expect(/: 1 ok in/.test(r.added) && /Your code is cell 4\./.test(r.added) && /cell 4 → 2093\.3/.test(r.added), "code adds a cell and, in the kernel still up, runs that cell alone and gives its value")
+  expect(/cell 1 → 6\b/.test(r.first) && /fresh kernel/.test(r.first), "code in an empty notebook runs in a fresh kernel, numpy and all")
+  expect(r.plotted.image?.startsWith("data:image/png;base64,") && /Figures: cell 2 drew a figure/.test(r.plotted.text), `a matplotlib plot comes back as an image (${r.plotted.image ?? "none"})`)
+  expect(r.scratchCells === 2, `each call kept its cell in the notebook (${r.scratchCells})`)
   await page.goto(`http://127.0.0.1:${PORT}/dist/probe.html`)
   const pageRun = await page.evaluate(() => window.probe)
   expect(/2 ok in/.test(pageRun.report ?? ""), pageRun.error ?? "the same plugin still runs in a page")

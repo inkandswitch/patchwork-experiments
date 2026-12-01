@@ -42,6 +42,32 @@ export type Input = {
   link?: Array<{ url: string; name?: string }>
   unlink?: string[]
   check?: boolean
+  code?: string
+}
+
+/**
+ * The cell ids a call runs. `cells`, when given, says. Otherwise, with code
+ * just added as a new cell: that cell alone when the notebook's kernel is
+ * still up from an earlier call, else every code cell in order, so what the
+ * earlier cells define is there when it runs. With neither, every code cell.
+ */
+export function cellsToRun(doc: any, input: Pick<Input, "cells">, { added = null, live = false }: { added?: string | null; live?: boolean } = {}): string[] {
+  if (input.cells !== undefined) return pickCells(doc, input.cells)
+  if (added && live) return [added]
+  return pickCells(doc, "all")
+}
+
+/** The last figure a cell drew, as a data URL a model can look at, or null. */
+export function figureOf(doc: any, id: string): string | null {
+  const cell = (Array.isArray(doc?.cells) ? doc.cells : []).find((c: any) => str(c?.id) === id)
+  let figure: string | null = null
+  for (const out of cell?.outputs ?? []) {
+    const png = out?.data?.["image/png"]
+    if (png == null) continue
+    const base64 = (Array.isArray(png) ? png.map(str).join("") : str(png)).replace(/\s/g, "")
+    if (base64) figure = `data:image/png;base64,${base64}`
+  }
+  return figure
 }
 
 // ---------------------------------------------------------------- input
@@ -169,15 +195,25 @@ export function report({
   const known = registerIds(last)
   const results: string[] = []
   const stdout: string[] = []
+  const values: string[] = []
+  const figures: string[] = []
   for (const cell of cells) {
     if (!ran.has(str(cell?.id))) continue
+    const n = number(str(cell.id))
+    let drew = 0
     for (const out of cell.outputs ?? []) {
       const type = str(out?.output_type)
+      if (out?.data?.["image/png"] != null) drew++
       const text = type === "stream" ? str(out.text) : type === "execute_result" ? (Array.isArray(out.data?.["text/plain"]) ? out.data["text/plain"].map(str).join("") : str(out.data?.["text/plain"])) : ""
       if (!text) continue
-      for (const r of resultLines(text)) if (known.has(r.id)) results.push(`  ${r.line}  (cell ${number(str(cell.id))})`)
+      for (const r of resultLines(text)) if (known.has(r.id)) results.push(`  ${r.line}  (cell ${n})`)
       if (type === "stream") for (const line of text.replace(/\n$/, "").split("\n")) stdout.push(`  ${clip(line, 200)}`)
+      if (type === "execute_result") {
+        const [head, ...rest] = text.replace(/\n$/, "").split("\n")
+        values.push(`  cell ${n} → ${clip(head, 200)}`, ...rest.slice(0, 15).map(line => `      ${clip(line, 200)}`), ...(rest.length > 15 ? [`      … ${rest.length - 15} more lines`] : []))
+      }
     }
+    if (drew) figures.push(`cell ${n} drew ${drew === 1 ? "a figure" : `${drew} figures`}`)
   }
   if (results.length) {
     lines.push(`Result lines (register entry id and value), ${results.length}:`)
@@ -191,6 +227,13 @@ export function report({
     lines.push(`Printed output, last ${tail.length} of ${stdout.length} line${stdout.length === 1 ? "" : "s"}:`)
     lines.push(text)
   }
+  if (values.length) {
+    let text = values.slice(-40).join("\n")
+    if (text.length > 2000) text = `…${text.slice(-2000)}`
+    lines.push("Values (each cell's last expression):")
+    lines.push(text)
+  }
+  if (figures.length) lines.push(`Figures: ${figures.join("; ")}.`)
   lines.push("Outputs and execution counts are in the notebook, and the run is recorded in its metadata (metadata.patchwork.run).")
   return lines.join("\n")
 }
