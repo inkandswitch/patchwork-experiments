@@ -4,7 +4,7 @@ import { makeTurn, callBlock, resultBlock } from "../session/blocks.js"
 import { toRequest, MAX_IMAGES_IN_REQUEST } from "../session/request.js"
 import { toOpenAIMessages } from "../providers/openrouter.js"
 import { runTool } from "../kernel/tool.js"
-import { canvasWithin, canvasFilling, viewScreenshot, layOut, boxOf, tooSmall, framing, captureElement, MIN_SIDE, MAX_TALL } from "./screenshot.js"
+import { canvasWithin, canvasFilling, viewScreenshot, layOut, boxOf, tooSmall, framing, captureElement, loadImage, MIN_SIDE, MAX_TALL, MAX_ELEMENTS } from "./screenshot.js"
 
 const IMAGE = "data:image/jpeg;base64,AAAA"
 
@@ -337,5 +337,53 @@ describe("a picture of a view with images in it", () => {
     const clone = img.cloneNode(true)
     inlineImages(img, clone, drawingDoc().doc)
     expect(clone.getAttribute("src")).toBe("data:image/png;base64,PIXELS1")
+  })
+})
+
+describe("a capture that would stall the page", () => {
+  it("refuses a view with more elements than a picture can be drawn from, before copying any", async () => {
+    const view = sized("div", 800, 600)
+    for (let i = 0; i < MAX_ELEMENTS; i++) view.append(document.createElement("span"))
+    view.cloneNode = () => { throw new Error("must not be copied") }
+    const shot = await captureElement(view, { doc: document })
+    expect(shot.rejected).toMatch(new RegExp(`has ${MAX_ELEMENTS + 1} elements`))
+    expect(shot.rejected).toMatch(/mountId|selector/)
+  })
+
+  it("gives up on an image that never loads, saying so", async () => {
+    class Never { set src(_) {} }
+    await expect(loadImage({ Image: Never }, "data:,", "the view's markup", 20)).rejects.toThrow(/the view's markup did not load within/)
+  })
+
+  it("an image that fails says it could not be decoded", async () => {
+    class Broken { set src(_) { queueMicrotask(() => this.onerror?.()) } }
+    await expect(loadImage({ Image: Broken }, "data:,", "the captured image")).rejects.toThrow(/could not be decoded/)
+  })
+})
+
+describe("the live page's default view", () => {
+  it("is the view of the session's own document when one is open, not the whole page", async () => {
+    const page = document.createElement("div")
+    const frame = sized("patchwork-view", 1200, 800) // the frame, first in the page
+    const subjectView = sized("patchwork-view", 600, 400)
+    subjectView.setAttribute("doc-url", "automerge:subject")
+    const canvas = sized("canvas", 600, 400)
+    let read = false
+    canvas.toDataURL = () => ((read = true), "x")
+    subjectView.append(canvas)
+    frame.append(subjectView)
+    page.append(frame)
+    document.body.append(page)
+    try {
+      const result = await viewScreenshot.execute({}, { element: page, subject: "automerge:subject" })
+      expect(read).toBe(true)
+      expect(result.text).toMatch(/canvas read back empty/)
+    } finally {
+      page.remove()
+    }
+  })
+
+  it("a url that is not open is an error that says how to open it", async () => {
+    await expect(viewScreenshot.execute({ url: "automerge:elsewhere" }, { element: document.body })).rejects.toThrow(/not open on the page/)
   })
 })
