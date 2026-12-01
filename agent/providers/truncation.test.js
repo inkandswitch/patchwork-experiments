@@ -57,8 +57,9 @@ describe("a model that runs out of output budget", () => {
 
     const nudge = transcript(store).find((b) => b.role === "user" && /cut off/i.test(b.text ?? ""))
     expect(nudge).toBeTruthy()
-    expect(nudge.text).toMatch(/Continue from where you stopped/)
+    expect(nudge.text).toMatch(/thinking is not kept/)
     expect(nudge.text).toMatch(/Do not restate the plan/)
+    expect(nudge.text).toMatch(/write what you had worked out into a document/)
   })
 
   it("asks for more room than the attempt that ran out", async () => {

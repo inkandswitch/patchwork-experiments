@@ -302,8 +302,8 @@ export async function run(opts) {
             ? `(Your ${assistant.broken.map((c) => c.name).join(" and ")} call was cut off before its ` +
               "arguments finished, so it was not run.) Make the call again, and keep the arguments small — " +
               "several narrow calls are better than one that does not fit."
-            : "(Your previous message was cut off by the output limit before you finished.) " +
-              "Continue from where you stopped. Do not restate the plan — make the tool calls."
+            : "(Your previous message was cut off by the output limit before you finished, and its thinking is not kept.) " +
+              "Do not restate the plan — make the tool calls now: write what you had worked out into a document, in small steps."
         )
         continue
       }

@@ -174,7 +174,9 @@ export function summaryWindow(turns) {
  *
  *   - reasoning blocks are dropped. Replaying another model's chain of thought
  *     back at it is not portable, and this transcript is model-agnostic by
- *     decision — a session can change models halfway through.
+ *     decision — a session can change models halfway through. What a model's
+ *     own provider kept of its thinking travels as the turn's `carry`, which
+ *     only that provider reads, and only for the model that thought it.
  *   - a reply still marked as streaming is left out: it is half a reply, a
  *     run's under way or one a run left (session/recovery.js).
  *   - calls and results go only in pairs: a call with no result, a result
