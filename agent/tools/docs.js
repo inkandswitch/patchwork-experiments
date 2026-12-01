@@ -543,7 +543,9 @@ export const docCreate = {
       const lines = [...choices.map((p) => "Datatype " + p.id + " — " + (p.name ?? p.id)), ...actions]
       return { text: lines.length ? "Available choices (nothing created):\n" + lines.join("\n") : "No matching datatype or action. Try a shorter query.", facts: { offeredTools: actions } }
     }
-    const datatype = await types.load(input.datatype)
+    const datatype = await types.load(input.datatype).catch((err) => {
+      throw new Error(loadFailure(input.datatype, err))
+    })
     if (!datatype) throw new Error(`Datatype '${input.datatype}' is unavailable here. Nothing was created. Use doc_create with query to find an installed datatype.`)
     // Check the destination before creating a document that might otherwise be orphaned.
     const destination = input.folder === "root" ? ctx.rootFolderUrl : input.folder
@@ -575,6 +577,24 @@ export const docCreate = {
     if (!created) return "matching document types"
     return `created ${created}${input.title ? " · " + input.title : ""}`
   },
+}
+
+/**
+ * Why a datatype's code would not load, said so that the reader (the model, or
+ * the person reading the transcript) can tell a broken package from a missing
+ * page. doc_create runs in workers, and a package whose datatype code reaches
+ * for the DOM while loading (Vite's modulepreload helper, a custom element in a
+ * shared chunk) only loads in a page.
+ */
+export function loadFailure(id, err, { page = typeof globalThis.document !== "undefined" } = {}) {
+  const cause = `${err?.name ?? "Error"}: ${err?.message ?? err}`
+  const dom = /\b(document|window|HTMLElement|customElements) is not defined/.test(cause)
+  const why = page
+    ? "Its package is broken here."
+    : dom
+      ? "This call ran in a worker, which has no page, and this package's code needs one to load. A workflow step placed on the page (where: host) can create it."
+      : "This call ran in a worker, which has no page; the package may only load in one."
+  return `Datatype '${id}' is installed but its code failed to load (${cause}). Nothing was created. ${why}`
 }
 
 /**

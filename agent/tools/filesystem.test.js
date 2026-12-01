@@ -4,7 +4,7 @@ import { fsWrite, fsList, fsRead, fsDelete, fsEdit } from "./folders.js"
 import { runTool, pluginTool } from "../kernel/tool.js"
 import { discoveryContext, toolsetOf } from "../kernel/toolset.js"
 import * as host from "../host/import.js"
-import { docCreate, fileInFolder } from "./docs.js"
+import { docCreate, fileInFolder, loadFailure } from "./docs.js"
 import { needsApproval as approval, askOf } from "../session/grants.js"
 import { initSession } from "../session/schema.js"
 
@@ -425,6 +425,28 @@ describe("doc_create files what it makes", () => {
     } finally {
       stub.mockRestore()
     }
+  })
+
+  it("says why a datatype's code would not load, and creates nothing", async () => {
+    const repo = fakeRepo()
+    const before = repo.docs.size
+    const stub = vi.spyOn(host, "hostImport").mockResolvedValue({
+      // What @patchwork/datagrid's Vite preload helper does in a worker.
+      getRegistry: () => ({ load: async () => { throw new ReferenceError("document is not defined") } }),
+      createDocOfDatatype2: () => { throw new Error("must not be reached") },
+    })
+    try {
+      const failed = await runTool(docCreate, { datatype: "datagrid", title: "BOM" }, ctx(repo))
+      expect(failed).toMatchObject({ isError: true, summary: "doc_create failed" })
+      expect(failed.output).toContain("Datatype 'datagrid' is installed but its code failed to load (ReferenceError: document is not defined). Nothing was created.")
+      expect(repo.docs.size).toBe(before)
+    } finally {
+      stub.mockRestore()
+    }
+    const dom = new ReferenceError("document is not defined")
+    expect(loadFailure("datagrid", dom, { page: false })).toMatch(/ran in a worker, which has no page, and this package's code needs one to load/)
+    expect(loadFailure("datagrid", new TypeError("x is not a function"), { page: false })).toMatch(/may only load in one/)
+    expect(loadFailure("datagrid", dom, { page: true })).toMatch(/Its package is broken here\.$/)
   })
 
   it("resolves an explicit workspace root before creating and distinguishes an omitted destination", async () => {
