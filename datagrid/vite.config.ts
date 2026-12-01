@@ -33,7 +33,10 @@ export default defineConfig({
   },
 
   build: {
-
+    // Vite's modulepreload helper adds <link> tags with `document`, so with it
+    // `load()` throws in a worker, where the agent creates documents. The CSS
+    // is injected by JS, so nothing is lost.
+    modulePreload: false,
     cssCodeSplit: true,
     minify: false,
     rollupOptions: {
