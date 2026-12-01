@@ -19,6 +19,7 @@ export const plugins = [
     type: "patchwork:datatype",
     id: "rig-design",
     name: "Rig",
+    description: "A sailing rig laid out over a hull: mast, boom and sails, their sizes and positions, for balance and performance studies.",
     icon: "Sailboat",
     async load() {
       return (await import("./datatype.js")).RigDesignDatatype;
@@ -56,6 +57,7 @@ export const plugins = [
     type: "patchwork:datatype",
     id: "naval-study",
     name: "Naval study",
+    description: "Hulls and designs screened side by side, computed from the linked documents: hydrostatics, stability, resistance, balance and a VPP polar, before paying for CFD.",
     icon: "Scale",
     async load() {
       return (await import("./study/datatype.js")).NavalStudyDatatype;

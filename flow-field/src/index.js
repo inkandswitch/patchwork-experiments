@@ -19,6 +19,7 @@ export const plugins = [
     type: "patchwork:datatype",
     id: "flow-field",
     name: "Flow Field",
+    description: "An editable analytic 3D potential flow (a uniform stream plus sources, sinks, doublets and vortices), shown in a scene: a quick, exact stand-in for CFD results.",
     icon: "Wind",
     async load() {
       return (await import("./datatype.js")).FlowFieldDatatype;

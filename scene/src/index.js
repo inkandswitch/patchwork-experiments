@@ -64,6 +64,7 @@ export const plugins = [
     type: "patchwork:datatype",
     id: "scene",
     name: "Scene",
+    description: "A 3D scene that composes documents of many types (hulls, CAD models, meshes, flows, game pieces) on one stage, to assemble, arrange and view 3D work.",
     icon: "Box",
     async load() {
       return (await import("./shared/datatype.js")).SceneDatatype;

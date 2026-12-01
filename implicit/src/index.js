@@ -6,6 +6,7 @@ export const plugins = [
     type: "patchwork:datatype",
     id: "implicit-surface",
     name: "Implicit Surface",
+    description: "A 3D shape written as a signed distance function in a small expression language, rendered live, and meshed when placed in a scene.",
     icon: "Atom",
     async load() {
       return (await import("./datatype.js")).ImplicitSurfaceDatatype;

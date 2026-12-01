@@ -200,6 +200,19 @@ describe("the tools a burst has: its pool's registry", () => {
     expect(offered(requests[0]).sort()).toEqual([...everyday, "pkg_compute"].sort())
   })
 
+  it("names the pool's installed document types in the first request's system prompt", async () => {
+    installed["patchwork:datatype"] = [
+      { type: "patchwork:datatype", id: "pkg-register", name: "Register", description: "Estimates and their evidence.", icon: "List", load: async () => ({}) },
+      { type: "patchwork:datatype", id: "pkg-internal", name: "Internal", unlisted: true, icon: "List", load: async () => ({}) },
+    ]
+    const requests = provider(["Fine."])
+    const { input, ctx } = await world()
+    expect((await sessionTask(input, ctx)).outcome).toBe("idle")
+    const system = String(requests[0].body.messages[0].content)
+    expect(system).toContain("- pkg-register (Register): Estimates and their evidence.")
+    expect(system).not.toContain("pkg-internal")
+  })
+
   it("runs a worker tool of another package in the burst, with the burst's context, and its result lands in the session, said as its code says", async () => {
     const seen = []
     const counting = tool("pkg_count", "worker", (input, ctx) => (seen.push({ input, ctx }), `counted ${input.what}`))

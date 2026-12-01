@@ -5,6 +5,7 @@ export const plugins = [
     type: "patchwork:datatype",
     id: "machine",
     name: "Machine",
+    description: "A program run as a deterministic machine (Chocolate Doom, a Super NES core) that every peer in a session steps in lockstep.",
     icon: "Gamepad2",
     async load() {
       return (await import("./datatype.js")).MachineDatatype;
