@@ -20,6 +20,7 @@ import { renderMarkdown } from "./markdown.js"
 import { describeCall } from "./calls.js"
 import { renderCallBody } from "./bodies.js"
 import { approvalOf, drawApproval } from "./approval.js"
+import { scrollKeeperFor } from "./scroll.js"
 
 const el = (tag, className, text) => {
   const node = document.createElement(tag)
@@ -94,7 +95,7 @@ function renderCall(block, result, state, handlers, stopped = false) {
   const attachments = []
   if (block.status === CALL.pending) attachments.push(renderApproval(block, handlers))
   if (block.status === CALL.asking) attachments.push(renderQuestion(block, handlers))
-  if (result?.image) attachments.push(renderImage(result.image, state))
+  if (result?.image) attachments.push(renderImage(result.image, state, block.id))
   // What the call made or opened, live in the transcript when the host can
   // show it — a document in its tool, a package running, the agent's own
   // mount — and a chip that opens it elsewhere when it cannot.
@@ -115,12 +116,21 @@ function renderCall(block, result, state, handlers, stopped = false) {
  * full width — the state lives in the same open-set as the disclosure
  * triangles, so a re-render does not close what you just opened.
  */
-function renderImage(image_, state) {
+function renderImage(image_, state, callId = null) {
   // Stored frozen (see resultBlock), so this is an ImmutableString off the
   // document and a plain string from a test or a fresh call.
   const dataUrl = String(image_ ?? "")
   const key = `image:${dataUrl.length}:${dataUrl.slice(-24)}`
+  // The same picture from the same call, drawn last time: reused, so it is
+  // already decoded and the transcript does not shrink and grow around it.
+  // By call as well as content: one node can only stand in one place. (Its
+  // click handler reads `state.open`, the one set every render shares.)
+  const cacheKey = callId ? `${callId}|${key}` : null
+  if (cacheKey) state.shotsUsed?.add(cacheKey)
+  const held = cacheKey ? state.shots?.get(cacheKey) : null
+  if (held) return held
   const figure = el("figure", "agent-shot")
+  if (cacheKey) state.shots?.set(cacheKey, figure)
   figure.dataset.size = state.open.has(key) ? "large" : "small"
 
   const viewport = el("div", "agent-shot-viewport")
@@ -370,17 +380,35 @@ function renderUsage(doc, state) {
 /**
  * Render the whole transcript into `container`.
  *
- * Scroll position is preserved unless the view was already pinned to the
- * bottom, in which case it follows the stream down — the behaviour you want
- * while watching and while reading back.
+ * Where the person is reading is kept (ui/scroll.js): at the end it follows
+ * the stream down, anywhere else what was at the top of the panel stays put —
+ * across this rebuild, and as pictures and views settle afterwards. Every
+ * top-level node carries a data-key for that: `t<index>` for a turn.
+ * Pictures already decoded are reused, not rebuilt, so they keep their height.
  */
 export function renderTranscript(container, doc, state, handlers) {
-  const pinnedToBottom =
-    container.scrollHeight - container.scrollTop - container.clientHeight < 60
-  const previousScroll = container.scrollTop
+  const keeper = scrollKeeperFor(container)
+  keeper.before()
+  const shots = shotsFor(container)
+  state = { ...state, shots, shotsUsed: new Set() }
 
   container.replaceChildren()
+  try {
+    drawTurns(container, doc, state, handlers)
+  } finally {
+    for (const key of shots.keys()) if (!state.shotsUsed.has(key)) shots.delete(key)
+    keeper.after()
+  }
+}
 
+const shotCaches = new WeakMap()
+function shotsFor(container) {
+  let shots = shotCaches.get(container)
+  if (!shots) shotCaches.set(container, (shots = new Map()))
+  return shots
+}
+
+function drawTurns(container, doc, state, handlers) {
   const results = indexResults(doc)
   const turns = doc.turns ?? []
   const stopped = stoppedFromOutside(doc)
@@ -398,8 +426,12 @@ export function renderTranscript(container, doc, state, handlers) {
     return
   }
 
-  for (const turn of turns) {
+  for (const [index, turn] of turns.entries()) {
     if (turn.role === "tool") continue // results render inside their call
+    const put = (node) => {
+      node.dataset.key = `t${index}`
+      container.append(node)
+    }
 
     // News a tool delivered (kernel/events.js). It rides in a user turn, but nobody
     // said it, so it must not look as if anybody did.
@@ -411,7 +443,7 @@ export function renderTranscript(container, doc, state, handlers) {
         node.append(el("div", "agent-author", `Woken by ${head}`))
         node.append(prose(block.text ?? ""))
       }
-      container.append(node)
+      put(node)
       continue
     }
 
@@ -430,7 +462,7 @@ export function renderTranscript(container, doc, state, handlers) {
         node.dataset.kind = block.kind
         node.append(prose(turn.role === "assistant" ? `⚠ ${block.text ?? ""}` : (block.text ?? "")))
       }
-      container.append(node)
+      put(node)
       continue
     }
 
@@ -447,7 +479,7 @@ export function renderTranscript(container, doc, state, handlers) {
           if (chip) node.append(chip)
         }
       }
-      container.append(node)
+      put(node)
       continue
     }
 
@@ -465,14 +497,19 @@ export function renderTranscript(container, doc, state, handlers) {
       }
     }
 
-    if (node.childElementCount) container.append(node)
+    if (node.childElementCount) put(node)
   }
 
-  if (doc.usage?.turns) container.append(renderUsage(doc, state))
+  if (doc.usage?.turns) {
+    const usage = renderUsage(doc, state)
+    usage.dataset.key = "usage"
+    container.append(usage)
+  }
 
   // What waits on the person at the end of the conversation — a spent budget,
   // the session's or its workflow's — answered right here, as a permission is.
-  for (const node of handlers?.inline?.() ?? []) container.append(node)
-
-  container.scrollTop = pinnedToBottom ? container.scrollHeight : previousScroll
+  for (const [index, node] of (handlers?.inline?.() ?? []).entries()) {
+    node.dataset.key = `inline${index}`
+    container.append(node)
+  }
 }

@@ -1819,7 +1819,7 @@
   object-fit: cover;
   border-radius: 3px;
 }
-.patchwork-agent .agent-turn .agent-attachment-thumb { width: 6rem; height: auto; max-height: 6rem; object-fit: contain; }
+.patchwork-agent .agent-turn .agent-attachment-thumb { width: auto; max-width: 9rem; height: 6rem; object-fit: contain; } /* a fixed height: decoding it moves nothing below */
 .patchwork-agent .agent-attachment-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .patchwork-agent .agent-attachment-remove {
   border: none;

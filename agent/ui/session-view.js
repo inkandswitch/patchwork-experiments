@@ -20,6 +20,7 @@
  *   ui/standing.js         where the session stands in its workflow
  *   ui/waiting.js          what workflow steps wait on a person for
  *   ui/transcript.js       the conversation, with ui/views.js inline
+ *   ui/scroll.js           keeping the reading place while it changes
  */
 
 import { fileSessionArtifacts } from "../session/folders.js"
@@ -38,6 +39,7 @@ import { watchWaiting, renderWaiting, renderWaitingItem } from "./waiting.js"
 import { watchStanding, renderStandingLine } from "./standing.js"
 import { markCitations } from "./citations.js"
 import { renderTranscript } from "./transcript.js"
+import { forgetScroll, scrollKeeperFor } from "./scroll.js"
 import { createGuidesButton } from "./guides.js"
 import { createInlineViews } from "./views.js"
 import { watchInstalls } from "./install.js"
@@ -255,7 +257,11 @@ export function AgentTool(handle, element, options = {}) {
     place: () => standing?.current() ?? null,
     contextFor,
     openDoc,
-    onSent: () => ask(),
+    // What you just sent is where you look next, wherever you were reading.
+    onSent: () => {
+      scrollKeeperFor(transcript).follow()
+      ask()
+    },
     // Who stopped it goes on the notice's turn; then its task on this
     // person's queue is stopped, which only makes it quicker.
     onStop: async () => {
@@ -438,6 +444,7 @@ export function AgentTool(handle, element, options = {}) {
     settings.destroy()
     views.dispose()
     composer.dispose()
+    forgetScroll(transcript)
     workspace?.dispose()
     names.dispose()
     installs.dispose()
