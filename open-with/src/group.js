@@ -118,3 +118,50 @@ export async function sha256(text) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+/** Whether `entry` is the package `url` names: by its key, root or import url. */
+export function isPackage(entry, url) {
+  if (!entry || !url) return false;
+  const named = [url];
+  if (!isAutomerge(url)) {
+    try {
+      named.push(new URL(url, globalThis.document?.baseURI).href);
+    } catch {}
+  }
+  return [entry.key, entry.base, entry.importUrl].some((at) => at && named.includes(at));
+}
+
+/**
+ * What a pane shows its doc with, from its `patchwork:selected-view`: the tool
+ * `id`, the package entry `pkg` it comes from (when the database has it), the
+ * `version` of that package (heads "a|b", or a sha-256), and `how` the pane
+ * came to it:
+ *   - "by id": no package named, so whichever package wins the id (`opens`)
+ *   - "following": an automerge package without heads, at its newest version
+ *   - "pinned": an automerge package at the heads its url names
+ *   - "from url": an http package
+ * With no tool id, it's the package's tool for the doc, or the doc's default.
+ *
+ * @param {{toolId?: string | null, packageUrl?: string | null} | undefined} view
+ * @param {Array<{id: string, package?: object}>} tools that open the doc, best first
+ * @param {(id: string) => {package?: object} | undefined} opens
+ * @param {string | undefined} fallback the doc's default tool id
+ */
+export function inUse(view, tools, opens, fallback) {
+  if (!view) return undefined;
+  const url = view.packageUrl || undefined;
+  if (!url) {
+    const id = view.toolId || fallback;
+    if (!id) return undefined;
+    const pkg = opens(id)?.package;
+    return { id, pkg, version: pkg?.version, how: "by id" };
+  }
+  const [key, heads] = isAutomerge(url) ? url.split("#") : [url];
+  const fromIt = tools.filter((tool) => isPackage(tool.package, key) || isPackage(tool.package, url));
+  const tool = view.toolId ? fromIt.find((t) => t.id === view.toolId) : fromIt[0];
+  const id = view.toolId || tool?.id;
+  if (!id) return undefined;
+  const pkg = tool?.package;
+  if (heads) return { id, url, pkg, version: heads, how: "pinned" };
+  return { id, url, pkg, version: pkg?.version, how: isAutomerge(url) ? "following" : "from url" };
+}

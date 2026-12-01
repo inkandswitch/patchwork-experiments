@@ -1,6 +1,6 @@
 // What the page's importmap gives the tool, made up for its tests. `host`
 // says what's there.
-export const host = { tools: [], versions: {}, selected: [] };
+export const host = { tools: [], versions: {}, selected: [], view: null };
 
 const listeners = new Set();
 
@@ -25,7 +25,10 @@ export class OpenDocumentEvent extends CustomEvent {
   }
 }
 
-export function subscribe(_element, _selector, listener) {
-  queueMicrotask(() => listener(host.selected));
+// Answers once, with what `host` says is selected: `patchwork:selected-doc`
+// with `selected`, `patchwork:selected-view` with `view`.
+export function subscribe(_element, selector, listener) {
+  const answer = selector.type === "patchwork:selected-view" ? host.view : host.selected;
+  queueMicrotask(() => listener(answer));
   return () => {};
 }

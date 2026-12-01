@@ -4,6 +4,7 @@ import {
   adders,
   atHeads,
   groupTools,
+  inUse,
   packageName,
   seenVersions,
   sha256,
@@ -129,5 +130,49 @@ describe("packageName", () => {
   it("prefers a title", () => {
     expect(packageName({ key: "k", packageJson: { title: "T", name: "n" } })).toBe("T");
     expect(packageName({ key: "k" })).toBe("k");
+  });
+});
+
+describe("inUse", () => {
+  const am = { key: "automerge:a", importUrl: "automerge:a#h2", version: "h2" };
+  const http = { key: "https://dev.test/md/", base: "https://dev.test/md/", importUrl: "https://dev.test/md/", version: "f00d" };
+  const tools = [
+    { id: "md", package: am },
+    { id: "md", package: http },
+    { id: "other", package: am },
+  ];
+  const opens = (id) => tools.find((t) => t.id === id);
+
+  it("says nothing without a view", () => {
+    expect(inUse(undefined, tools, opens, "md")).toBeUndefined();
+  });
+
+  it("takes the package that wins the id, or the default tool's, when none is named", () => {
+    expect(inUse({ toolId: "md" }, tools, opens)).toEqual({ id: "md", pkg: am, version: "h2", how: "by id" });
+    expect(inUse({ toolId: null }, tools, opens, "other").id).toBe("other");
+  });
+
+  it("follows an automerge package without heads", () => {
+    expect(inUse({ toolId: "md", packageUrl: "automerge:a" }, tools, opens)).toMatchObject({
+      id: "md", pkg: am, version: "h2", how: "following",
+    });
+  });
+
+  it("pins an automerge package with heads", () => {
+    expect(inUse({ toolId: "md", packageUrl: "automerge:a#h1|h0" }, tools, opens)).toMatchObject({
+      id: "md", pkg: am, version: "h1|h0", how: "pinned",
+    });
+  });
+
+  it("finds an http package, and the package's tool when no id is named", () => {
+    expect(inUse({ toolId: null, packageUrl: "https://dev.test/md/" }, tools, opens)).toMatchObject({
+      id: "md", pkg: http, version: "f00d", how: "from url",
+    });
+  });
+
+  it("still says what's in use when the database doesn't have the package", () => {
+    expect(inUse({ toolId: "md", packageUrl: "automerge:zz#h9" }, tools, opens)).toEqual({
+      id: "md", url: "automerge:zz#h9", pkg: undefined, version: "h9", how: "pinned",
+    });
   });
 });

@@ -11,6 +11,7 @@ import {
   adders,
   atHeads,
   groupTools,
+  inUse,
   isAutomerge,
   packageName,
   seenVersions,
@@ -70,6 +71,9 @@ const STYLE = `
 .open-with .versions { display: grid; gap: 2px; max-height: 16rem; overflow: auto; padding: 4px; border-radius: 9px; background: var(--ow-soft); }
 .open-with .versions .row { padding: 2px 4px; }
 .open-with .empty { color: var(--ow-muted); padding: 0 4px; }
+.open-with .badge.using { background: var(--ow-line); color: var(--ow-fill); }
+.open-with .tool.using { box-shadow: inset 0 0 0 1px var(--ow-line); }
+.open-with .pane { display: grid; gap: 2px; padding: 8px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--ow-edge); }
 `;
 
 function h(tag, props = {}, ...children) {
@@ -80,6 +84,15 @@ function h(tag, props = {}, ...children) {
 
 const button = (text, onclick, props = {}) =>
   h("button", { type: "button", className: "button", onclick, ...props }, text);
+
+const usingBadge = (title) => h("span", { className: "badge using", title }, "in use");
+
+const HOW = {
+  "by id": "by its id",
+  following: "following its newest version",
+  pinned: "pinned to this version",
+  "from url": "from its url",
+};
 
 // Where to look up the package lists: the site's watcher, if it put one out.
 const listsWith = (entry) => globalThis.patchwork?.packages?.listsWith?.(entry) ?? [];
@@ -98,6 +111,10 @@ export default function openWith(element, repo) {
 
   let url;
   let handle;
+  // The pane showing the selected doc, as `patchwork:selected-view` says
+  // ({ url, toolId, packageUrl }), and what that comes to: see inUse.
+  let view;
+  let using;
   // What's open and what's been fetched, kept across re-renders: tool ids
   // whose packages are showing, and by package key, its versions panel.
   const expanded = new Set();
@@ -189,6 +206,9 @@ export default function openWith(element, repo) {
           version.packageJson?.version ? h("span", {}, `v${version.packageJson.version}`) : null,
           h("span", { className: "muted" }, new Date(version.addedAt).toLocaleString()),
           version === pkg ? h("span", { className: "badge" }, "current") : null,
+          isUsing(copy, pkg) && version.version === using.version
+            ? usingBadge("The pane is showing the doc with this version")
+            : null,
           button("Open", () => open(copy.id, version.importUrl), { className: "button end" })
         )
       ),
@@ -201,6 +221,9 @@ export default function openWith(element, repo) {
                 { className: "row" },
                 h("span", { className: "muted" }, `${heads.length - i}`),
                 h("code", {}, short(at.join("|"))),
+                isUsing(copy, pkg) && at.join("|") === using.version
+                  ? usingBadge("The pane is showing the doc with these heads")
+                  : null,
                 button("Open", () => open(copy.id, atHeads(pkg.key, at)), { className: "button end" })
               )
             ),
@@ -225,7 +248,8 @@ export default function openWith(element, repo) {
         { className: "row" },
         h("strong", {}, packageName(pkg)),
         pkg.packageJson?.version ? h("span", { className: "muted" }, `v${pkg.packageJson.version}`) : null,
-        opensById ? h("span", { className: "badge" }, "opens by id") : null
+        opensById ? h("span", { className: "badge" }, "opens by id") : null,
+        isUsing(copy, pkg) ? usingBadge(`The pane is showing the doc with this package, ${HOW[using.how]}`) : null
       ),
       copy.description ? h("div", {}, copy.description) : null,
       h(
@@ -273,13 +297,14 @@ export default function openWith(element, repo) {
     );
     return h(
       "section",
-      { className: "tool" },
+      { className: group.id === using?.id ? "tool using" : "tool" },
       h(
         "div",
         { className: "row" },
         h("h3", {}, group.name),
         h("code", { className: "muted" }, group.id),
         group.id === fallback ? h("span", { className: "badge" }, "default") : null,
+        group.id === using?.id ? usingBadge("The pane is showing the doc with this tool") : null,
         button("Open", () => open(group.id), { className: "button end", title: `Open with ${group.id}` })
       ),
       h(
@@ -293,6 +318,35 @@ export default function openWith(element, repo) {
     );
   }
 
+  const isUsing = (copy, pkg) => !!using?.pkg && copy.id === using.id && pkg === using.pkg;
+
+  // What the pane is showing the doc with: the tool, its package, which
+  // version of it, and how the pane came to that version.
+  function paneSummary(groups) {
+    if (!using) return null;
+    const name = groups.find((group) => group.id === using.id)?.name;
+    const json = using.pkg?.packageJson;
+    return h(
+      "div",
+      { className: "pane" },
+      h(
+        "div",
+        { className: "row" },
+        h("span", { className: "muted" }, "in this pane"),
+        h("strong", {}, name ?? using.id),
+        name ? h("code", { className: "muted" }, using.id) : null
+      ),
+      h(
+        "div",
+        { className: "row" },
+        using.pkg ? h("span", {}, packageName(using.pkg)) : h("code", {}, using.url ?? "no package found"),
+        json?.version ? h("span", { className: "muted" }, `v${json.version}`) : null,
+        using.version ? h("code", { title: using.version }, short(using.version)) : null
+      ),
+      h("div", { className: "muted" }, HOW[using.how])
+    );
+  }
+
   let groups = [];
   function render() {
     const doc = handle?.doc();
@@ -301,12 +355,15 @@ export default function openWith(element, repo) {
     if (!type) return list.replaceChildren(h("div", { className: "empty" }, "This document has no type."));
 
     const q = filter.value.trim().toLowerCase();
-    groups = groupTools(toolsForType(type), type, tool).filter(
+    const all = groupTools(toolsForType(type), type, tool);
+    groups = all.filter(
       (group) =>
         !q || group.name.toLowerCase().includes(q) || group.id.toLowerCase().includes(q)
     );
     const fallback = defaultTool(doc)?.id;
+    using = view?.url === url ? inUse(view, all.flatMap((group) => group.copies), tool, fallback) : undefined;
     list.replaceChildren(
+      ...[paneSummary(all)].filter(Boolean),
       ...(groups.length
         ? groups.map((group) => toolCard(group, fallback))
         : [h("div", { className: "empty" }, q ? "Press enter to open with that id." : "No tools.")])
@@ -339,6 +396,10 @@ export default function openWith(element, repo) {
 
   const offs = [
     subscribe(element, { type: "patchwork:selected-doc" }, (urls) => select(urls?.[0])),
+    subscribe(element, { type: "patchwork:selected-view" }, (next) => {
+      view = next ?? undefined;
+      render();
+    }),
     packages.on("added", render),
     packages.on("replaced", render),
     packages.on("removed", render),

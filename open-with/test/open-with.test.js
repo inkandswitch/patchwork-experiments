@@ -34,6 +34,7 @@ beforeEach(async () => {
     { id: "md", name: "Markdown", supportedDatatypes: ["markdown"], package: dev },
   ];
   host.selected = [DOC];
+  host.view = { url: DOC, toolId: "md", packageUrl: null };
   globalThis.patchwork = {
     packages: {
       listsWith: (listedAs) =>
@@ -72,6 +73,22 @@ it("lists a tool once, with each package it comes from and the lists that have i
 
   buttons("Open", element.querySelector(".tool > .row"))[0].click();
   expect(opened.at(-1)).toEqual({ url: DOC, toolId: "md", packageUrl: undefined });
+});
+
+it("marks the tool, package and version the pane is showing the doc with", async () => {
+  const pane = element.querySelector(".pane");
+  expect(pane.textContent).toContain("Markdown");
+  expect(pane.textContent).toContain("by its id");
+  expect(pane.textContent).toContain("h1");
+  expect(element.querySelector(".tool").classList).toContain("using");
+  const [first, second] = element.querySelectorAll(".package");
+  expect(first.querySelector(".using")).not.toBeNull();
+  expect(second.querySelector(".using")).toBeNull();
+
+  buttons("Open version…")[0].click();
+  await vi.waitFor(() => expect(element.textContent).toContain("seen here"));
+  const [seen] = element.querySelectorAll(".versions .row");
+  expect(seen.querySelector(".using")).not.toBeNull();
 });
 
 it("opens with a package, following its newest version", () => {
