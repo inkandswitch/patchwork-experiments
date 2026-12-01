@@ -55,6 +55,23 @@
  *
  * pagehide: a call this page claimed is abandoned INTERRUPTED and `burst`
  * cleared, in one change, and the page takes nothing more.
+ *
+ * A page that goes without pagehide — crashed, killed, frozen in a tool that
+ * never returns — used to hold its claim for ever: the session said
+ * "Running … in another page" and nothing moved until someone pressed Take
+ * over. So a claim is heard, as a task's run is (tasks/src/task-rules.js):
+ *   - the claiming page holds a Web Lock named for the claim for as long as
+ *     it holds it. The browser lets go of it when the page goes, however it
+ *     goes, so a page in the same browser knows at once, with no clock and no
+ *     network (the claim's id names its browser, `<browser>:<uuid>`);
+ *   - and it says the claim on the session's channel every BEAT_MS, for
+ *     pages on other machines, which count a claim they have not heard for
+ *     CLAIM_LAPSE_MS (longer than a background tab's once-a-minute timers)
+ *     as gone.
+ * Every page following the session settles a claim it judges gone as
+ * pagehide would have — its call abandoned with LAPSED, `burst` cleared —
+ * and then the session's work goes on. A page whose claim was settled under
+ * it writes nothing more on the call (`move` checks the claim).
  */
 
 import { handleStore, guardedStore } from "../kernel/store.js"
@@ -63,12 +80,12 @@ import { runTool } from "../kernel/tool.js"
 import { storeRecall } from "../kernel/loop.js"
 import { createEvents } from "../kernel/events.js"
 import { stopOf } from "../session/status.js"
-import { findCall, findResult, move, runnableCalls, results, questionsAwaitingAnswer } from "../session/calls.js"
+import { findCall, findResult, move, runnableCalls, results, questionsAwaitingAnswer, unansweredCalls } from "../session/calls.js"
 import { makeTurn, resultBlock } from "../session/blocks.js"
 import { maintainSessionFolder } from "../session/folders.js"
 import { recordArtifact } from "../session/made.js"
 import { INTERRUPTED, hasDebris } from "../session/recovery.js"
-import { WHERE, unknownBlocks, versionStanding } from "../session/schema.js"
+import { WHERE, CALL, unknownBlocks, versionStanding } from "../session/schema.js"
 import { AGENT } from "../assembly/agent.js"
 import { BUILTIN_TOOLS } from "../assembly/builtin.js"
 import { loadPluginTools, packageOf } from "../assembly/plugins.js"
@@ -567,6 +584,58 @@ export async function drivePlanHere(planUrl, { repo, holder = null, events = nul
 export const BEAT_MS = 2000
 
 /**
+ * How long a claim from another browser may go unheard before it counts as
+ * gone. More than a minute: a page in a background tab may run its timers
+ * only once a minute, and a workflow step's page is often one.
+ */
+export const CLAIM_LAPSE_MS = 75_000
+
+/** What a call whose page stopped answering is answered with. */
+export const LAPSED =
+  "This call was interrupted before it finished: the page running it stopped answering (it closed, crashed, or froze). It may or may not have taken effect, so check before trying it again."
+
+/** The Web Lock a claim is held under. */
+export const claimLock = (id) => `patchwork-agent-claim:${id}`
+
+/** This browser's name in claim ids, kept in localStorage; null where there is none. */
+export function browserName(storage = globalThis.localStorage) {
+  try {
+    let name = storage?.getItem("patchwork-agent-browser")
+    if (!name) {
+      name = crypto.randomUUID().slice(0, 8)
+      storage?.setItem("patchwork-agent-browser", name)
+    }
+    return name ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether a claim another page holds counts as gone, now, by this page's
+ * clock alone.
+ *
+ *   lockHeld     true / false from this browser's locks, null where there are none
+ *   local        the claim's id names this browser
+ *   lastHeardAt  when its beat was last heard here, or null
+ *   firstSeenAt  when this page first saw the call running under it
+ *
+ * A held lock is alive. A claim of this browser's whose lock nobody holds is
+ * gone once its page has had a beat to take the lock. Anything else lapses
+ * after CLAIM_LAPSE_MS unheard.
+ */
+export function claimGone({ lockHeld, local, lastHeardAt, firstSeenAt, now }) {
+  if (lockHeld) return false
+  if (local && lockHeld === false) return now - firstSeenAt >= BEAT_MS
+  return now - (lastHeardAt ?? firstSeenAt) >= CLAIM_LAPSE_MS
+}
+
+/** The calls running under a page's claim (`where: host`) that are not `mine`. */
+export function othersClaims(doc, mine = null) {
+  return unansweredCalls(doc).filter((call) => call.status === CALL.running && call.where === WHERE.host && call.runner && call.runner !== mine)
+}
+
+/**
  * The call a page would take now: none under a stop or a `burst`, none while
  * a mark is left with `burst` null (debris, a burst's to settle first), none
  * while the session waits for an answer, and only when the first cleared
@@ -605,13 +674,19 @@ const mountOf = (call) => (typeof call?.input?.mountId === "string" ? call.input
  * @param {EventTarget|null} [opts.target]  where `pagehide` is heard; default globalThis
  * @param {(tool:string|null)=>void} [opts.onRunning]  told the tool of the call it runs now, and null after
  * @param {(id:string|null)=>void} [opts.onClaim]  told the id it writes into `burst`, just before the write, and null once it lets go (or did not write)
+ * @param {LockManager|null} [opts.locks]  default navigator.locks
+ * @param {string|null} [opts.browser]  this browser's name in claim ids (browserName)
+ * @param {()=>number} [opts.now]
  * @returns {{ tick: ()=>Promise<void>, pagehide: ()=>void, dispose: ()=>void }}
  */
 export function pageCalls(handle, opts) {
   const context = opts.context ?? {}
   const beatMs = opts.beatMs ?? BEAT_MS
   const wait = opts.wait ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
-  const newId = opts.newId ?? (() => crypto.randomUUID())
+  const locks = opts.locks === undefined ? globalThis.navigator?.locks ?? null : opts.locks
+  const browser = opts.browser === undefined ? browserName() : opts.browser
+  const now = opts.now ?? (() => Date.now())
+  const newId = opts.newId ?? (() => (browser ? `${browser}:${crypto.randomUUID()}` : crypto.randomUUID()))
   const hasMount = opts.hasMount ?? ((id) => !!context.getMount?.(id))
   const store = handleStore(handle, opts.splice ?? null)
   const running = (tool) => {
@@ -637,8 +712,96 @@ export function pageCalls(handle, opts) {
     const doc = handle.doc()
     if (held?.controller && stopOf(doc)) held.controller.abort("stopped")
     tick().catch(() => {})
+    judge().catch(() => {})
   }
   handle.on("change", onChange)
+
+  // ---- hearing other pages' claims (the header's last part)
+  const lastHeard = new Map() // claim id -> when its beat was last heard here
+  const firstSeen = new Map() // claim id -> when this page first saw a call running under it
+  const onMessage = (payload) => {
+    const message = payload?.message
+    if (message?.type === "agent claim" && typeof message.run === "string") lastHeard.set(message.run, now())
+  }
+  handle.on?.("ephemeral-message", onMessage)
+  const judging = setInterval(() => judge().catch(() => {}), beatMs)
+
+  /** Whether this browser holds the lock of claim `id`: true / false, or null without locks. */
+  async function lockHeld(id) {
+    if (!locks?.query) return null
+    try {
+      const { held = [] } = await locks.query()
+      return held.some((lock) => lock.name === claimLock(id))
+    } catch {
+      return null
+    }
+  }
+
+  /** Settle every claim of another page that has gone, as its pagehide would have. */
+  async function judge() {
+    if (disposed) return
+    const claims = othersClaims(handle.doc(), held?.id ?? null)
+    const live = new Set(claims.map((call) => call.runner))
+    for (const id of firstSeen.keys()) if (!live.has(id)) firstSeen.delete(id)
+    let settled = 0
+    for (const call of claims) {
+      const id = call.runner
+      if (!firstSeen.has(id)) firstSeen.set(id, now())
+      const lapsed = claimGone({
+        lockHeld: await lockHeld(id),
+        local: !!browser && id.startsWith(`${browser}:`),
+        lastHeardAt: lastHeard.get(id) ?? null,
+        firstSeenAt: firstSeen.get(id),
+        now: now(),
+      })
+      if (!lapsed || disposed) continue
+      handle.change((d) => {
+        const found = findCall(d, call.id)
+        if (found && move(found.block, "abandon", { runner: id }) && !findResult(d, call.id)) {
+          if (!d.turns) d.turns = []
+          d.turns.push(makeTurn("tool", [resultBlock(call.id, LAPSED, { isError: true, summary: "interrupted", placeholder: true })]))
+          settled++
+        }
+        if (d.burst?.run === id) d.burst = null
+      })
+    }
+    if (settled && !gone) {
+      await tick()
+      try {
+        await opts.ask?.()
+      } catch {
+        /* asking is the asker's to report */
+      }
+    }
+  }
+
+  /**
+   * Hold claim `id` where others can tell: its lock (resolved once the lock is
+   * held) and its beat. Returns how to let go of both.
+   */
+  async function hear(id) {
+    let unlock = () => {}
+    if (locks?.request) {
+      try {
+        unlock = await new Promise((granted, refused) => {
+          locks.request(claimLock(id), () => new Promise((letGo) => granted(letGo))).catch(refused)
+        })
+      } catch {
+        unlock = () => {}
+      }
+    }
+    const say = () => {
+      try {
+        handle.broadcast?.({ type: "agent claim", run: id })
+      } catch {}
+    }
+    say()
+    const beating = setInterval(say, beatMs)
+    return () => {
+      clearInterval(beating)
+      unlock()
+    }
+  }
   const target = opts.target === undefined ? globalThis : opts.target
   const onPagehide = () => pagehide()
   if (typeof target?.addEventListener === "function") target.addEventListener("pagehide", onPagehide)
@@ -686,12 +849,15 @@ export function pageCalls(handle, opts) {
     // Told before the write, so a view that renders on the change already
     // knows the claim is this page's.
     holding(id)
+    // Heard before it is written, so no page ever sees it unheard.
+    const quiet = await hear(id)
     handle.change((d) => {
-      if (pageCall(d)?.id !== call.id) return
+      if (disposed || pageCall(d)?.id !== call.id) return
       d.burst = { run: id }
       wrote = true
     })
     if (!wrote) {
+      quiet()
       holding(null)
       return false
     }
@@ -734,6 +900,7 @@ export function pageCalls(handle, opts) {
       // 4. Never under a stop.
       return moved && !stopOf(handle.doc())
     } finally {
+      quiet()
       held = null
       holding(null)
     }
@@ -832,9 +999,11 @@ export function pageCalls(handle, opts) {
   /** Take nothing more; a call under way still writes its result and clears `burst`. */
   function dispose() {
     disposed = true
+    clearInterval(judging)
+    handle.off?.("ephemeral-message", onMessage)
     handle.off?.("change", onChange)
     if (typeof target?.removeEventListener === "function") target.removeEventListener("pagehide", onPagehide)
   }
 
-  return { tick, pagehide, dispose }
+  return { tick, pagehide, dispose, judge }
 }

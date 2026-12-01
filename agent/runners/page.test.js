@@ -13,7 +13,7 @@ import { findCall, results } from "../session/calls.js"
 import { STOP } from "../session/status.js"
 import { INTERRUPTED } from "../session/recovery.js"
 import { viewInspect, getMount } from "../tools/checking.js"
-import { pageCalls, pageCall } from "./page.js"
+import { pageCalls, pageCall, claimGone, claimLock, CLAIM_LAPSE_MS, BEAT_MS, LAPSED } from "./page.js"
 
 await initSubduction()
 
@@ -384,5 +384,152 @@ describe("a page's parked calls", () => {
     expect(h.doc().burst).toBe(null)
     expect(findCall(h.doc(), "c2").block.status).toBe(CALL.approved)
     expect(time.waits()).toEqual([])
+  })
+})
+
+/** Web Locks as a browser keeps them: one holder per name, let go when its callback's promise settles. */
+function lockManager() {
+  const held = new Set()
+  return {
+    held,
+    async request(name, callback) {
+      held.add(name)
+      try {
+        return await callback({ name })
+      } finally {
+        held.delete(name)
+      }
+    },
+    async query() {
+      return { held: [...held].map((name) => ({ name })), pending: [] }
+    },
+  }
+}
+
+/** A session whose host call is already running under `runner`, as a page that claimed it leaves it. */
+function claimedBy(repo, runner) {
+  const handle = sessionWith(repo, [hostCall("view_screenshot", {}, "c1")])
+  handle.change((d) => {
+    const call = findCall(d, "c1").block
+    call.status = CALL.running
+    call.runner = runner
+    d.burst = { run: runner }
+  })
+  return handle
+}
+
+describe("whether another page's claim has gone", () => {
+  const at = (over) => ({ lockHeld: null, local: false, lastHeardAt: null, firstSeenAt: 0, now: 0, ...over })
+  it("a held lock is alive, however long it has been quiet", () => {
+    expect(claimGone(at({ lockHeld: true, local: true, now: 10 * CLAIM_LAPSE_MS }))).toBe(false)
+  })
+  it("a claim of this browser with no one holding its lock is gone after a beat", () => {
+    expect(claimGone(at({ lockHeld: false, local: true, now: BEAT_MS - 1 }))).toBe(false)
+    expect(claimGone(at({ lockHeld: false, local: true, now: BEAT_MS }))).toBe(true)
+  })
+  it("a claim from elsewhere lapses only after CLAIM_LAPSE_MS unheard", () => {
+    expect(claimGone(at({ lockHeld: false, now: CLAIM_LAPSE_MS - 1 }))).toBe(false)
+    expect(claimGone(at({ lockHeld: false, now: CLAIM_LAPSE_MS }))).toBe(true)
+    expect(claimGone(at({ lockHeld: false, lastHeardAt: 50_000, now: 50_000 + CLAIM_LAPSE_MS - 1 }))).toBe(false)
+  })
+  it("without locks, even this browser's claim goes by its beat", () => {
+    expect(claimGone(at({ lockHeld: null, local: true, now: CLAIM_LAPSE_MS - 1 }))).toBe(false)
+    expect(claimGone(at({ lockHeld: null, local: true, now: CLAIM_LAPSE_MS }))).toBe(true)
+  })
+})
+
+describe("a claim whose page went without pagehide", () => {
+  function follower(handle, { locks, browser, clockAt }) {
+    const asked = []
+    const page = pageCalls(handle, {
+      context: { repo: null },
+      buildToolset: async () => toolset([tool("view_screenshot")]),
+      ask: async () => asked.push(true),
+      wait: clock().wait,
+      target: null,
+      locks,
+      browser,
+      now: () => clockAt.t,
+    })
+    return { page, asked }
+  }
+
+  it("in this browser, is settled as soon as its lock is free: the call answered, `burst` cleared, the work asked for", async () => {
+    const repo = new Repo({ network: [] })
+    const handle = claimedBy(repo, "here:dead-page")
+    const clockAt = { t: 0 }
+    const { page, asked } = follower(handle, { locks: lockManager(), browser: "here", clockAt })
+    await page.judge()
+    expect(findCall(handle.doc(), "c1").block.status).toBe(CALL.running) // first seen: its page gets a beat
+    clockAt.t = BEAT_MS
+    await page.judge()
+    const call = findCall(handle.doc(), "c1").block
+    expect(call.status).toBe(CALL.error)
+    expect(String(results(handle.doc()).find((r) => r.callId === "c1").output)).toBe(LAPSED)
+    expect(handle.doc().burst).toBe(null)
+    expect(asked.length).toBe(1)
+    page.dispose()
+  })
+
+  it("is left alone while its page holds the lock", async () => {
+    const repo = new Repo({ network: [] })
+    const handle = claimedBy(repo, "here:busy-page")
+    const locks = lockManager()
+    let letGo
+    locks.request(claimLock("here:busy-page"), () => new Promise((r) => (letGo = r)))
+    const clockAt = { t: 10 * CLAIM_LAPSE_MS }
+    const { page } = follower(handle, { locks, browser: "here", clockAt })
+    await page.judge()
+    clockAt.t += 10 * CLAIM_LAPSE_MS
+    await page.judge()
+    expect(findCall(handle.doc(), "c1").block.status).toBe(CALL.running)
+    letGo()
+    page.dispose()
+  })
+
+  it("from another browser (or older code, which never beats), lapses after CLAIM_LAPSE_MS unheard", async () => {
+    const repo = new Repo({ network: [] })
+    const handle = claimedBy(repo, "abe8de8e-old-claim")
+    const clockAt = { t: 1000 }
+    const { page } = follower(handle, { locks: lockManager(), browser: "here", clockAt })
+    await page.judge()
+    clockAt.t += CLAIM_LAPSE_MS - 1
+    await page.judge()
+    expect(findCall(handle.doc(), "c1").block.status).toBe(CALL.running)
+    clockAt.t += 1
+    await page.judge()
+    expect(findCall(handle.doc(), "c1").block.status).toBe(CALL.error)
+    page.dispose()
+  })
+
+  it("a page holds its own claim's lock while its call runs, and lets go after", async () => {
+    const repo = new Repo({ network: [] })
+    const handle = sessionWith(repo, [hostCall("doc_create", {}, "c1")])
+    const time = clock()
+    const locks = lockManager()
+    const { gate, open } = opened()
+    const page = pageCalls(handle, {
+      context: { repo: null },
+      buildToolset: async () => toolset([tool("doc_create", { gate })]),
+      ask: async () => {},
+      wait: time.wait,
+      newId: () => "here:mine",
+      target: null,
+      locks,
+      browser: "here",
+    })
+    page.tick()
+    await flush()
+    expect(locks.held.has(claimLock("here:mine"))).toBe(true)
+    await time.beat()
+    expect(findCall(handle.doc(), "c1").block.status).toBe(CALL.running)
+    // Its own claim is never judged.
+    await page.judge()
+    expect(findCall(handle.doc(), "c1").block.status).toBe(CALL.running)
+    open()
+    await flush()
+    expect(findCall(handle.doc(), "c1").block.status).toBe(CALL.done)
+    expect(locks.held.size).toBe(0)
+    page.dispose()
   })
 })
