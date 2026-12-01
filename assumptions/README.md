@@ -20,7 +20,7 @@ are this package's acceptance test (`src/run5.test.js`).
 
 | plugin | id | what |
 |---|---|---|
-| datatype | `assumptions` | the register document; `asSource(doc, ext, { for })` gives the export for "py", "scad" or "json", without the asking document's own results |
+| datatype | `assumptions` | the register document; `asSource(doc, ext, { for })` gives the export for "py", "scad" or "json", without what the asking document writes |
 | tool | `assumptions` | the view: Needs attention, Entries, Requirements, and the entry panel |
 | skill | `assumptions-register` | when to keep a register and how to work from one |
 | agent:tool | `assumptions_create` | make a register, filed in and scoped to a task folder |
@@ -75,14 +75,40 @@ same name are refused.
   figures through products.
 - **Version control is Automerge's.** History is the document's own: every
   change carries the why as its message, and the agent's changes name its
-  session. Model results pin the heads they ran at; judgements and scans
-  record heads. What-ifs are Patchwork drafts.
+  session. Model results keep the heads they read the register at, with each
+  value read; judgements and scans record heads. What-ifs are Patchwork drafts.
 - **Models read the register live.** A notebook (the `jupyter-linked`
   package) or an OpenSCAD model that links the register asks its datatype for
   `asSource(doc, "py" | "scad" | "json", { for: its own URL })` and gets the
-  export as the register is now, so nothing is pasted, without the results
-  that model computes itself (an included `id = value` would shadow its own
-  assignment).
+  export as the register is now, so nothing is pasted, without what that model
+  writes: its results and every formula and check computed from them (its
+  *write set*). So an import never reads its own writes, and an included
+  `id = value` can't shadow the model's own assignment.
+- **A model result is judged by what its run read, not by the register's
+  version.** Its *read set* is what the run read of the register, per entry,
+  with the value read: from a linked notebook's run record (`model.reads`:
+  an import or the json view's root reads the whole export, a path reads
+  one entry), else the inputs the result declares. It is stale exactly when a
+  value it read is now different beyond the model's tolerance, or the code of
+  a document it read changed. A write anywhere else — the model's own
+  results, a note, another entry — can't make it stale. Comparing values is
+  the whole test: a value at the heads it was read at that differs from the
+  value now means that path changed in between, so Automerge's `diffPath`
+  over it is non-empty whenever the register says stale, and a value moved
+  away and back again is not stale. The values are kept with the read, so
+  judging a run needs no history: one read at heads the register no longer
+  has (a shallow copy) is judged the same way.
+- **A run that reads what it writes is a cycle.** When a result's read set
+  meets its write set (a raw read of its own result, or a declared input
+  computed from it), the check reports CYCLE and never counts that read as a
+  reason to re-run. An input that is a result of the same run was given by
+  it, not read: it can't close a cycle, and the result is stale if it moves.
+- **A check writes only what changes a value or a verdict.** A run read again
+  with the same result, values read and code is the run already recorded,
+  and a document whose heads, run times or run fingerprint moved with nothing
+  else new is the document already scanned: neither writes. So a model that
+  re-renders on every change to the register and the register's check on
+  every change to the model go quiet after one round.
 - **Use is intended against observed**: model, reference or unused, against
   what the scan sees. Five of the nine combinations are flagged; an entry kept
   unused says why (`uses.js`). Prose that cites an id without its number is
@@ -103,7 +129,9 @@ person; evidence is a glyph's fill (● corroborated, ◐ supported, ○ weak,
 
 - **Prose drift direction.** The scan records heads, but doesn't yet say
   whether the value or the line moved since they last agreed.
-- **No solver for coupled loops.** The agent reruns models until nothing is stale.
+- **No solver for coupled loops.** A loop through several models' results is
+  settled by rerunning them until nothing is stale; a loop within one model
+  is a CYCLE, reported and left to a person or the agent.
 - **Point-of-use hints** (register values beside ids in the markdown and code
   editors) are a later slice.
 - **Unit algebra.** Ids carry their unit; a claim's factor is explicit.
@@ -124,6 +152,16 @@ over a finite space of cases:
 - **register.test.js**: cycles over all 4096 graphs on 4 nodes; pick rules;
   support over every combination of up to two claims and a judgement;
   staleness with tolerance; stored results, consistency and repair.
+- **reads.test.js**: a run is stale exactly when a value it read moved
+  beyond its tolerance, over every combination of what it read, what was
+  written after, how, a note edited, the history kept or gone, and a run
+  record or declared inputs (2048 cases), checked against `diffPath`; cycles
+  are exactly reads of the write set, and the write set is what an export
+  leaves out (over every formula graph on a model and three formulas); a
+  check writes only for a new result, value read or code (every combination
+  of seven moves) and saves a scan only for what a document says (every
+  combination of twelve); a model that writes on every register change and
+  the register's check go quiet.
 - **agent-tools.test.js**: the tools against an in-memory repo — refusals,
   model inputs, change messages, people's marks, incremental scans, exports.
 - **run5.test.js**: Run 5's discrepancies, the presentation rules, and bounded output.

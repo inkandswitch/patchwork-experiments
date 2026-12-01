@@ -492,7 +492,7 @@ export const set = {
           const j = d.entries[id]?.judgements?.find((x) => x.key === key)
           if (j) j.answer = answer
         }
-        settle(d, at)
+        settle(d)
       },
       { message: message(ctx, why) },
     )
@@ -526,7 +526,7 @@ export async function checkRegister(handle, repo, options = {}) {
   const folderUrl = options.folderUrl || handle.doc().scope
   const { scan, stopped, runs } = await checkFolder(handle, repo, { ...options, folderUrl })
   if (stopped) return "The check was stopped before it finished; nothing was saved, and the last check stands."
-  if (!scan) handle.change((d) => void settle(d, headsOf(handle)), { message: options.message ?? "check" })
+  if (!scan) handle.change((d) => void settle(d), { message: options.message ?? "check" })
   const doc = handle.doc()
   const evaluation = evaluate(doc)
   const extra = scanProblems(doc, evaluation)

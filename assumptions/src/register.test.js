@@ -167,13 +167,13 @@ describe("stored results", () => {
     },
   })
 
-  it("are written with what they were computed from, and a second pass writes nothing", () => {
+  it("are written with what they were computed from, by value and not by heads, and a second pass writes nothing", () => {
     const d = doc()
-    materialize(d, evaluate(d), { at: ["h1"] })
+    materialize(d, evaluate(d))
     expect(d.entries.pack_V_nom.value).toMatchObject({ nominal: 51.2 })
-    expect(d.entries.pack_V_nom.derived).toMatchObject({ how: "pack_cells_n * cell_V_nom", inputs: { pack_cells_n: { nominal: 16, exact: true }, cell_V_nom: { nominal: 3.2 } }, at: ["h1"] })
+    expect(d.entries.pack_V_nom.derived).toEqual({ how: "pack_cells_n * cell_V_nom", inputs: { pack_cells_n: { nominal: 16, exact: true }, cell_V_nom: { nominal: 3.2, typ: true, dp: 1 } } })
     expect(outOfDate(d).size).toBe(0)
-    expect(materialize(d, evaluate(d), { at: ["h2"] })).toEqual([])
+    expect(materialize(d, evaluate(d))).toEqual([])
   })
 
   it("a consumer can tell when one is out of date, without the evaluator", () => {

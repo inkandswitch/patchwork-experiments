@@ -2,7 +2,7 @@
  * Is a stored result still what it says it is? The check any consumer can
  * run with nothing but the register document: no evaluator, no history.
  *
- * Every formula result stores `derived: { how, inputs, at }`: the formula it
+ * Every formula result stores `derived: { how, inputs }`: the formula it
  * was computed with and the value of each input it used. The result is
  * consistent when the formula is still the entry's formula and every input
  * still has the value recorded, and every input is itself consistent.

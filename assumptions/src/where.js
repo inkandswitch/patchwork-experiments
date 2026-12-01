@@ -116,9 +116,6 @@ function outputText(out) {
   return joined(out?.data?.["text/plain"])
 }
 
-/** Console lines that change from one run of the same thing to the next by themselves. */
-const CONSOLE_NOISE = /^\s*(Could not initialize localization|Geometries in cache|Geometry cache size|CGAL Polyhedrons in cache|CGAL cache size|Total rendering time|Compiling design|Rendering Polygon Mesh|Rendering finished|Normalized tree|Rendering cancelled)/
-
 /** An OpenSCAD console line as a plain one: `ECHO: "id", 42` and `ECHO: id = 42` read as "id 42". */
 const consoleLine = (line) =>
   String(line)
@@ -167,16 +164,15 @@ export function outputsOf(doc, ids) {
 }
 
 /**
- * A fingerprint of a notebook's outputs (with execution counts, where kept):
- * it moves when the notebook is run, not when its code is edited. Null for a
- * document without outputs.
+ * A fingerprint of a document's last run: a notebook's outputs (with
+ * execution counts, where kept), or a kept run (OpenSCAD's lastRun) as a
+ * whole. It moves whenever the document is run, not when its code is edited,
+ * and tells the check to read the run's results again; whether that run
+ * says anything new is decided on what it gave and read, not on this. Null
+ * for a document without outputs.
  */
 export function runKeyOf(doc) {
-  // A kept run: what it rendered, whether it worked and what it printed. Not
-  // when it ran, how long it took or its heads, and not the console's timings:
-  // a tool that rewrites its run without anything new must not look like a
-  // new run, or the register and a model importing it answer each other.
-  if (doc?.lastRun && Array.isArray(doc.lastRun.logs)) return `l:${hash(JSON.stringify([str(doc.lastRun.input), doc.lastRun.ok !== false, doc.lastRun.logs.map(str).filter((l) => !CONSOLE_NOISE.test(l))]))}`
+  if (doc?.lastRun && Array.isArray(doc.lastRun.logs)) return `l:${hash(JSON.stringify(doc.lastRun, (_, v) => (v && typeof v === "object" && typeof v.val === "string" ? v.val : v)))}`
   if (!Array.isArray(doc?.cells)) return null
   const cells = doc.cells.filter((c) => str(c?.cell_type) === "code").map((c) => [c.execution_count ?? null, (c.outputs ?? []).map(outputText)])
   return `r:${hash(JSON.stringify(cells))}`
