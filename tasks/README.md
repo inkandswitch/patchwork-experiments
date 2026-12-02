@@ -40,25 +40,23 @@ the worker keeps nothing (PLANS, "Left to the Repo").
 
 **Mostly once**: asked of a queue that several of a person's devices serve, a task runs on one of
 them, once, unless the device running it dies part way, or two devices cannot hear each other at
-the moment it is listed, and then it runs again, as at least once promises. Each pool serving a
-queue says, every two seconds and whenever it changes, how many slots it has and how many are busy,
-and every pool ranks the pools for a task from those words alone, its own last word included: those
-with a free slot, first the one the task's asker is next to, then in the order a hash of the task's
-url and each pool's id gives. Each ranks once, when it first sees the task. Each ranked pool has a
-turn of a second and a half, the first from that moment, the second from a second and a half later,
-and so on, in which it takes the task as soon as it has a free slot; one whose slots stay full
-through its turn waits until every ranked pool has had one. So work beyond the first pool's slots
-starts that much later. A pool that has served a queue for less than two and a half seconds says it
-has no slots there and takes nothing, and one that stops says the same as its last word; neither is
-ranked, and a task held back for a pool that says so is ranked anew at once. A pool that has
-listened and hears no other with slots never waits. Two crossings can still start a task twice: a
-pool's word about its slots (that they have filled, that one has freed, or that it has done
-listening), on its way to another pool as that one ranks a task, so that the two rank differently
-(a word that a slot has freed or that listening is done can have both take the task at once); and
-a run one pool has taken, on its way to another that may take the task by then (its turn has begun,
-or every turn is over). The later of the two runs then gives way to the earlier, which goes on. A
-task never fails for want of a device: one that needs what no pool serving its queue has waits, and
-the queue browser says what it waits for.
+the moment it is listed, and then it runs again, as at least once promises. How pools keep from
+taking the same task is advice, not a rule (`src/task-advice.js`). Each pool serving a queue says,
+every two seconds and whenever it changes, how many slots it has and how many are busy. A pool
+ranks the pools that are taking, once, when it first sees a task: those with a free slot first,
+then the full ones, the one the task's asker is next to before the rest, then in the order a hash
+of the task's url and each pool's id gives, so each task has an order of its own. The pools then
+take turns at the task, a second and a half each, round and round: the pool whose turn it is takes
+it if it has a free slot. The turn of a pool that has said it is full for a second and a half, or
+that is no longer heard, passes to the next. So one pool at a time may take a given task, and in a
+burst every pool is in turn for its share of them. A pool that has served a queue for less than
+two and a half seconds says it has no slots there, ranks nothing and takes nothing, and one that
+stops says the same as its last word; when the pools taking change, what is not yet taken is
+ranked anew. A task can still be started twice where a word about slots, or a run just taken, is
+on its way as another pool decides: the later of the two runs then gives way to the earlier, which
+goes on. Measured by simulation with the real pool (`probes/burst-sim.ts`). A task never fails for
+want of a device: one that needs what no pool serving its queue has waits, and the queue browser
+says what it waits for.
 
 ## Asking for work
 
@@ -591,8 +589,7 @@ processes and say what they saw, one line per check or measurement:
   document travels between a task on a Node host and its asker through the sync server, per
   size: written by the task (`out`), made by the asker for the task (`in`), twenty at once
   (`many`), with the task waiting for the server (`ack`), and from a host stopped the moment
-  the asker reads succeeded (`term`). `probes/write-path/browser.mjs` (after `pnpm build`, in
-  the chrome slot) measures `out`, `in` and `ack` for a browser's run worker.
+  the asker reads succeeded (`term`). `probes/write-path/browser.mjs` (after `pnpm build`) measures `out`, `in` and `ack` for a browser's run worker.
 - `probes/browser-run.mjs` (after `pnpm build`; one browser probe at a time): the built package on a
   stand-in page in a throwaway Chrome profile, with no sync server but for checks 24, 22, 26
   to 30, 41 and 42, 40 checks. The page mounts
@@ -677,6 +674,20 @@ processes and say what they saw, one line per check or measurement:
 - `probes/solve-task.mjs`: a task that runs a child process, used by `node-run.mjs`
   (`probes/solve-task-lib.mjs`, a neighbour it imports, shows that a task's code can be more
   than one file).
+- `probes/burst-sim.ts` (the command is at its top; no network, about ten minutes): what a burst of
+  tasks costs on several pools, in virtual time, with the real Pool and rules: each pool has its
+  own copy of every document, and changes and messages take time to cross. It prints, for 500
+  tasks on one, two and five pools at four task lengths and four crossing delays, how long the
+  burst took against the ideal, how many runs were started and how many gave way, how evenly the
+  work spread, and what the pools' own reviewing cost. `probes/burst-sim.results.txt` is one whole
+  run; PLANS, "A burst of tasks on several pools", says what it showed.
+- `probes/page-load.mjs` (after `pnpm build`; one browser probe at a time; about four minutes):
+  what tasks cost the page that holds the pool. It samples that page's main thread (frame gaps,
+  timer lag, long tasks) while tasks compute, write many small changes, write and read 5 MB
+  documents, and while the page does the same writes itself. PLANS, "What tasks cost the page".
+- `probes/worker-kinds.mjs` (no build needed): what a browser lets a shared worker do that a pool
+  living in one would need. Headless Chrome by default; `--open Safari` for another browser.
+  PLANS, "A pool that outlives its tab".
 - `probes/cdp.mjs` and `probes/chrome-guard.mjs`: how the browser probes start, drive and always
   close a throwaway Chrome.
 

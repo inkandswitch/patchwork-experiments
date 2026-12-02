@@ -110,6 +110,80 @@ check. Step-by-step tracing is in scratch copies under `/Users/pvh/dev/pwx-one/s
 and its drivers `arms.sh` and `late.sh`, `analyze.mjs`; `repolens-overlay`: the patched Repo).
 They are not part of this package, switch experiments by environment variables, and may be gone.
 
+## A burst of tasks on several pools
+
+`probes/burst-sim.ts` drives the real Pool, and the real rules, in virtual time: each pool and the
+asker has its own copy of every document, and a change or a message takes two crossings to reach
+the others (one crossing of 100 ms is about what PLANS measures through the sync server). 500
+tasks listed at once, pools that have done listening, each task's time ± 20% (simulated time;
+`probes/burst-sim.results.txt` is the whole run):
+
+| pools × slots, task, crossing | before: × ideal, runs, of them yielded | now |
+|---|---|---|
+| 5×4, 1 s, 100 ms | 1.41, 1,620, 1,120 | 1.04, 509, 9 |
+| 5×4, 1 s, 250 ms | 2.29, 1,937, 1,429 | 1.14, 567, 65 |
+| 5×4, 5 s, 250 ms | 1.20, 1,497, 997 | 1.05, 565, 65 |
+| 2×4, 100 ms, 100 ms | 1.64, 808, 18 (290 tasks ran twice) | 1.15, 559, 38 (21 ran twice) |
+| 5×8, 1 s, 250 ms | 1.93, 1,472, 967 | 1.19, 604, 95 |
+| 5×4, 1,000 tasks of 200 ms, 100 ms | 2.14, (not kept), 686 | 1.12, 1,065, 38 |
+| 5×4, 1 s, 100 ms, code that ignores its signal | 3.67 | 1.05 |
+| 5×4 started with the burst, 100 ms, 100 ms | 6.08, 2,500, 0 (every task ran on all five) | 2.84, 556, 8 |
+| 5×4 started with the burst, 1 s, 100 ms | 1.67, 2,121, 1,621 | 1.19, 539, 39 |
+| 5×4 started with the burst, 100 ms, no crossing | 2.01, 500, 0 | 2.88, 500, 0 |
+
+"Before" is the pool as it was at 4b29d6742: each ranked pool had one turn at a task, and once
+all had had theirs every pool took whatever it saw unheld, so past `pools × HOLD_MS` into a burst
+nearly every task was started by three to five pools. "Now" is turns that go round, a full pool's
+turn passing on, ranking only once a pool has done listening, and ranking anew when the pools
+taking change (`src/task-advice.js`). With no crossing delay nothing was ever started twice, before
+or now: every duplicate comes from latency.
+
+What it still shows:
+
+- **Short tasks on slow links.** A task shorter than two crossings is not yielded in time and runs
+  to its end twice (5×4, 100 ms tasks, 250 ms crossings: 114 of 500).
+- **A small burst waits on turns.** 20 tasks of 5 s on 20 free slots take 1.6 times the ideal: the
+  hash gives one pool more firsts than it has slots, and the extra ones wait a HOLD_MS for its
+  turn to pass.
+- **Pools that all start as a burst is listed** lose the 2.5 s of listening, and then two more
+  seconds than warm pools do; the last row is the one case that got slower.
+- **The pool's own work is quadratic in what is listed.** Every review walks every listed entry,
+  and a review runs on every change, message and ending: 500 tasks on 5×4 are 27,000 reviews and
+  7 million entries walked, 2.8 s of real CPU, which the simulation does not charge for. A pool
+  that reviewed only what changed would not do that. Waits on a queue that long.
+- Not modelled: sync rounds (one document's run one at a time, so a claim is exposed longer), a
+  save that takes time (50 ms a flush takes 100 ms tasks from 1.33 to 2.43 times ideal), loss,
+  worker starts.
+
+## What tasks cost the page
+
+Every document a browser's task reads or writes goes through the Repo of the page that holds the
+pool, on that page's main thread. `probes/page-load.mjs` measures what that does to the page (a
+stand-in page that draws nothing, headless Chrome 158, an M5 Mac, no network, 20 s per load,
+2026-12-01; two runs agreed):
+
+| load on the pool | frames over 50 ms | over 100 ms | worst gap | page busy |
+|---|---|---|---|---|
+| none | 0 | 0 | 17–33 ms | 0.1 s |
+| 8 tasks burning CPU, no documents | 0 | 0 | 17 ms | 0.1 s |
+| 4 tasks, 4,800 changes of 1 KB in all | 0 | 0 | 17 ms | 1.5 s |
+| 4 tasks, 600 changes of 100 KB in all | 7–8 | 0 | 83 ms | 3.5 s |
+| 4 tasks, twelve 5 MB documents made | 24–26 | 12–14 | 200 ms | 3.6 s |
+| 4 tasks, twelve 5 MB documents read | 11 | 2–3 | 170–200 ms | 1.5 s |
+| the page making the twelve 5 MB documents itself | 13 | 10 | 300–320 ms | 2.6 s |
+
+So work that computes, and work that writes little and often, costs the page nothing a person
+would see. A document of megabytes written or read by a task stalls the page for 100 to 200 ms
+each time, about as the page writing it itself would, and for big documents a third more in
+all. A profile says where: about three quarters is the page's Repo saving the document, twice
+(its classic storage and Subduction's), and the rest is the pipe's receiving. One 5 MB write is
+one frame of about 170 ms. Not measured: a page that draws, input delay, a sync server (which
+would add the upload, and keyhive its encrypting), anything over 5 MB.
+
+What would spare the page: workers that reach documents without the page's Repo (a socket of
+their own, as the router-based system had; or, on a Patchwork where one worker holds the
+origin's only node, a port to that worker). Waits on which Patchwork this is built for.
+
 ## Deferred, with what each waits on
 
 Each of these was met while building the pool and left out on purpose. None is needed for a queue
@@ -123,13 +197,11 @@ that one machine serves.
   crossings as measured on one Mac through the sync server; between devices on slower links a
   crossing may take longer, and a hold too short costs one yielded run, as before. A task listed
   again by its asker after a lapse keeps its needs, which its document holds, but not the first
-  asking's `near`, which only the entry did. Two crossings still start a task twice, and no advice
-  closes them: a pool's word about its slots (filled, freed, or done listening), still on its way
-  as another ranks a task (freed or done listening, both rank themselves first and take at once),
-  and a run still on its way to a pool that may take the task by then. The second is widest where
-  nobody is ranked (every pool heard full, or the only free one still listening): each then takes
-  the task the moment a slot frees past the hold, in no order. Ranking full pools after free ones
-  would narrow it to the time after every turn. Each waits on a case that needs it.
+  asking's `near`, which only the entry did. Two crossings still start a task twice: a pool's word
+  about its slots, and a run just taken, each still on its way as another pool decides whose turn
+  it is. `probes/burst-sim.ts` counts them. Pools that all start at the same moment as a burst
+  each hear nobody taking when they have done listening, and take the head of the queue together,
+  once; they rank the rest anew as they hear each other.
 - **Left to the Repo.** Three things the task system does not do, because they are a Repo's:
   - *Sending what was stored but not sent.* A Repo sends a document only while it has it open,
     and loads a stored one only when something asks for it. So what a page or a host wrote but

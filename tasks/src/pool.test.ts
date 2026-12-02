@@ -2351,7 +2351,34 @@ describe('the preferred pool', () => {
     expect(p.executor.workers.flatMap((worker) => worker.jobs)).toHaveLength(1);
   });
 
-  it('a pool that has listened to its queue for less than LISTEN_MS takes nothing there, even alone: what it saw then it takes at LISTEN_MS; from then on, alone, it takes everything at once', async () => {
+  it("a full pool's turn passes on: a pool that frees a slot during the turn of one that has said it is full for a HOLD_MS takes the task at once, and does not wait for its own", async () => {
+    const contested = made('contested');
+    const [P, O] = byPreference(contested);
+    const [p] = await w.startedAll([P], [O]);
+    const own = (pool: string) => made(`own ${pool}`, { needs: [`pool:${pool}`] });
+    list([own(P), own(O)]);
+    await settle();
+    list(contested);
+    await settle();
+    const listedAt = w.clock.now();
+    // O's turn, and O is full: P frees a slot and takes it then
+    await w.clock.advance(HOLD_MS + HOLD_MS / 5);
+    p.executor.workers.at(-1)!.events.done('done');
+    await settle();
+    expect(poolsOf(contested)).toEqual([P]);
+    expect(startsOf(contested)).toEqual([listedAt + HOLD_MS + HOLD_MS / 5]);
+  });
+
+  it('a backlog seen by pools that all started at once is not taken by every one of them: each task is taken once, in turns', async () => {
+    const tasks = Array.from({ length: 6 }, (_, i) => made(`backlog ${i}`));
+    list(tasks);
+    await w.startedAll(['pool-1', { slots: 3 }], ['pool-2', { slots: 3 }]);
+    await w.clock.advance(4 * HOLD_MS);
+    expect(tasks.map((task) => runsOf(task).length)).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(tasks.flatMap(statuses)).toEqual(Array(6).fill('open'));
+  });
+
+  it('a pool that has listened to its queue for less than LISTEN_MS takes nothing there, even alone, and ranks nothing: all it saw then it takes at LISTEN_MS; from then on, alone, it takes everything at once', async () => {
     const { executor } = w.pool('A', { slots: 3 });
     await settle();
     const startedAt = w.clock.now();
@@ -2363,16 +2390,12 @@ describe('the preferred pool', () => {
     await settle();
     expect([runsOf(first), runsOf(edge)]).toEqual([[], []]);
     await w.clock.advance(1);
+    // both were seen while A was still listening, and are ranked only now that it is done: alone, it takes them at once
     expect(startsOf(first)).toEqual([startedAt + LISTEN_MS]);
-    expect(runsOf(edge)).toEqual([]);
+    expect(startsOf(edge)).toEqual([startedAt + LISTEN_MS]);
     const ready = w.ask('ready');
     await settle();
     expect(startsOf(ready)).toEqual([startedAt + LISTEN_MS]);
-    // edge was seen while A was still listening, which ranks it nowhere: a HOLD_MS after that sight
-    await w.clock.advance(HOLD_MS - 2);
-    expect(runsOf(edge)).toEqual([]);
-    await w.clock.advance(1);
-    expect(startsOf(edge)).toEqual([startedAt + LISTEN_MS - 1 + HOLD_MS]);
     expect(executor.workers).toHaveLength(3);
   });
 
@@ -2444,7 +2467,7 @@ describe('the preferred pool', () => {
     expect(o.executor.workers).toHaveLength(1);
   });
 
-  it('a pool gone without a word is waited for HOLD_MS for each task it is preferred for, until its last word lapses; after that, not at all', async () => {
+  it('a pool gone without a word is waited for HOLD_MS for each task it is preferred for, until its last word lapses; from then its turn passes on, for what was ranked just before too', async () => {
     const [p, o] = await w.startedAll(['P'], ['O', { slots: 3 }]);
     // both beat at the next beat; P is heard then for the last time
     await w.clock.advance(BEAT_MS - LISTEN_MS + BEAT_MS);
@@ -2468,8 +2491,8 @@ describe('the preferred pool', () => {
     list(lapsed, 'P');
     await settle();
     expect(startsOf(lapsed)).toEqual([lastWord + LAPSE_MS]);
-    await w.clock.advance(HOLD_MS - 1);
-    expect(startsOf(edge)).toEqual([lastWord + LAPSE_MS - 1 + HOLD_MS]);
+    // and the one ranked a moment before: nobody is held back for a pool no longer heard
+    expect(startsOf(edge)).toEqual([lastWord + LAPSE_MS]);
     expect(o.executor.workers).toHaveLength(3);
     expect(p.executor.workers).toHaveLength(0);
   });

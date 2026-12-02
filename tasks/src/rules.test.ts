@@ -2833,7 +2833,7 @@ describe('preferred', () => {
     }
   });
 
-  it('ranks exactly the pools with a free slot (never one that says it has no slots), near first if it is one, then by the hash, highest first; preferred is the first', () => {
+  it('ranks every pool that is taking (never one that says it has no slots), free or full alike: near first if it is there, then by the hash, highest first; preferred is the first of them with a free slot', () => {
     const pools = ['A', 'B', 'C', 'D'];
     const byHashAll = (taskUrl: string, names: string[]) =>
       [...names].sort((a, b) => preferenceHash(taskUrl, b) - preferenceHash(taskUrl, a) || (a < b ? -1 : 1));
@@ -2844,12 +2844,13 @@ describe('preferred', () => {
           const state = Math.floor(states / 3 ** i) % 3;
           return state === 0 ? free(pool) : state === 1 ? full(pool) : { pool, slots: 0, busy: 0 };
         });
+        const taking = set.filter((it) => it.slots > 0).map((it) => it.pool);
         const freeOnes = set.filter((it) => it.busy < it.slots).map((it) => it.pool);
         for (const near of [null, 'A', 'D', 'E']) {
           const order = ranked(taskUrl, near, set);
-          const rest = byHashAll(taskUrl, freeOnes.filter((pool) => pool !== near));
-          expect(order, `${JSON.stringify(set)} near ${near}`).toEqual(near !== null && freeOnes.includes(near) ? [near, ...rest] : rest);
-          expect(preferred(taskUrl, near, set)).toBe(order[0] ?? null);
+          const rest = byHashAll(taskUrl, taking.filter((pool) => pool !== near));
+          expect(order, `${JSON.stringify(set)} near ${near}`).toEqual(near !== null && taking.includes(near) ? [near, ...rest] : rest);
+          expect(preferred(taskUrl, near, set)).toBe(order.find((pool) => freeOnes.includes(pool)) ?? null);
         }
       }
     }
@@ -2869,7 +2870,9 @@ describe('preferred', () => {
   });
 
   it('ranks a pool named twice once', () => {
-    expect(ranked(TASK, null, [free('A'), free('A'), full('B')])).toEqual(['A']);
+    expect(ranked(TASK, null, [free('A'), free('A'), full('B')]).sort()).toEqual(['A', 'B']);
+    expect(ranked(TASK, null, [full('A'), free('A'), free('B')]).sort()).toEqual(['A', 'B']);
+    expect(preferred(TASK, null, [full('A'), full('A'), full('B')])).toBeNull();
   });
 });
 

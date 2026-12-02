@@ -9,16 +9,26 @@
  * read after the rules, and measured (probes/burst-sim).
  *
  * A pool RANKS the pools heard serving a queue that have what a task needs
- * (`ranked`) by the free slots each last said it had there, its own last
- * word included. The first is preferred; where none is ranked, a pool that
- * said it has slots and hears no other that has is first. It ranks once,
- * when it first sees the task listed and its entry says it may take it, and
- * anew when a pool ranked before it says it has no slots. Ranked n-th from
- * 0, it takes the task n HOLD_MS after it ranked, when it has a free slot,
- * but from a HOLD_MS later only once all ranked have had a turn or no other
- * has slots; unranked, after them all, a HOLD_MS at least. A pool says it has
- * no slots (not taking) until it has listened to a queue for LISTEN_MS, and
- * as its last word there. Two pools that both take resolve as the rules say.
+ * and say they are taking (`ranked`), itself among them as it last said: the
+ * pool the asker is next to first, then by a hash of the task and each pool,
+ * so every task has an order of its own. It ranks once, when it first sees the task listed and its entry
+ * says it may take it, and anew when the pools taking change: one it ranked
+ * says it has no slots, or one it did not rank says it has some.
+ *
+ * The pools then take TURNS at the task (`inTurn`), a HOLD_MS each, in that
+ * order, round and round, counted from when each ranked. The pool whose turn
+ * it is takes the task if it has a free slot. If it is full, its turn passes
+ * to the next in the order that is not: at once if it was full before the
+ * task was seen, and a HOLD_MS after it said so if it has become full since,
+ * since it may be full with this very task, its run still on its way. So one pool
+ * at a time may take a given task, each task has its own order, a free slot
+ * is not kept waiting for a full pool, and nobody is left out. A pool says it
+ * has no slots (not taking) until it has listened to a queue for LISTEN_MS,
+ * and ranks nothing until then; and as its last word there.
+ *
+ * What is left: pools rank at the moments they each first see a task, a
+ * crossing or two apart, and from words that were still on their way, so two
+ * may now and then be in turn at once. They resolve as the rules say.
  */
 
 import { BEAT_MS } from './task-rules.js';
@@ -75,38 +85,69 @@ export function preferenceHash(taskUrl, pool) {
  * @typedef {{ pool: string, has?: string[], slots: number, busy: number }} Candidate
  */
 
+/** Whether a pool, as it last said of itself, has a slot free. @param {Candidate} it */
+const hasFree = (it) => Number(it.busy) < Number(it.slots);
+
 /**
- * The order in which `pools` may take the task: those with a free slot (busy
- * below slots; a pool that says it has no slots never has one), `near` first
- * if it is one of them, then by `preferenceHash` with the task's url, highest
+ * The order in which `pools` take turns at the task: every pool that is
+ * taking (it says it has slots; one that says none is left out), `near`
+ * first if it is there, then by `preferenceHash` with the task's url, highest
  * first, the smaller name first where two are equal. The caller passes the
  * pools that have what the task needs, as each last said of itself on the
  * queue's channel (the caller too), and leaves out any not heard for
- * LAPSE_MS. The order depends on the set alone, never on the list's order,
- * and leaving a pool out leaves the others in the same order, so pools that
- * have heard the same pools rank them the same.
+ * LAPSE_MS. The order depends on the set alone, never on the list's order
+ * or on how busy each pool is, and leaving a pool out leaves the others in
+ * the same order, so pools that have heard the same pools rank the same.
+ *
+ * How busy a pool is does not move it in the order: tasks ranked at one
+ * moment would all be given to whichever pool was free just then. A pool
+ * that is full keeps its place, and its turn passes on (`inTurn`).
  * @param {string} taskUrl
  * @param {string | null | undefined} near
  * @param {Candidate[]} pools
  * @returns {string[]}
  */
 export function ranked(taskUrl, near, pools) {
-  const free = [...new Set(pools.filter((it) => typeof it?.pool === 'string' && Number(it.busy) < Number(it.slots)).map((it) => it.pool))];
-  const hashes = new Map(free.map((pool) => [pool, preferenceHash(taskUrl, pool)]));
-  return free.sort(
+  const taking = [...new Set(pools.filter((it) => typeof it?.pool === 'string' && Number(it.slots) > 0).map((it) => it.pool))];
+  const hashes = new Map(taking.map((pool) => [pool, preferenceHash(taskUrl, pool)]));
+  return taking.sort(
     (a, b) =>
       Number(b === near) - Number(a === near) || /** @type {number} */ (hashes.get(b)) - /** @type {number} */ (hashes.get(a)) || (a < b ? -1 : 1),
   );
 }
 
 /**
- * Which of `pools` should take the task: the first `ranked` names, or null
- * where none has a free slot.
+ * Whose turn it is at a task, `waited` ms after it was ranked in `order`:
+ * turns are a HOLD_MS each and go round the order for ever, and the turn of
+ * a pool that has no free slot (as `free` says: what it last said, and
+ * whether it is still heard) passes at once to the next in the order that
+ * has one. Null where none has. So a free slot is not left idle for a full
+ * pool's turn, and still one pool at a time may take the task.
+ * @param {string[]} order
+ * @param {number} waited
+ * @param {(pool: string) => boolean} free
+ * @returns {string | null}
+ */
+export function inTurn(order, waited, free) {
+  const turn = Math.floor(Math.max(0, waited) / HOLD_MS) % Math.max(1, order.length);
+  for (let i = 0; i < order.length; i++) {
+    const pool = order[(turn + i) % order.length];
+    if (free(pool)) {
+      return pool;
+    }
+  }
+  return null;
+}
+
+/**
+ * Which of `pools` should take the task now: the first in `ranked` order
+ * that has a free slot, or null where none has.
  * @param {string} taskUrl
  * @param {string | null | undefined} near
  * @param {Candidate[]} pools
  * @returns {string | null}
  */
 export function preferred(taskUrl, near, pools) {
-  return ranked(taskUrl, near, pools)[0] ?? null;
+  const free = new Set(pools.filter((it) => typeof it?.pool === 'string' && Number(it.slots) > 0 && hasFree(it)).map((it) => it.pool));
+  return ranked(taskUrl, near, pools).find((pool) => free.has(pool)) ?? null;
 }
