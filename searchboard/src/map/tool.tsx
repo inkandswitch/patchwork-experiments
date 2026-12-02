@@ -14,7 +14,8 @@ import type { FolderDoc, DocLink } from '@inkandswitch/patchwork-filesystem';
 import type { IndexEngine } from '../search/engine.ts';
 import { projectToUMAP, projectToUMAP3D, type Projector } from './projection.ts';
 import { clusterAndLabel, type Cluster } from './clustering.ts';
-import { MapView, type MapPoint } from './MapView.tsx';
+import type { MapPoint } from './MapView.tsx';
+import { loadMapView } from './deck.ts';
 import type { ScenePoint } from './SceneView3D.tsx';
 import {
   INDEXABLE_TYPES,
@@ -27,8 +28,11 @@ import {
   type LeafDoc,
 } from './source.ts';
 
-// three.js comes only with the 3D view, so the 2D map does not load it.
+// Each view's heavy library comes with it alone: three.js with the 3D view,
+// deck.gl with the 2D map (through deck.ts, which lets it load beside other
+// copies of deck.gl on the page).
 const SceneView = lazy(() => import('./SceneView3D.tsx').then((m) => ({ default: m.SceneView })));
+const MapView = lazy(() => loadMapView().then((m) => ({ default: m.MapView })));
 
 type Progress =
   | { phase: 'opening' }
@@ -363,6 +367,7 @@ const EmbeddingsMap = ({ repo, docUrl, hostElement, mode }: {
 
   if (view.kind === 'scene') {
     return (
+      <Suspense fallback={<div className="emap emap--loading"><span className="spinner" /></div>}>
       <MapView
         points={view.points}
         clusters={view.clusters}
@@ -374,6 +379,7 @@ const EmbeddingsMap = ({ repo, docUrl, hostElement, mode }: {
         onBack={goBackToTable}
         hostElement={hostElement}
       />
+      </Suspense>
     );
   }
 
