@@ -43,7 +43,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Repo, initSubduction } from "@automerge/automerge-repo-node";
 import { NodeFSStorageAdapter } from "@automerge/automerge-repo-storage-nodefs";
-import { BEAT_MS, GRACE_MS, HOLD_MS, LAPSE_MS, LISTEN_MS, listTask } from "../src/task-rules.js";
+import { BEAT_MS, GRACE_MS, LAPSE_MS, listTask } from "../src/task-rules.js";
+import { HOLD_MS, LISTEN_MS } from "../src/task-advice.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");

@@ -39,8 +39,8 @@
 // worker in a browser).
 
 import type { AutomergeUrl, DocumentId } from '@automerge/automerge-repo/slim';
-import * as channel from './task-client.js';
-import type { RunProgressMessage, ServingMessage } from './task-client.js';
+import * as channel from './messages.js';
+import type { RunProgressMessage, ServingMessage } from './messages.js';
 import {
   BEAT_MS,
   claimRun,
@@ -50,16 +50,13 @@ import {
   GRACE_MS,
   interrupted,
   Hearing,
-  HOLD_MS,
   LAPSE_MS,
-  LISTEN_MS,
   LOST_TOO_OFTEN,
   MAX_LOG_LINES,
   mayClaim,
   mayDelist,
   named,
   orphans,
-  ranked,
   RULES,
   rulesLabels,
   satisfies,
@@ -67,6 +64,7 @@ import {
   stopReason,
   waitingWork,
 } from './task-rules.js';
+import { HOLD_MS, LISTEN_MS, ranked } from './task-advice.js';
 import type { Heard, LogLine, Queue, RunStatus, Task, Work } from './task-rules.js';
 
 /** Who sent a message and its number in that sender's series (see task-client.js). */

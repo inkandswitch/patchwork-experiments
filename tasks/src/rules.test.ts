@@ -29,13 +29,11 @@ import {
   ending,
   endingRun,
   entryAt,
-  fnv1a,
   type FinalStatus,
   gone,
   interrupted,
   type Heard,
   Hearing,
-  HOLD_MS,
   holder,
   isFinished,
   isHeard,
@@ -56,9 +54,6 @@ import {
   type Named,
   named,
   orphans,
-  preferenceHash,
-  preferred,
-  ranked,
   type Queue,
   recordsOf,
   type Run,
@@ -77,6 +72,13 @@ import {
   type TaskState,
   waitingWork,
 } from './task-rules.js';
+import {
+  fnv1a,
+  HOLD_MS,
+  preferenceHash,
+  preferred,
+  ranked,
+} from './task-advice.js';
 
 // Building tasks
 

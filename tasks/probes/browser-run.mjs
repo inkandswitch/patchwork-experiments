@@ -112,7 +112,8 @@ import { createServer } from "node:http";
 import { extname } from "node:path";
 import { sleep } from "./cdp.mjs";
 import { guardChrome, killChrome } from "./chrome-guard.mjs";
-import { BEAT_MS, LISTEN_MS } from "../src/task-rules.js";
+import { BEAT_MS } from "../src/task-rules.js";
+import { LISTEN_MS } from "../src/task-advice.js";
 import { encodeHeads, generateAutomergeUrl, parseAutomergeUrl, stringifyAutomergeUrl } from "@automerge/automerge-repo-node";
 
 const HERE = dirname(fileURLToPath(import.meta.url));

@@ -16,7 +16,6 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   HERE_MS,
-  LOCAL_MESSAGES_CHANNEL,
   OWN_QUEUE_TITLE,
   POOL_ID_KEY,
   PROVIDER_WAIT_MS,
@@ -28,16 +27,13 @@ import {
   findWhenThere,
   inSamePackage,
   joinPool,
-  listen,
   ownQueue,
   ownQueueOf,
   parseAutomergeImport,
   run,
-  send,
   served,
   servedOf,
   setServed,
-  stamper,
   stopWork,
   storageUrlOf,
   tasksStorage,
@@ -46,12 +42,14 @@ import {
   type Serving,
   type TaskView,
 } from './task-client.js';
+import { LOCAL_MESSAGES_CHANNEL, listen, send, stamper } from './messages.js';
 import { getTaskQueues, isOnTaskQueue, joinTaskQueue, leaveTaskQueue } from './helpers';
 import { BEAT_MS, LAPSE_MS, LOST_TOO_OFTEN, MAX_LOG_LINES, claimRun, delistTask, endRun, listTask, type Queue, type RunStatus, type Task } from './task-rules.js';
 import { NetworkAdapter, type StorageAdapterInterface } from '@automerge/automerge-repo';
 import { Repo as SiteRepo, initSubduction as initSiteSubduction } from 'site-automerge-repo';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { LISTEN_MS, entryAt, isWanted, recordsOf } from './task-rules.js';
+import { entryAt, isWanted, recordsOf } from './task-rules.js';
+import { LISTEN_MS } from './task-advice.js';
 import { Pool, type Docs, type Ears, type Executor, type Job, type RunWorker, type WorkerEvents } from './pool';
 import { browserPoolId } from './browser/pool-id';
 

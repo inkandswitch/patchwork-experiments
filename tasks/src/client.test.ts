@@ -23,6 +23,8 @@ import { getRegistry as threadRegistry, PluginRegistry } from '@inkandswitch/pat
 import * as client from './client.js';
 import * as asking from './task-client.js';
 import * as rules from './task-rules.js';
+import * as advice from './task-advice.js';
+import * as messages from './messages.js';
 import * as runs from './task-runs.js';
 import { POOL_COMPONENT_ID, QUEUE_DATATYPE_ID, TASKS_LIBRARY, TASKS_STORAGE_ID } from './ids';
 import { plugins } from './index';
@@ -37,8 +39,8 @@ vi.mock('./node/task-imports', async (original) => ({
 }));
 
 describe('the task client as a library', () => {
-  it('gives every name the three files export, each the same value', () => {
-    const given: Record<string, unknown> = { ...rules, ...asking, ...runs };
+  it('gives every name the five files export, each the same value', () => {
+    const given: Record<string, unknown> = { ...rules, ...advice, ...asking, ...messages, ...runs };
     expect(Object.keys(client).sort()).toEqual(Object.keys(given).sort());
     for (const [name, value] of Object.entries(given)) {
       expect((client as Record<string, unknown>)[name], name).toBe(value);

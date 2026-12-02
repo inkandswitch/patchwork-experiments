@@ -28,10 +28,8 @@ import {
   BEAT_MS,
   GRACE_MS,
   Hearing,
-  HOLD_MS,
   LAPSE_MS,
   RULES,
-  LISTEN_MS,
   LOST_TOO_OFTEN,
   allHeard,
   claimRun,
@@ -39,8 +37,6 @@ import {
   ending,
   gone,
   listTask,
-  preferred,
-  ranked,
   stopTask,
   taskError,
   taskResult,
@@ -50,6 +46,12 @@ import {
   type Task,
   type TaskState,
 } from './task-rules.js';
+import {
+  HOLD_MS,
+  LISTEN_MS,
+  preferred,
+  ranked,
+} from './task-advice.js';
 
 await initSubduction();
 

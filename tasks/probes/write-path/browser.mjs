@@ -81,7 +81,7 @@ for (const [name, spec] of Object.entries(vendor)) {
   writeFileSync(join(stubs, `${name}.js`), `export * from ${J(spec)};\n`);
   entryPoints[name] = join(stubs, `${name}.js`);
 }
-entryPoints["task-client"] = join(PKG, "src/task-client.js");
+entryPoints["task-client"] = join(PKG, "src/client.js");
 await build({
   entryPoints,
   outdir: join(root, "vendor"),

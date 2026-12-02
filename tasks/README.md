@@ -542,6 +542,12 @@ const tasks = await import(pathToFileURL(join(dirname(process.env.TASKS_HOST), '
 
 ## The rules, and what is not here
 
+Read in this order. `src/task-rules.js` is what the system means: its header is the contract, and
+its functions the only place the rules are written down. `src/task-advice.js` is how pools that
+may take the same task try not to (ranking and turns): no rule, and nothing in a document reads
+differently with or without it. `src/messages.js` is how machines hear of each other between
+documents. Everything else applies these.
+
 The header of `src/task-rules.js` is the contract: what is written, what is read, when a pool
 takes, stops or gives way, and what ends a task. Its functions are the only place those rules are
 written down. What is deliberately not here yet (confining code, a worker per run, queues one
