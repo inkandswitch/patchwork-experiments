@@ -9,7 +9,7 @@
 import workerUrl from "./worker.ts?worker&url"
 import type {Model} from "./model"
 import type {SourceMap} from "./sourceMap"
-import type {EngineUrls, LoadProgress} from "./worker"
+import type {EngineUrls, LoadProgress} from "./run"
 import {ENGINE_DIR} from "./engineFiles"
 
 export type {LoadProgress}

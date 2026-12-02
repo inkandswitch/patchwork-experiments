@@ -42,9 +42,12 @@ export default defineConfig({
 	},
 	build: {
 		lib: {
-			entry: "src/index.ts",
+			// export-task.js is the export task's code (src/export/task.ts), which
+			// the Tasks package imports by its path in the package; the engine
+			// sits beside it in dist/<ENGINE_DIR>/.
+			entry: {index: "src/index.ts", "export-task": "src/export/task.ts"},
 			formats: ["es"],
-			fileName: "index",
+			fileName: (_format, name) => `${name}.js`,
 		},
 		rollupOptions: {external},
 	},

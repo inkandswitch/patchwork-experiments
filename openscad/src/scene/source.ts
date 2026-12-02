@@ -11,12 +11,18 @@
 
 import type {AutomergeUrl} from "@automerge/automerge-repo"
 import type {OpenscadDoc} from "../types"
-import {importInput, type LoadDatatype} from "../linkedSources"
+import {resolveImports, type LoadDatatype, type RepoLike} from "../linkedSources"
+
+export {resolveImports}
 import type {Render, RenderImportInput} from "../render/engine"
 import {allPositions, toHexColor, type Model} from "../render/model"
 import {chainOf, labelOf, type SourceMap} from "../render/sourceMap"
 import {computeBounds, computeNormals, encodeGLB} from "./glb.js"
 import {zUpToYUpMeters, UNIT_METERS, type Unit} from "./axes"
+import {hash53} from "../hash"
+import {cleanError} from "../render/run"
+
+export {hash53, cleanError}
 
 export type BuildParams = {unit?: Unit}
 
@@ -26,7 +32,6 @@ export type BuildResult = {
 	meta?: {bounds?: {min: number[]; max: number[]}; notes?: string}
 }
 
-type RepoLike = {find(url: AutomergeUrl): Promise<{doc(): unknown}>}
 
 export type BuildArgs = {
 	doc: OpenscadDoc
@@ -36,20 +41,6 @@ export type BuildArgs = {
 	url?: string
 	/** The host's (scene README, "Writing a provider"): aborted, the result isn't wanted. */
 	signal?: AbortSignal
-}
-
-/** 53-bit string hash (cyrb53), as 14 hex digits. Not cryptographic; just a change detector. */
-export function hash53(str: string, seed = 0): string {
-	let h1 = 0xdeadbeef ^ seed
-	let h2 = 0x41c6ce57 ^ seed
-	for (let i = 0; i < str.length; i++) {
-		const ch = str.charCodeAt(i)
-		h1 = Math.imul(h1 ^ ch, 2654435761)
-		h2 = Math.imul(h2 ^ ch, 1597334677)
-	}
-	h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
-	h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
-	return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, "0")
 }
 
 /**
@@ -84,31 +75,6 @@ export function fingerprint(doc: OpenscadDoc | undefined): string {
 export function dependencies(doc: OpenscadDoc | undefined): AutomergeUrl[] {
 	const urls = (doc?.imports ?? []).map(imp => imp?.docUrl).filter((u): u is AutomergeUrl => typeof u === "string" && u !== "")
 	return [...new Set(urls)]
-}
-
-/** Resolve doc.imports to the JSON the engine binds, the same way the editor does. */
-export async function resolveImports(
-	doc: OpenscadDoc,
-	repo: RepoLike | undefined,
-	loadDatatype?: LoadDatatype,
-	/** the including document's own URL, passed to asSource as `for` */
-	selfUrl?: string,
-): Promise<{imports: RenderImportInput[]; missing: string[]}> {
-	const missing: string[] = []
-	const imports = await Promise.all(
-		(doc.imports ?? []).map(async imp => {
-			let content: unknown = undefined
-			try {
-				if (!repo) throw new Error("no repo")
-				content = (await repo.find(imp.docUrl)).doc()
-			} catch {
-				missing.push(imp.name)
-			}
-			// Same as the editor: an unavailable import binds to {} and has no source.
-			return importInput(imp, content, loadDatatype, selfUrl)
-		}),
-	)
-	return {imports, missing}
 }
 
 /**
@@ -190,15 +156,6 @@ export function modelToGLB(model: Model, unit: Unit = "mm", name = "OpenSCAD", m
 	}
 	const bounds = computeBounds(zUpToYUpMeters(allPositions(model), unit))
 	return {kind: "glb", glb, triangles: model.triangles, meta: bounds ? {bounds} : {}}
-}
-
-/** openscad-wasm prints this on every run; it is not part of any error. */
-const NOISE = /^Could not initialize localization.*$/gm
-
-/** An engine error with the engine's start-up noise removed, for the render doc's `error`. */
-export function cleanError(err: unknown): Error {
-	const message = String((err as Error)?.message ?? err).replace(NOISE, "").replace(/\n{2,}/g, "\n").trim()
-	return new Error(message || "OpenSCAD failed without a message")
 }
 
 function countWarnings(logs: string[]): number {

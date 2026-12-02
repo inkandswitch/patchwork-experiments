@@ -23,8 +23,9 @@ yet — see "Possible follow-ups" below.
   engine chunk resolves those files against its own URL
   (`src/render/engineFiles.ts`), so it loads wherever the package does, with
   no CDN. Why vendored, and how to update it: `vendor/README.md`.
-- Rendering happens in a persistent Web Worker (`src/render/worker.ts`). It
-  fetches and compiles the wasm once, then for each render instantiates that
+- Rendering happens in a persistent Web Worker (`src/render/worker.ts`). One
+  run of the engine (`src/render/run.ts`, shared with the export task) fetches
+  and compiles the wasm once per thread, then for each run instantiates that
   compiled module afresh, writes the source to its in-memory filesystem, runs
   `callMain(["/input.scad", "--backend=manifold", "--export-format=off",
   "-o", "/model.off"])` (arguments built in `src/render/args.ts`), and parses
@@ -65,8 +66,45 @@ yet — see "Possible follow-ups" below.
   none. lib3mf (OpenSCAD's `import()`) reads it back with the same triangles
   and colours.
 - **Download STL** is the same triangles without colours.
+- Both downloads are exports made as a task (see "Exports, as tasks" below).
 - Alpha below 1 is kept: a translucent material in the viewer, `alphaMode:
   BLEND` in the scene's GLB, `#RRGGBBAA` in the 3MF.
+
+## Exports, as tasks
+
+**Download 3MF** and **Download STL** ask the person's pool (the Tasks
+package, `tasks-next`) for an export: a task renders the document as it is
+now, writes the file, keeps it as a file document (`@patchwork.type` `file`,
+`name`, `extension`, `mimeType`, `content` bytes) and returns its url; the
+editor then downloads that file. The agent's `openscad_export` tool asks for
+the same task under the same key, so a person and an agent exporting the same
+version get the same file.
+
+- **The task** is `src/export/task.ts`, built as `dist/export-task.js`, beside
+  the engine in `dist/<ENGINE_DIR>/`. It runs the engine in its own thread
+  (`src/render/run.ts`), with no DOM, so any of the person's pools can take it:
+  a browser's worker fetches the engine, a Node machine reads it from its copy
+  of the package. It takes `{docUrl, format: "stl" | "3mf", heads?,
+  importHeads?}`; given heads (the document's, and each import's by its url),
+  it waits up to 60 s for that version to reach its machine and renders
+  exactly it. It returns `{url, name, format, bytes, triangles, heads,
+  warnings}`.
+- **The key** is `openscad-export:<doc url>:<format>:<hash of the heads>`
+  (`src/export/client.ts`): asking again for a version whose export is under
+  way waits for it, and an edit (to the document or an import) is a new export.
+- It fails, and makes no file, when the render fails or the model is empty.
+  A run taken again elsewhere makes a second file document, which nothing
+  references.
+- Without the Tasks package, the buttons write out the model already shown,
+  in the page, as before.
+
+### For agents
+
+Call `openscad_export` with `{url, format: "stl" | "3mf"}`. It exports the
+document as it is now and returns the file document's url, which is in no
+folder: link it where the person wants it. To ask from a tool you write, use
+the Tasks client's `doWork` with `importUrl` the package's
+`dist/export-task.js` and the input above.
 
 ## Importing data from other Automerge documents
 
@@ -315,7 +353,8 @@ in a last node named `OpenSCAD`. Without a source map it is one mesh.
 ```bash
 pnpm install
 pnpm build            # build dist/
-pnpm test             # OFF -> model -> GLB/3MF/STL, fingerprint, dependencies, render cache, import retries
+pnpm test             # OFF -> model -> GLB/3MF/STL, fingerprint, dependencies, render cache, import retries, the export task on the real engine
+pnpm build && node probes/probe-server.mjs . 4456   # then open /probes/export-task-probe.html: the built task in a module worker
 pnpm typecheck
 npx vite build -c probes/harness/vite.config.ts && node probes/source-map.mjs  # hover, click, trail, in Chrome
 ```

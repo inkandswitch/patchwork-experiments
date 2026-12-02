@@ -13,7 +13,8 @@
 //  3. nothing, with the reason in `noScad`, for the error an include of it gets.
 
 import {docToJsonString} from "./imports"
-import type {OpenscadImport} from "./types"
+import type {AutomergeUrl} from "@automerge/automerge-repo"
+import type {OpenscadDoc, OpenscadImport} from "./types"
 import type {RenderImportInput} from "./render/engine"
 
 /** Loads a datatype implementation by id; undefined when there is none. */
@@ -86,4 +87,36 @@ export async function importInput(
 		...(imp.label ? {label: imp.label} : {}),
 		...(await linkedSource(doc, loadDatatype, forUrl)),
 	}
+}
+
+export type RepoLike = {find(url: AutomergeUrl): Promise<{doc(): unknown}>}
+
+/**
+ * Resolve doc.imports to the JSON the engine binds, the same way the editor
+ * does: each found once with `repo.find()`; an unavailable one binds to {}
+ * with no source, and is listed in `missing`. The scene build and the export
+ * task both resolve through here.
+ */
+export async function resolveImports(
+	doc: Pick<OpenscadDoc, "imports">,
+	repo: RepoLike | undefined,
+	loadDatatype?: LoadDatatype,
+	/** the including document's own URL, passed to asSource as `for` */
+	selfUrl?: string,
+): Promise<{imports: RenderImportInput[]; missing: string[]}> {
+	const missing: string[] = []
+	const imports = await Promise.all(
+		(doc.imports ?? []).map(async imp => {
+			let content: unknown = undefined
+			try {
+				if (!repo) throw new Error("no repo")
+				content = (await repo.find(imp.docUrl)).doc()
+			} catch {
+				missing.push(imp.name)
+			}
+			// Same as the editor: an unavailable import binds to {} and has no source.
+			return importInput(imp, content, loadDatatype, selfUrl)
+		}),
+	)
+	return {imports, missing}
 }
