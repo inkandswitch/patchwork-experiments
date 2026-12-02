@@ -98,7 +98,8 @@ describe("vectorIndexer.extract", () => {
     const scad = { source: "cube(10);", "@patchwork": { type: "openscad" } };
     const data = await vectorIndexer.extract(scad, { ...meta(), type: "openscad" }, ctx);
     expect(asked).toHaveLength(1);
-    expect(data!.textHash).toBe(hashText(["cube(10);", "openscad"].join("\n")));
+    // the doc's own strings, not Patchwork's metadata
+    expect(data!.textHash).toBe(hashText("cube(10);"));
   });
 
   it("skips documents with no text", async () => {

@@ -46,7 +46,7 @@ beforeEach(() => {
 async function indexedFolder() {
   repo = new Repo();
   const essay = repo.create({ "@patchwork": { type: "essay" }, content: "boats and sails", title: "a" });
-  const image = repo.create({ "@patchwork": { type: "image" }, content: "not text" });
+  const image = repo.create({ "@patchwork": { type: "image" }, content: new Uint8Array([1, 2, 3]) });
   const folder = repo.create({
     "@patchwork": { type: "folder" },
     title: "Root",

@@ -97,7 +97,10 @@ function extractAllStrings(obj: unknown): string[] {
     } else if (Array.isArray(val)) {
       for (const item of val) walk(item);
     } else if (val && typeof val === "object") {
-      for (const v of Object.values(val as Record<string, unknown>)) walk(v);
+      for (const [k, v] of Object.entries(val as Record<string, unknown>))
+        // Patchwork's own metadata (the doc's type, its indexes) isn't the
+        // doc's text
+        if (k !== "@patchwork") walk(v);
     }
   }
 
