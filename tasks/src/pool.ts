@@ -60,6 +60,8 @@ import {
   named,
   orphans,
   ranked,
+  RULES,
+  rulesLabels,
   satisfies,
   settles,
   stopReason,
@@ -254,6 +256,8 @@ interface HeardPool {
   has: string[];
   slots: number;
   busy: number;
+  /** The number of the rules it goes by (see `RULES`). */
+  rules: number;
   at: number;
 }
 
@@ -321,7 +325,7 @@ export class Pool {
   constructor(private readonly options: PoolOptions) {
     this.clock = options.clock ?? realClock;
     this.ears = options.ears ?? realEars;
-    this.has = [...new Set([...options.has, `pool:${options.id}`])];
+    this.has = [...new Set([...options.has, ...rulesLabels(), `pool:${options.id}`])];
     // The beat: says the pool serves, and looks again, so that a run gone
     // unheard is noticed without anything changing.
     this.tick = this.clock.setInterval(() => {
@@ -336,6 +340,26 @@ export class Pool {
   /** How many slots have a run in them, from the moment it is taken until its end is saved. */
   get busy() {
     return this.runs.size;
+  }
+
+  /**
+   * The queues it takes nothing from just now because a pool on newer rules
+   * is heard serving them (see `RULES`): its person should load the newer
+   * build.
+   */
+  get outdated(): AutomergeUrl[] {
+    const now = this.clock.now();
+    return [...this.queues].filter(([, served]) => this.outdatedOn(served, now)).map(([url]) => url);
+  }
+
+  /** Whether a pool on newer rules than this one's is heard serving the queue. */
+  private outdatedOn(served: Served, now: number) {
+    for (const pool of served.heard.values()) {
+      if (pool.rules > RULES && now - pool.at < LAPSE_MS) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -512,7 +536,8 @@ export class Pool {
       }
       attempt('looking at a task its queue lists', () => {
         // What it needs is asked of the entry first and of the task last (see `mayClaim`).
-        if (this.stopped || this.paused || !satisfies(this.has, work.needs)) {
+        // (not from a queue a pool on newer rules serves: the two would read its tasks differently)
+        if (this.stopped || this.paused || this.outdatedOn(served, now) || !satisfies(this.has, work.needs)) {
           followed.firstSight = undefined;
           followed.unhold?.();
           return;
@@ -708,12 +733,18 @@ export class Pool {
       return; // a queue no longer served
     }
     const slots = Number(message.slots) || 0;
+    const wasOutdated = this.outdatedOn(served, this.clock.now());
     served.heard.set(message.pool, {
       has: Array.isArray(message.has) ? message.has.filter((label): label is string => typeof label === 'string') : [],
       slots,
       busy: Number(message.busy) || 0,
+      rules: Number(message.rules) || 1,
       at: this.clock.now(),
     });
+    if (!wasOutdated && this.outdatedOn(served, this.clock.now())) {
+      // a pool on newer rules has come: this one says at once that it is not taking here
+      this.sayServing(served);
+    }
     if (slots <= 0) {
       // A pool that says it is not taking will not take what this one holds back for it: those are ranked anew.
       for (const task of this.tasks.values()) {
@@ -1065,16 +1096,18 @@ export class Pool {
 
   /**
    * Says it serves the queue, with its slots; with none while it is still
-   * listening to the queue or is not taking (`taking`), and none, `leaving`,
-   * as its last word there. What it says is what it ranks itself by.
+   * listening to the queue, is not taking (`taking`), or hears a pool on
+   * newer rules there (`outdated`), and none, `leaving`, as its last word
+   * there. What it says is what it ranks itself by.
    */
   private sayServing(served: Served, leaving = false) {
     const handle = served.handle;
     if (handle) {
       const { id: pool, name } = this.options;
-      const slots = leaving || this.paused || this.listening(served, this.clock.now()) ? 0 : this.options.slots;
+      const now = this.clock.now();
+      const slots = leaving || this.paused || this.outdatedOn(served, now) || this.listening(served, now) ? 0 : this.options.slots;
       served.said = { slots, busy: this.busy };
-      this.send(handle, { type: 'serving', pool, name, slots, busy: this.busy, has: this.has } satisfies Omit<ServingMessage, keyof Stamp>);
+      this.send(handle, { type: 'serving', pool, name, slots, busy: this.busy, has: this.has, rules: RULES } satisfies Omit<ServingMessage, keyof Stamp>);
     }
   }
 

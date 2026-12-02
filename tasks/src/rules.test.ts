@@ -63,6 +63,9 @@ import {
   recordsOf,
   type Run,
   type RunStatus,
+  RULES,
+  rulesLabels,
+  rulesNeed,
   satisfies,
   settles,
   stopReason,
@@ -2942,5 +2945,28 @@ describe('a run its pool no longer has: lost, interrupted, declined', () => {
     expect(mayClaim(both, 'Q', 'this', allHeard)).toBe(false);
     expect(mayClaim(both, 'R', 'this', allHeard)).toBe(true);
     expect(isWanted(both)).toBe(true);
+  });
+});
+
+describe('the number of the rules, as needs and labels', () => {
+  it('the first rules need nothing and have no label: every pool has them', () => {
+    expect(rulesNeed(1)).toEqual([]);
+    expect(rulesLabels(1)).toEqual([]);
+    expect(satisfies(['browser', ...rulesLabels(1)], rulesNeed(1))).toBe(true);
+  });
+
+  it('a pool has every rules number up to its own, so it takes what was asked under older rules and never what was asked under newer', () => {
+    expect(rulesLabels(3)).toEqual(['rules:2', 'rules:3']);
+    expect(rulesNeed(3)).toEqual(['rules:3']);
+    for (let pool = 1; pool <= 4; pool++) {
+      for (let asked = 1; asked <= 4; asked++) {
+        expect(satisfies(['node', ...rulesLabels(pool)], ['node', ...rulesNeed(asked)]), `pool on ${pool}, asked under ${asked}`).toBe(pool >= asked);
+      }
+    }
+  });
+
+  it('with no number given, they are those of these rules', () => {
+    expect(rulesNeed()).toEqual(rulesNeed(RULES));
+    expect(rulesLabels()).toEqual(rulesLabels(RULES));
   });
 });

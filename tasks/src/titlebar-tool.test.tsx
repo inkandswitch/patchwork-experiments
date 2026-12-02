@@ -110,13 +110,12 @@ describe('the badge', () => {
 
     setStatus({ state: 'handing over' });
     expect(line()).toBe('2 listed · finishing up');
-    expect(badge().title).toMatch(/A newer version of tasks is open in another tab/);
+    expect(badge().title).toMatch(/A newer version of tasks in another tab wants this browser's pool/);
 
-    // It knows only that a newer version was heard, not whether it serves anything.
     setStatus({ state: 'stood down' });
     expect(line()).toBe('2 listed · not running here');
     expect(badge().title).toBe(
-      "My tasks: 2 listed. A newer version of tasks is open in another tab, so this tab stood down from this browser's pool. It runs nothing until this tab has the newer version too.",
+      "My tasks: 2 listed. A newer version of tasks in another tab wants this browser's pool, so this tab stands aside. If that tab goes, this one takes the pool again; reloaded, it has the newer version too.",
     );
 
     setStatus({ state: 'reading' });

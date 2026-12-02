@@ -67,6 +67,8 @@ describe('why a task waits', () => {
     ['one pool, by name, not heard', ['pool:P'], [pool('A', ['pool:A'])], 'waiting for pool P to serve this queue'],
     ['one pool, by name, heard', ['pool:P'], [pool('P', ['pool:P'])], null],
     ['one pool, by name, with a label it lacks', ['pool:P', 'unix'], [pool('P', ['pool:P'])], 'waiting for pool P to serve this queue, with unix'],
+    ['asked under newer rules than any pool heard has', ['unix', 'rules:2'], [pool('A', ['unix'])], 'waiting: it was asked with a newer version of tasks than any device serving this queue runs'],
+    ['asked under rules a pool heard has', ['rules:2'], [pool('A', ['rules:2', 'rules:3'])], null],
     ['needs that are not a list', 'unix', [pool('A', ['unix'])], 'waiting: what it needs is not something any device can have'],
     ['an empty label', [''], [pool('A', [''])], 'waiting: what it needs is not something any device can have'],
   ];

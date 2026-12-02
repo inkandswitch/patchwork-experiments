@@ -348,6 +348,19 @@ export async function main(argv = process.argv.slice(2)) {
   console.log(
     `${options.name}: pool ${poolId}, ${options.workers} slot${options.workers === 1 ? '' : 's'} on ${queues.length} queue${queues.length === 1 ? '' : 's'}`,
   );
+  // A pool on newer rules serving one of its queues: this host takes nothing from that queue while it does (RULES in task-rules.js).
+  let outdated = '';
+  setInterval(() => {
+    const now = pool.outdated.join(', ');
+    if (now !== outdated) {
+      outdated = now;
+      console.log(
+        now
+          ? `${options.name}: a newer version of tasks serves ${now}; this host takes nothing from it until it runs that version too`
+          : `${options.name}: no newer version of tasks is heard any more; taking from every queue again`,
+      );
+    }
+  }, 10_000).unref();
   for (const url of queues) {
     console.log(`  queue ${url}`);
   }

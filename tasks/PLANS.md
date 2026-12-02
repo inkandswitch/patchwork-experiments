@@ -230,6 +230,12 @@ that one machine serves.
   run workers to the shared pool, a way to documents for a shared worker (it has no page's Repo
   to pipe to), and one pool per profile kept by the shared worker's name and not by a lock.
   Waits on which Patchwork this is built for.
+- **Builds that were made before the rules had a number.** A pool built before `RULES` says no
+  number, and so counts as the first: it does not stand aside for a pool on newer rules, since
+  it has no code to. Tasks asked under newer rules are still safe from it (it lacks the label
+  they need), but work asked under the first rules on a queue both serve is read by each its own
+  way. Raising `RULES` to 2 for the first time should come with a word to whoever still runs such
+  a build. Nothing else to do: it mends itself as those builds are replaced.
 - **Code no pool can load.** A pool declines only what it knows it cannot load whatever the code
   is (a url of a kind it cannot import, a bare name a Node host does not share). Code that needs
   a browser's globals as it is imported, or as it runs, still fails for good on a Node host that

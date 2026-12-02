@@ -356,6 +356,10 @@ export function unmetNeeds(needs: unknown, pools: Serving[], names: PoolNames): 
   if (pools.some((pool) => satisfies(pool.has, needs))) {
     return null;
   }
+  const rules = (needs as string[]).filter((need) => need.startsWith('rules:'));
+  if (rules.length > 0 && !pools.some((pool) => satisfies(pool.has, rules))) {
+    return 'waiting: it was asked with a newer version of tasks than any device serving this queue runs';
+  }
   const labels = (needs as string[]).filter((need) => !need.startsWith('pool:'));
   const devices = (needs as string[]).filter((need) => need.startsWith('pool:')).map((need) => names.name(need.slice('pool:'.length)));
   if (devices.length > 0) {

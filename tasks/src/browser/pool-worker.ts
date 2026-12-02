@@ -78,7 +78,8 @@ export type ToPoolWorker =
 export type FromPoolWorker =
   | { type: 'ready' }
   | { type: 'failed'; message: string }
-  | { type: 'status'; busy: number }
+  /** How many of its slots are busy, and how many of its queues it takes nothing from because a pool on newer rules serves them. */
+  | { type: 'status'; busy: number; outdated: number }
   | { type: 'stopped' }
   /** The page's end of a new run worker's pipe to the site's Repo, `id` naming it among this pool's pipes. */
   | { type: 'link'; id: number; port: MessagePort }
@@ -137,7 +138,7 @@ scope.onmessage = ({ data }) => {
       executor?.plugins.set({ snapshot: plugins });
       break;
     case 'status':
-      void (pool ?? Promise.resolve(null)).then((it) => say({ type: 'status', busy: it?.busy ?? 0 }));
+      void (pool ?? Promise.resolve(null)).then((it) => say({ type: 'status', busy: it?.busy ?? 0, outdated: it?.outdated.length ?? 0 }));
       break;
     case 'stop':
       stopping = true;

@@ -319,6 +319,29 @@ so no other pool holds back for it and work goes to machines that are taking; th
 on to their end. It cannot tell that its person is busy in another app: only the last mode covers
 that. A Node host has no modes.
 
+**Builds that differ.** People load new builds at different times, so tabs of one browser, and
+machines serving one queue, run different builds as a matter of course. Most builds change nothing
+another could misread, and work together with nothing said.
+
+- *In one browser* the tab that holds the pool's lock runs the build it loaded. A tab that wants
+  the pool says so with a shared Web Lock named for its build, and a tab stands aside while a tab
+  of a newer build wants the pool: a pool it runs finishes its runs, takes nothing new and lets
+  the lock go. When no newer tab wants the pool any more (it was closed, it serves nothing, its
+  pool will not start) the older one takes the pool again. Nothing has to be reloaded for the
+  browser to have a pool; a reloaded tab has the newer build.
+- *Between machines* there is one number, `RULES` in `src/task-rules.js`, raised only by a build
+  that changes what is written, or what a record means, in a way a build without the change would
+  get wrong. A task asked under rules above the first needs a pool that has them, by `needs`
+  (`rules:2`; a pool has every number up to its own), so a pool on older rules leaves it and it
+  waits, and the queue browser says it was asked with a newer version than any pool serving has.
+  And each pool says its number as it says it serves: a pool that hears one on newer rules
+  serving a queue takes nothing from that queue while it does, says no slots there, and tells its
+  person (the badge reads "needs a newer version"; a Node host logs it). The pool on the newer
+  rules carries on. The number is 1 today.
+
+What a task's own code needs of a machine (a version of a library, a program) is said the same
+way, as a label the task needs and the machine was said to have.
+
 **One's own queue.** A person always has one: whatever first needs it makes it (a page asking for
 work, the background component as it mounts, the badge as it mounts), and nobody presses
 anything. When the storage document names no `own`, `ownQueue` makes the queue and writes `own`

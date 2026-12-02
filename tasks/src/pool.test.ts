@@ -30,6 +30,7 @@ import {
   Hearing,
   HOLD_MS,
   LAPSE_MS,
+  RULES,
   LISTEN_MS,
   LOST_TOO_OFTEN,
   allHeard,
@@ -1227,6 +1228,40 @@ describe('the pool', () => {
     const sent = w.net.sent.length;
     pool.taking(true);
     expect(w.net.sent.length).toBe(sent);
+  });
+
+  it('hearing a pool on newer rules serve its queue: says at once that it has no slots there, takes nothing, and says it is outdated; a lapse after that pool is last heard, it takes again', async () => {
+    const { pool } = await w.started('A', { slots: 2 });
+    const serving = () => w.net.sent.filter((it) => it.message.type === 'serving' && it.message.pool === 'A').at(-1)!.message;
+    expect(serving()).toMatchObject({ slots: 2, rules: RULES });
+    expect(pool.outdated).toEqual([]);
+
+    const newer = () => w.net.ears().send(w.queue as any, { type: 'serving', pool: 'N', name: 'newer', slots: 4, busy: 0, has: [], rules: RULES + 1, from: 'elsewhere', seq: w.net.sent.length } as any);
+    newer();
+    expect(serving()).toMatchObject({ slots: 0 });
+    expect(pool.outdated).toEqual([w.queue.url]);
+    const task = w.ask('k');
+    await settle();
+    await w.clock.advance(LAPSE_MS / 2);
+    expect(statuses(task)).toEqual([]);
+    // heard again, it goes on standing aside
+    newer();
+    await w.clock.advance(LAPSE_MS - 1);
+    expect(statuses(task)).toEqual([]);
+    expect(pool.outdated).toEqual([w.queue.url]);
+    // not heard for a lapse (that pool left, and never took the task): this one takes it
+    await w.clock.advance(BEAT_MS + HOLD_MS * 2);
+    expect(pool.outdated).toEqual([]);
+    expect(statuses(task)).toEqual(['open']);
+    expect(serving()).toMatchObject({ slots: 2 });
+  });
+
+  it('a pool on the same rules, or on older ones, or one that says none, is no reason to stand aside', async () => {
+    const { pool } = await w.started('A');
+    for (const rules of [RULES, RULES - 1, undefined]) {
+      w.net.ears().send(w.queue as any, { type: 'serving', pool: `P${rules}`, name: 'other', slots: 0, busy: 0, has: [], rules, from: 'elsewhere', seq: w.net.sent.length } as any);
+    }
+    expect(pool.outdated).toEqual([]);
   });
 
   it('says it serves, on every queue it serves, the moment how many of its slots are busy changes; stopping, it says once that it has no slots, and nothing after', async () => {

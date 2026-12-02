@@ -245,6 +245,44 @@ export const HOLD_MS = 1_500;
  */
 export const LISTEN_MS = BEAT_MS + 500;
 
+/**
+ * The number of these rules, as machines tell it to each other. Machines on
+ * different builds serve one queue and read one another's records, so a
+ * build that changes what is written, or what a record means, in a way a
+ * build without the change would get wrong raises this number; a build that
+ * changes nothing another machine could misread leaves it. Two things act
+ * on it.
+ *
+ * A task asked under rules above the first needs a pool that has them
+ * (`rulesNeed`, `rulesLabels`): by `needs`, like anything else a machine
+ * must have. So a pool on older rules leaves the task alone, and it waits
+ * for one that is not, whatever either can hear.
+ *
+ * And a pool says its number as it says it serves a queue. One that hears a
+ * pool on newer rules serving a queue takes nothing from that queue while it
+ * does (pool.ts): the two would read its tasks differently. It says so to
+ * its person, who can do one thing about it, which is to load the newer
+ * build. The pool on the newer rules carries on.
+ */
+export const RULES = 1;
+
+/**
+ * The labels a pool on rules `rules` has for them: one for each number above
+ * the first, so that a pool on newer rules can take what was asked under
+ * older ones. The first rules have no label: every pool has them.
+ * @param {number} [rules]
+ * @returns {string[]}
+ */
+export const rulesLabels = (rules = RULES) => Array.from({ length: Math.max(0, rules - 1) }, (_, i) => `rules:${i + 2}`);
+
+/**
+ * What a task asked under rules `rules` needs of a pool for them: nothing
+ * under the first, and otherwise that the pool has those rules.
+ * @param {number} [rules]
+ * @returns {string[]}
+ */
+export const rulesNeed = (rules = RULES) => (rules > 1 ? [`rules:${rules}`] : []);
+
 // Hearing
 
 /**

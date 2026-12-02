@@ -27,6 +27,7 @@ import {
   isWanted,
   listTask,
   mayRelist,
+  rulesNeed,
   named,
   recordsOf,
   stopTask,
@@ -68,7 +69,8 @@ export const LOCAL_MESSAGES_CHANNEL = 'patchwork-tasks-messages';
  * queue (its first LISTEN_MS there), and last, as it stops or stops serving it.
  * Advice: no rule depends on it. People and askers read it to say why work
  * waits; pools read it to hold back for the pool a task prefers.
- * @typedef {{ type: 'serving', pool: string, name: string, slots: number, busy: number, has: string[], from: string, seq: number }} ServingMessage
+ * It also says the number of the rules it goes by (`RULES` in task-rules.js; one that says none goes by the first).
+ * @typedef {{ type: 'serving', pool: string, name: string, slots: number, busy: number, has: string[], rules?: number, from: string, seq: number }} ServingMessage
  */
 
 /** @type {BroadcastChannel | undefined} */
@@ -284,6 +286,8 @@ export async function ask(repo, queueUrl, { importUrl, input, key, needs, near }
   if (near !== undefined && near !== null && typeof near !== 'string') {
     throw new Error("`near` names a pool by its id, a string.");
   }
+  // asked under these rules, it needs a pool that has them (nothing, under the first)
+  needs = [...new Set([...(needs ?? []), ...rulesNeed()])];
   const queue = await repo.find(queueUrl);
   const listed = entryAt(queue.doc(), jobKey);
   /** @type {string | undefined} */

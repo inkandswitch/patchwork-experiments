@@ -203,7 +203,7 @@ const TaskQueueBrowser = (props: { handle: DocHandle<Queue>; hostRepo: Repo; ele
 };
 
 /** What a pool says it has, less its own `pool:<id>`: the list already names it. */
-const labelsOf = (pool: Serving) => pool.has.filter((label) => label !== `pool:${pool.pool}`);
+const labelsOf = (pool: Serving) => pool.has.filter((label) => label !== `pool:${pool.pool}` && !label.startsWith('rules:'));
 
 const Stat = (props: { value: number; label: string }) => (
   <div class="tq-stat">
