@@ -22,6 +22,17 @@ export function getAccountDocUrl(): AutomergeUrl {
   );
 }
 
+/** The contact document of the person whose account is open on this page, where the page says: who a pool here belongs to. */
+export function getContactUrl(): AutomergeUrl | null {
+  try {
+    const account = (globalThis as any).accountDocHandle ?? (window as any).patchwork?.account;
+    const url = account?.doc?.()?.contactUrl;
+    return typeof url === 'string' && url.startsWith('automerge:') ? (url as AutomergeUrl) : null;
+  } catch {
+    return null;
+  }
+}
+
 export type TaskQueues = { [taskQueueUrl: AutomergeUrl]: true };
 
 /** The queues this person's browsers lend their workers to, from the task storage document: each one it lists under any truthy value. No document serves none. */

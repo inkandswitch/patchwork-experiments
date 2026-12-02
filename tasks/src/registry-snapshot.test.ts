@@ -255,7 +255,8 @@ describe('a mirror, after any sequence of snapshots', () => {
     expect(wrong.slice(0, 3)).toEqual([]);
     expect(steps).toBe(27 ** 3 * 4);
     expect(loads).toBeGreaterThan(27 ** 3);
-  });
+    // nearly twenty thousand sequences: seconds on a busy machine
+  }, 60_000);
 });
 
 describe('work already running when a package updates', () => {

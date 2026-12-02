@@ -306,8 +306,9 @@ To serve a queue, open it in the Task Queue Browser and press Join queue; there 
 
 **Being a good guest.** A browser that serves a queue is lending someone's computer, and whoever
 is sitting at it comes first. Each browser has a mode, chosen in the queue browser and kept in
-that browser alone (localStorage; a computer's manners are its own, not the account's): *always*
-takes tasks whenever there are any, and is what a browser does until told otherwise; *when I'm not
+that browser alone (localStorage; a computer's manners are its own, not the account's): *never*
+takes none, for a machine that should sit out; *always* takes tasks whenever there are any, and
+is what a browser does until told otherwise; *when I'm not
 busy* pauses for 30 seconds after any typing, clicking or scrolling in a Patchwork tab and, in
 Chrome and Edge, while the CPU is under serious load (read only while a Patchwork tab has focus);
 *only when I'm away* waits until the browser says the person has left the computer alone for a
@@ -318,6 +319,26 @@ pool's worker decides once a second (`src/browser/availability-watch.ts`, by
 so no other pool holds back for it and work goes to machines that are taking; the runs it has go
 on to their end. It cannot tell that its person is busy in another app: only the last mode covers
 that. A Node host has no modes.
+
+**What a machine has.** A task's `needs` are labels, and a pool takes it only if it has every
+one. Each of a person's machines is a pool of its own, so this is also how work is kept to the
+right one of their own machines. A pool has, by itself: `browser` or `node`; `pool:<its id>`, for
+work that must run on that machine in particular; its memory, as `ram:<gigabytes>` for every size
+up to its own (so `needs: ['ram:16']` runs on a machine with 32; a browser says a rounded amount
+with a ceiling, 16 in Chrome, and nothing in Safari or Firefox; a Node host says what the system
+has); and, above the first, the number of its rules (below). The rest its person gives it, for
+what only they know (that it is near a database, has a GPU, has a program installed): a Node
+host with `--has`, a browser in the queue browser under "This browser has", kept in that browser
+alone. The labels a pool gives itself cannot be given by hand, so no machine claims to be
+another. Labels are what a machine says of itself: they send work to the right place, and they
+protect nothing. Data a machine must not see has to be kept from it by what gives out documents.
+A browser that should take no tasks at all, whatever the account's other browsers serve, is set
+to *never* (see Being a good guest).
+
+**Whose machine.** A pool says whose it is with everything else it says of itself: the url of
+that person's contact document, which a browser's pool reads from the account open in the page
+and a Node host is told with `--contact`. The queue browser shows it beside each pool serving a
+queue, and `served()` gives it as `contact`. It is for people; no rule reads it.
 
 **Builds that differ.** People load new builds at different times, so tabs of one browser, and
 machines serving one queue, run different builds as a matter of course. Most builds change nothing
@@ -407,6 +428,8 @@ the queue's document, what is heard on the queue's channel), and never starting 
 - `--name <name>` what views call this pool (the machine's hostname).
 - `--modules automerge:…` a module-settings document: the packages installed on this host, whose
   plugins its registry has (see Writing a task).
+- `--contact automerge:…` whose machine this is: the url of their contact document, shown with
+  the pool wherever pools are listed.
 - `--has unix,ollama` what this machine has, as plain labels: a task that needs a label runs only
   on a pool that has it. Repeat it, or separate labels with commas. A host always has `node` and
   `pool:<its id>`, and prints what it has as it starts.

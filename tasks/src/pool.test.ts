@@ -1230,6 +1230,38 @@ describe('the pool', () => {
     expect(w.net.sent.length).toBe(sent);
   });
 
+  it('given a label later: says what it has anew, and takes what needed it; with the label taken away, takes no more of such work, and the run it has goes on', async () => {
+    const { pool, executor } = await w.started('A', { slots: 2, has: ['browser'] });
+    const serving = () => w.net.sent.filter((it) => it.message.type === 'serving' && it.message.pool === 'A').at(-1)!.message;
+    const first = w.repo.create<Task>({ importUrl: CODE, input: null, key: 'first', needs: ['gpu'], runs: [] });
+    w.queue.change((doc) => listTask(doc, 'first', { taskUrl: first.url, askedAt: w.clock.now(), needs: ['gpu'] }));
+    await settle();
+    await w.clock.advance(LAPSE_MS);
+    expect(statuses(first)).toEqual([]);
+
+    pool.label(['browser', 'gpu']);
+    expect(serving().has).toEqual(['browser', 'gpu', 'pool:A']);
+    await w.clock.advance(HOLD_MS);
+    expect(statuses(first)).toEqual(['open']);
+
+    pool.label(['browser']);
+    expect(serving().has).toEqual(['browser', 'pool:A']);
+    const second = w.repo.create<Task>({ importUrl: CODE, input: null, key: 'second', needs: ['gpu'], runs: [] });
+    w.queue.change((doc) => listTask(doc, 'second', { taskUrl: second.url, askedAt: w.clock.now(), needs: ['gpu'] }));
+    await settle();
+    await w.clock.advance(LAPSE_MS);
+    expect(statuses(second)).toEqual([]);
+    expect(executor.of(lastRun(first).id).aborts).toEqual([]);
+  });
+
+  it('says whose machine it is with what it says of itself, when told; and nothing of it when not', async () => {
+    await w.started('A', { contact: 'automerge:someone' });
+    await w.started('B');
+    const said = (id: string) => w.net.sent.filter((it) => it.message.type === 'serving' && it.message.pool === id).at(-1)!.message;
+    expect(said('A').contact).toBe('automerge:someone');
+    expect('contact' in said('B')).toBe(false);
+  });
+
   it('hearing a pool on newer rules serve its queue: says at once that it has no slots there, takes nothing, and says it is outdated; a lapse after that pool is last heard, it takes again', async () => {
     const { pool } = await w.started('A', { slots: 2 });
     const serving = () => w.net.sent.filter((it) => it.message.type === 'serving' && it.message.pool === 'A').at(-1)!.message;

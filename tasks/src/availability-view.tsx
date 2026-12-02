@@ -12,8 +12,14 @@ import {
   requestIdleDetection,
   setAvailabilityMode,
 } from './browser/host-activity';
+import { browserLabels, giveLabels, givenLabels, onLabelsChange } from './browser/pool-labels';
 
 const MODES: { mode: AvailabilityMode; label: string; explanation: string }[] = [
+  {
+    mode: 'never',
+    label: 'Never',
+    explanation: "This browser sits out: it takes no tasks, whatever your other browsers serve. What it is already running is left to finish.",
+  },
   { mode: 'always', label: 'Always', explanation: 'Takes tasks whenever there are any.' },
   {
     mode: 'polite',
@@ -78,6 +84,25 @@ export const HostManners = () => {
     }
   }
 
+  // What this browser has, for tasks that need something of a machine: what it knows of itself, and what its person says.
+  const [given, setGiven] = createSignal(givenLabels().join(', '));
+  const [has, setHas] = createSignal(browserLabels());
+  onCleanup(
+    onLabelsChange(() => {
+      setGiven(givenLabels().join(', '));
+      setHas(browserLabels());
+    }),
+  );
+  const [labelsRefused, setLabelsRefused] = createSignal(false);
+  function give(text: string) {
+    setLabelsRefused(false);
+    try {
+      giveLabels(text);
+    } catch {
+      setLabelsRefused(true);
+    }
+  }
+
   return (
     <section class="tq-section">
       <h2 class="tq-section-title">This browser takes tasks</h2>
@@ -116,6 +141,23 @@ export const HostManners = () => {
         <span class="tq-dot" />
         <span>{describeAvailability(status())}</span>
       </p>
+      <label class="tq-field tq-labels">
+        <span class="tq-field-label">This browser has</span>
+        <input
+          class="tq-input-line"
+          type="text"
+          value={given()}
+          placeholder="gpu, near-the-database"
+          onChange={(event) => give(event.currentTarget.value)}
+        />
+        <span class="tq-field-hint">
+          Words for what this machine has that a task may need, separated by commas. A task that needs one runs only on a
+          machine that has it. Besides these it has: {['browser', ...has().filter((label) => !givenLabels().includes(label))].join(', ')}.
+        </span>
+      </label>
+      <Show when={labelsRefused()}>
+        <p class="tq-error">This browser has nowhere to keep them, so nothing changed.</p>
+      </Show>
     </section>
   );
 };

@@ -27,7 +27,9 @@ export type AvailabilityMode =
   /** Unless there's a sign the user or the computer is busy. */
   | 'polite'
   /** Only once the user is known to have stepped away. */
-  | 'away';
+  | 'away'
+  /** Not at all: this browser sits out, whatever the account's other browsers serve. */
+  | 'never';
 
 export const DEFAULT_AVAILABILITY_MODE: AvailabilityMode = 'always';
 
@@ -105,6 +107,9 @@ export function decideAvailability(
     case 'always':
       return { available: true, reason: 'whenever there are any' };
 
+    case 'never':
+      return { available: false, reason: 'this browser is set not to' };
+
     case 'away': {
       const idle = latestIdleState(tabs, now);
       if (!idle) {
@@ -143,5 +148,5 @@ function latestIdleState(tabs: readonly TabReport[], now: number): IdleState | n
 }
 
 export function isAvailabilityMode(value: unknown): value is AvailabilityMode {
-  return value === 'always' || value === 'polite' || value === 'away';
+  return value === 'always' || value === 'polite' || value === 'away' || value === 'never';
 }

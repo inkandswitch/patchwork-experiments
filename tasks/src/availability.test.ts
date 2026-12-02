@@ -21,6 +21,14 @@ describe('always', () => {
   });
 });
 
+describe('never', () => {
+  it('is not available whatever the host is doing: this browser sits out', () => {
+    const idle = { tabs: [tab({ idle: 'locked' })], pressure: 'nominal' } as const;
+    expect(decideAvailability('never', idle, now)).toEqual({ available: false, reason: 'this browser is set not to' });
+    expect(decideAvailability('never', { tabs: [], pressure: null }, now).available).toBe(false);
+  });
+});
+
 describe('polite', () => {
   it('is available when nothing says the host is busy', () => {
     expect(decideAvailability('polite', { tabs: [tab()], pressure: null }, now).available).toBe(true);

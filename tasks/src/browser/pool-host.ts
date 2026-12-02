@@ -86,7 +86,8 @@
 
 import type { AutomergeUrl, Repo } from '@automerge/automerge-repo/slim';
 import { getAllRegistries } from '@inkandswitch/patchwork-plugins';
-import { getAccountDocUrl, getTaskQueues } from '../helpers';
+import { getAccountDocUrl, getContactUrl, getTaskQueues } from '../helpers';
+import { browserLabels, onLabelsChange } from './pool-labels';
 import { storageUrlOf } from '../task-client.js';
 import { pipe } from '../pipe';
 import { BEAT_MS, LAPSE_MS } from '../task-rules.js';
@@ -362,6 +363,8 @@ class BrowserPoolHost implements PoolHost {
         this.decide();
       }
     };
+    // What this browser's person says it has, told to a pool running here when it changes.
+    onLabelsChange(() => this.tell({ type: 'labels', has: browserLabels() }));
     // What this tab can see of its host (is its person using it?), told to
     // this browser's pool, in whichever tab that runs (host-activity.ts).
     const guest = new BroadcastChannel(AVAILABILITY_CHANNEL);
@@ -807,6 +810,8 @@ class BrowserPoolHost implements PoolHost {
           name,
           slots: SLOTS,
           queues: this.queues,
+          has: browserLabels(),
+          contact: getContactUrl(),
           leftOnPurpose: poolWasLeft(),
           importMap: pageImportMap(),
           baseURI: document.baseURI,

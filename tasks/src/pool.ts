@@ -173,9 +173,12 @@ export interface PoolOptions {
   slots: number;
   /**
    * What this machine has, as plain labels (`node`, `browser`, `unix`): it
-   * takes only work that needs nothing else. `pool:<id>` is added.
+   * takes only work that needs nothing else. `pool:<id>` and the labels of
+   * its rules are added. Changed later with `label`.
    */
   has: string[];
+  /** Whose machine this is: their contact document's url, said with what the pool says of itself. For people; no rule reads it. */
+  contact?: string | null;
   executor: Executor;
   /** The queues it serves. Changed later with `serve`. */
   queues?: AutomergeUrl[];
@@ -319,13 +322,13 @@ export class Pool {
   private again = false;
   private readonly tick: unknown;
   private readonly stamp = channel.stamper();
-  /** What this pool has: what it was told, and its own `pool:<id>`. */
-  readonly has: string[];
+  /** What this pool has: what it was told, the labels of its rules, and its own `pool:<id>`. */
+  has: string[];
 
   constructor(private readonly options: PoolOptions) {
     this.clock = options.clock ?? realClock;
     this.ears = options.ears ?? realEars;
-    this.has = [...new Set([...options.has, ...rulesLabels(), `pool:${options.id}`])];
+    this.has = this.labelled(options.has);
     // The beat: says the pool serves, and looks again, so that a run gone
     // unheard is noticed without anything changing.
     this.tick = this.clock.setInterval(() => {
@@ -385,6 +388,27 @@ export class Pool {
       if (!this.queues.has(url)) {
         this.queues.set(url, { heard: new Map() });
       }
+    }
+    this.review();
+  }
+
+  private labelled(has: string[]) {
+    return [...new Set([...has, ...rulesLabels(), `pool:${this.options.id}`])];
+  }
+
+  /**
+   * Says anew what this machine has (its person gave it a label, or took one
+   * away). It says so on every queue and looks again at what is listed; the
+   * runs it has go on, whatever they needed.
+   */
+  label(has: string[]) {
+    const next = this.labelled(has);
+    if (this.stopped || JSON.stringify(next) === JSON.stringify(this.has)) {
+      return;
+    }
+    this.has = next;
+    for (const queue of this.queues.values()) {
+      this.sayServing(queue);
     }
     this.review();
   }
@@ -1107,7 +1131,8 @@ export class Pool {
       const now = this.clock.now();
       const slots = leaving || this.paused || this.outdatedOn(served, now) || this.listening(served, now) ? 0 : this.options.slots;
       served.said = { slots, busy: this.busy };
-      this.send(handle, { type: 'serving', pool, name, slots, busy: this.busy, has: this.has, rules: RULES } satisfies Omit<ServingMessage, keyof Stamp>);
+      const contact = this.options.contact ? { contact: this.options.contact } : {};
+      this.send(handle, { type: 'serving', pool, name, slots, busy: this.busy, has: this.has, rules: RULES, ...contact } satisfies Omit<ServingMessage, keyof Stamp>);
     }
   }
 

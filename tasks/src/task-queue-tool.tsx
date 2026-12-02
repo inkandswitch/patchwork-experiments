@@ -148,6 +148,13 @@ const TaskQueueBrowser = (props: { handle: DocHandle<Queue>; hostRepo: Repo; ele
                 {(pool) => (
                   <li class="tq-run-line">
                     {pool.name || pool.pool.slice(0, 8)}
+                    <Show when={pool.contact}>
+                      {(contact) => (
+                        <span class="tq-whose-pool">
+                          <patchwork-view doc-url={contact()} tool-id="contact-inline" />
+                        </span>
+                      )}
+                    </Show>
                     <Show when={pool.pool === mine()}>
                       <span class="tq-tag">this browser</span>
                     </Show>
@@ -203,7 +210,12 @@ const TaskQueueBrowser = (props: { handle: DocHandle<Queue>; hostRepo: Repo; ele
 };
 
 /** What a pool says it has, less its own `pool:<id>`: the list already names it. */
-const labelsOf = (pool: Serving) => pool.has.filter((label) => label !== `pool:${pool.pool}` && !label.startsWith('rules:'));
+const labelsOf = (pool: Serving) => {
+  const labels = pool.has.filter((label) => label !== `pool:${pool.pool}` && !label.startsWith('rules:'));
+  // its memory as one label, the most it has, and not every size up to it
+  const ram = Math.max(0, ...labels.filter((label) => label.startsWith('ram:')).map((label) => Number(label.slice(4)) || 0));
+  return [...labels.filter((label) => !label.startsWith('ram:')), ...(ram > 0 ? [`ram:${ram}`] : [])];
+};
 
 const Stat = (props: { value: number; label: string }) => (
   <div class="tq-stat">

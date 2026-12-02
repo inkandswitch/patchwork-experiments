@@ -678,3 +678,29 @@
 .tq-guest--paused .tq-dot {
   background: var(--tq-warn);
 }
+
+.tq-labels {
+  margin-top: 0.75rem;
+}
+
+.tq-input-line {
+  width: 100%;
+  max-width: 28rem;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--tq-border);
+  border-radius: var(--tq-radius-sm);
+  background: var(--tq-bg);
+  color: var(--tq-fg);
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.tq-input-line:focus-visible {
+  outline: 2px solid var(--tq-busy);
+  outline-offset: 1px;
+}
+
+.tq-whose-pool {
+  display: inline-flex;
+  align-items: center;
+}

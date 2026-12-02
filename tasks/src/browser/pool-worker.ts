@@ -55,6 +55,9 @@ export type ToPoolWorker =
       name: string;
       slots: number;
       queues: ServedQueues;
+      /** What this browser has besides `browser` (pool-labels.ts), and whose it is (their contact document's url), where the page knows. */
+      has: string[];
+      contact: string | null;
       /** Whether this profile's last pool was ended on purpose (its page left or frozen): the runs it left open are then interrupted, not lost. */
       leftOnPurpose: boolean;
       /** The page's import map and base URI, which the Repo's modules and a task's bare imports resolve by. */
@@ -65,6 +68,8 @@ export type ToPoolWorker =
     }
   /** The queues to serve from now on. */
   | { type: 'serve'; queues: ServedQueues }
+  /** What this browser has besides `browser`, from now on. */
+  | { type: 'labels'; has: string[] }
   /** The page's registry, as it is now. */
   | { type: 'plugins'; snapshot: Snapshot }
   | { type: 'status' }
@@ -106,6 +111,7 @@ let pool: Promise<Pool | null> | null = null;
 let executor: BrowserExecutor | null = null;
 let plugins: Snapshot = [];
 let queues: ServedQueues = [];
+let labels: string[] = [];
 let stopping = false;
 
 scope.onmessage = ({ data }) => {
@@ -113,6 +119,7 @@ scope.onmessage = ({ data }) => {
     case 'start':
       if (!pool) {
         queues = data.queues;
+        labels = data.has;
         pool = start(data).then(
           (started) => {
             say({ type: 'ready' });
@@ -132,6 +139,10 @@ scope.onmessage = ({ data }) => {
         queues = data.queues;
         void pool?.then((it) => it?.serve(queues));
       }
+      break;
+    case 'labels':
+      labels = data.has;
+      void pool?.then((it) => it?.label(['browser', ...labels]));
       break;
     case 'plugins':
       plugins = data.snapshot;
@@ -165,8 +176,9 @@ async function start(settings: Extract<ToPoolWorker, { type: 'start' }>): Promis
     id: settings.id,
     name: settings.name,
     slots: settings.slots,
-    // what any browser has; work that needs more is left for a machine that has it
-    has: ['browser'],
+    // what any browser has, and what this one has besides; work that needs more is left for a machine that has it
+    has: ['browser', ...labels],
+    contact: settings.contact,
     executor,
     // the latest the page has said, which may have come while this was starting
     queues: stopping ? [] : queues,

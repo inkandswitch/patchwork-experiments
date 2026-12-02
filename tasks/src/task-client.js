@@ -70,7 +70,8 @@ export const LOCAL_MESSAGES_CHANNEL = 'patchwork-tasks-messages';
  * Advice: no rule depends on it. People and askers read it to say why work
  * waits; pools read it to hold back for the pool a task prefers.
  * It also says the number of the rules it goes by (`RULES` in task-rules.js; one that says none goes by the first).
- * @typedef {{ type: 'serving', pool: string, name: string, slots: number, busy: number, has: string[], rules?: number, from: string, seq: number }} ServingMessage
+ * And, where it knows, whose machine it is: the url of that person's contact document (`contact`). For people; no rule reads it.
+ * @typedef {{ type: 'serving', pool: string, name: string, slots: number, busy: number, has: string[], rules?: number, contact?: string, from: string, seq: number }} ServingMessage
  */
 
 /** @type {BroadcastChannel | undefined} */
@@ -622,7 +623,8 @@ export async function run(repo, queueUrl, request, onProgress, signal) {
 /**
  * A pool heard serving a queue, as it last said: what it has is only ever
  * labels, and none when it said something else.
- * @typedef {{ pool: string, name: string, slots: number, busy: number, has: string[] }} Serving
+ * `contact` is there only when the pool said whose machine it is.
+ * @typedef {{ pool: string, name: string, slots: number, busy: number, has: string[], contact?: string }} Serving
  */
 
 /**
@@ -658,7 +660,7 @@ export function served(repo, queueUrl, onChange, options = {}) {
       }
     }
     const list = [...pools.values()]
-      .map(({ pool, name, slots, busy, has }) => ({ pool, name, slots, busy, has }))
+      .map(({ pool, name, slots, busy, has, contact }) => ({ pool, name, slots, busy, has, ...(contact ? { contact } : {}) }))
       .sort((a, b) => (a.pool < b.pool ? -1 : 1));
     const json = JSON.stringify(list);
     if (json !== reported) {
@@ -695,6 +697,7 @@ export function served(repo, queueUrl, onChange, options = {}) {
               slots: Number(message.slots) || 0,
               busy: Number(message.busy) || 0,
               has: Array.isArray(message.has) ? message.has.filter((/** @type {unknown} */ label) => typeof label === 'string' && label !== '') : [],
+              ...(typeof message.contact === 'string' && message.contact.startsWith('automerge:') ? { contact: message.contact } : {}),
               at: Date.now(),
             });
             report();
