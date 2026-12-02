@@ -246,9 +246,8 @@ export function Searchboard(props: PatchworkToolProps<SearchboardDoc>) {
         setDebugStats(currentEngine.stats() ?? null);
         if (pref("reindex-loop") !== "off") currentEngine.reindexLoop.start();
         setReindexLoopRunning(currentEngine.reindexLoop.isRunning());
-        // the root's own docs are what's showing; its subfolders wait until
-        // they're opened
-        indexInBackground(url);
+        // Nothing is indexed just because the sidebar started: only folders
+        // a person opens (folder.tsx), and what they ask for.
       });
 
     onCleanup(() => {

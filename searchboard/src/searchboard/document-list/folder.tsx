@@ -79,13 +79,15 @@ export default function Folder(props: {
     if (autoExpandedFolders().has(props.url)) reveal();
   });
 
-  // Opening a folder (in the tree itself, not a search's view of it) asks the
-  // searchboard to index it, which it does in the background if it hasn't
-  // yet. Asks again when the searchboard's engine comes up.
+  // A person opening a folder (in the tree itself, not a search's view of it)
+  // asks the searchboard to index it, which it does in the background if it
+  // hasn't yet. A folder already open when the tree appears doesn't: nothing
+  // starts indexing just because the page loaded.
+  let wasOpen = folderOpen.expanded();
   createEffect(() => {
-    const actions = folderIndexActions();
-    if (actions && folderOpen.expanded())
-      untrack(() => actions.opened(props.url));
+    const open = folderOpen.expanded();
+    if (open && !wasOpen) untrack(() => folderIndexActions()?.opened(props.url));
+    wasOpen = open;
   });
 
   // Hold a drag over this folder's row for a second and it opens, so you can

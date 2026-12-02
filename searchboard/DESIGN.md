@@ -177,10 +177,9 @@ Each entry in `indexDoc.heads[docUrl]` stores:
 
 ### What Gets Indexed, and When
 
-The searchboard indexes what the person looks at, one level deep, in the background:
+The searchboard indexes what the person opens, one level deep, in the background. Nothing is indexed just because the sidebar started:
 
-- **The root**: once the engine is up, the sidebar's root folder (its own docs, not its subfolders).
-- **Opened folders**: a folder opened in the tree (`folder.tsx` calls `folderIndexActions().opened(url)` when its own expanded state turns on; a search's view of the tree doesn't count) is indexed if `engine.needsIndexing(url)`: the engine found it and it lacks an index doc for one of the running indexers. Opening never waits on indexing.
+- **Opened folders**: a folder a person opens in the tree (`folder.tsx` calls `folderIndexActions().opened(url)` when its expanded state goes from closed to open; a folder already open when the tree appears doesn't count, nor does a search's view of the tree) is indexed if `engine.needsIndexing(url)`: the engine found it and it lacks an index doc for one of the running indexers. Opening never waits on indexing.
 - **On request**: "Index everything" in the index panel (recursive from the root) and a folder's menu "Index" (this folder, or recursively).
 
 Nothing is indexed recursively unless someone asks. All of these take turns, so one `indexFolder` runs at a time; opened folders wait in a queue, in the order opened. The background reindex loop refreshes folders already indexed. While a job runs, a line under the search box says how far it has got ("Indexing 40/120…", and "with embeddings" when the model is on); it shows nothing when idle.

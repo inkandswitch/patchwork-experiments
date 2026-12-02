@@ -19,7 +19,20 @@ const PREFIX: Record<Purpose, string> = {
   search: "search_query: ",
 };
 
-const MAX_TOKENS: Record<Device, number> = { webgpu: 8192, wasm: 2048 };
+/**
+ * How much of a text the model reads. nomic takes up to 8192 tokens, but its
+ * attention holds a seq² matrix per head (12 × 8192² floats is 3 GB), which
+ * takes the tab down; 2048 tokens is 200 MB. The text is cut to MAX_CHARS
+ * first, so the tokenizer doesn't chew through what it would throw away
+ * (tokens run 3–5 characters).
+ */
+export const MAX_TOKENS = 2048;
+export const MAX_CHARS = 16_000;
+
+/** What the model is given for `text`: its purpose's prefix and the start of it. */
+export function modelInput(text: string, purpose: Purpose): string {
+  return PREFIX[purpose] + text.slice(0, MAX_CHARS);
+}
 
 export type Device = "webgpu" | "wasm";
 
@@ -86,10 +99,10 @@ export async function embedTexts(
   // the longest costs more than it saves
   for (let i = 0; i < texts.length; i++) {
     onProgress?.({ phase: "embedding", detail: `${i + 1}/${texts.length}` });
-    const inputs = tokenizer(PREFIX[purpose] + texts[i], {
+    const inputs = tokenizer(modelInput(texts[i], purpose), {
       padding: true,
       truncation: true,
-      max_length: MAX_TOKENS[device],
+      max_length: MAX_TOKENS,
     });
     const { last_hidden_state } = await model(inputs);
     const pooled = mean_pooling(last_hidden_state, inputs.attention_mask);

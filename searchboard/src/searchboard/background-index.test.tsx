@@ -166,24 +166,32 @@ const engineIndexers = () =>
     ?.stats()
     .perIndexer.map((ix) => ix.id) ?? [];
 
-it("indexes the root folder one level deep once the engine is up", async () => {
-  const { root, sub } = makeTree();
+/** Mounted, and its engine up (the search box takes typing once it is). */
+async function ready(root: DocHandle<FolderDoc>) {
   const element = mount(root);
-  await waitFor(() => indexed(root));
-  await waitFor(idle);
+  await waitFor(
+    () =>
+      element
+        .querySelector(".searchboard__filter")
+        ?.getAttribute("contenteditable") === "true"
+  );
+  await waitFor(() => element.textContent?.includes("Sub"));
+  return element;
+}
 
-  expect(callsFor(root.url)).toHaveLength(1);
-  expect(callsFor(root.url)[0][1]).toMatchObject({ recursive: false });
+it("indexes nothing just because it started", async () => {
+  const { root, sub } = makeTree();
+  const element = await ready(root);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(indexFolder).not.toHaveBeenCalled();
+  expect(indexed(root)).toBe(false);
   expect(indexed(sub)).toBe(false);
-  expect(callsFor(sub.url)).toHaveLength(0);
   expect(element.textContent).toContain("Fox notes");
 });
 
 it("indexes a folder when it's opened, and not again once it's indexed", async () => {
   const { root, sub } = makeTree();
-  const element = mount(root);
-  await waitFor(() => indexed(root));
-  await waitFor(() => element.textContent?.includes("Sub"));
+  const element = await ready(root);
 
   toggleFolder(element, "Sub");
   await waitFor(() => element.textContent?.includes("Inner notes"));
@@ -224,7 +232,8 @@ it("shows indexing progress under the search box, and nothing when idle", async 
     await gate;
   });
   const { root } = makeTree();
-  const element = mount(root);
+  const element = await ready(root);
+  toggleFolder(element, "Sub");
   const progress = await waitFor(() =>
     element.querySelector(".searchboard__progress")
   );
@@ -260,10 +269,11 @@ it("turns embeddings on where Tasks is installed, even if it arrives late", asyn
 it("turns embeddings on at mount where Tasks is installed", async () => {
   installTasks();
   const { root } = makeTree();
-  const element = mount(root);
+  const element = await ready(root);
   const label = await embeddingsToggle(element);
   expect(label.querySelector("input")!.checked).toBe(true);
-  // the root's one doc, embedded through the stand-in
+  // the opened folder's one doc, embedded through the stand-in
+  toggleFolder(element, "Sub");
   await waitFor(
     () =>
       getSharedEngine()
