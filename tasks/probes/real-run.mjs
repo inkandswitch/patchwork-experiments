@@ -265,6 +265,32 @@ try {
     check("the queue browser opens the queue, and says this tab runs the pool", opened && typeof here === "string" && /This tab runs this browser's pool/.test(here), { opened, here });
   });
 
+  // The New task form takes what is typed into it as the agent's view_interact
+  // types: the value set, then input and change events that bubble.
+  await part("the New task form asks with what was typed into it", async () => {
+    const got = await call(`
+      const form = document.querySelector(".tq-new");
+      form.querySelector("summary").click();
+      await new Promise((r) => setTimeout(r, 200));
+      const type = (selector, value) => {
+        const target = form.querySelector(selector);
+        target.value = value;
+        target.dispatchEvent(new Event("input", { bubbles: true }));
+        target.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      type('.tq-new-fields textarea[rows="2"]', ${J(`data:text/javascript,${encodeURIComponent("export default () => 'typed';")}`)});
+      type('.tq-new-fields textarea[rows="3"]', "{}");
+      type(".tq-new-fields input.tq-textarea", "typed-key");
+      await new Promise((r) => setTimeout(r, 200));
+      const path = (el) => { const out = []; for (let n = el; n; n = n.parentNode ?? n.host) out.push(n.nodeName + (n instanceof ShadowRoot ? "(shadow)" : "")); return out.join(" < "); };
+      form.querySelector(".tq-new-actions button").click();
+      const queue = await window.repo.find(window.__probe.queueUrl);
+      for (let i = 0; i < 40 && !Object.keys(queue.doc().jobs ?? {}).includes("typed-key"); i++) await new Promise((r) => setTimeout(r, 250));
+      return { keys: Object.keys(queue.doc().jobs ?? {}), path: path(form.querySelector("textarea")), shown: form.querySelector('textarea[rows="2"]').value.slice(0, 40) };
+    `);
+    check("the New task form asks with what was typed into it", got?.keys?.includes("typed-key"), got);
+  });
+
   // 1. a do-nothing task, ask to result.
   await part("a do-nothing task, ten in a row, asked through the site's own Repo", async () => {
     // A pool takes nothing until it has listened to the queue for LISTEN_MS.
