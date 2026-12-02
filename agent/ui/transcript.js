@@ -11,6 +11,7 @@
  * pictures and approvals get full width.
  */
 
+import { formatCost } from "../session/usage.js"
 import { CALL } from "../session/schema.js"
 import { questionOptions } from "../session/calls.js"
 import { STOP, stoppedFromOutside } from "../session/status.js"
@@ -19,6 +20,7 @@ import { renderMarkdown } from "./markdown.js"
 import { describeCall } from "./calls.js"
 import { renderCallBody } from "./bodies.js"
 import { approvalOf, drawApproval } from "./approval.js"
+import { scrollKeeperFor } from "./scroll.js"
 
 const el = (tag, className, text) => {
   const node = document.createElement(tag)
@@ -93,7 +95,7 @@ function renderCall(block, result, state, handlers, stopped = false) {
   const attachments = []
   if (block.status === CALL.pending) attachments.push(renderApproval(block, handlers))
   if (block.status === CALL.asking) attachments.push(renderQuestion(block, handlers))
-  if (result?.image) attachments.push(renderImage(result.image, state))
+  if (result?.image) attachments.push(renderImage(result.image, state, block.id))
   // What the call made or opened, live in the transcript when the host can
   // show it — a document in its tool, a package running, the agent's own
   // mount — and a chip that opens it elsewhere when it cannot.
@@ -114,27 +116,49 @@ function renderCall(block, result, state, handlers, stopped = false) {
  * full width — the state lives in the same open-set as the disclosure
  * triangles, so a re-render does not close what you just opened.
  */
-function renderImage(image_, state) {
+function renderImage(image_, state, callId = null) {
   // Stored frozen (see resultBlock), so this is an ImmutableString off the
   // document and a plain string from a test or a fresh call.
   const dataUrl = String(image_ ?? "")
   const key = `image:${dataUrl.length}:${dataUrl.slice(-24)}`
+  // The same picture from the same call, drawn last time: reused, so it is
+  // already decoded and the transcript does not shrink and grow around it.
+  // By call as well as content: one node can only stand in one place. (Its
+  // click handler reads `state.open`, the one set every render shares.)
+  const cacheKey = callId ? `${callId}|${key}` : null
+  if (cacheKey) state.shotsUsed?.add(cacheKey)
+  const held = cacheKey ? state.shots?.get(cacheKey) : null
+  if (held) return held
   const figure = el("figure", "agent-shot")
+  if (cacheKey) state.shots?.set(cacheKey, figure)
   figure.dataset.size = state.open.has(key) ? "large" : "small"
 
+  const viewport = el("div", "agent-shot-viewport")
   const image = el("img")
-  image.src = dataUrl
+  const caption = el("figcaption")
+  const updateCaption = () => {
+    if (figure.dataset.size === "large") caption.textContent = "click to shrink"
+    else caption.textContent = figure.dataset.tall ? "the top of it · click to see all of it" : "click to enlarge"
+  }
+  image.addEventListener("load", () => {
+    // At the panel's width, taller than the preview's height cap (styles.css)
+    // lets it be: only its top shows.
+    const width = image.clientWidth || figure.clientWidth || image.naturalWidth
+    const cap = parseFloat(globalThis.getComputedStyle?.(image).maxHeight) || 352
+    if (image.naturalWidth && (image.naturalHeight / image.naturalWidth) * width > cap) figure.dataset.tall = "yes"
+    updateCaption()
+  }, { once: true })
   image.alt = "what the agent captured"
   image.loading = "lazy"
-  figure.append(image)
-
-  const caption = el("figcaption", null, state.open.has(key) ? "click to shrink" : "click to enlarge")
-  figure.append(caption)
+  image.src = dataUrl
+  viewport.append(image)
+  figure.append(viewport, caption)
+  updateCaption()
 
   figure.addEventListener("click", () => {
     const large = figure.dataset.size === "large"
     figure.dataset.size = large ? "small" : "large"
-    caption.textContent = large ? "click to enlarge" : "click to shrink"
+    updateCaption()
     if (large) state.open.delete(key)
     else state.open.add(key)
   })
@@ -289,20 +313,102 @@ function prose(text) {
   return node
 }
 
+const number = (value) => value.toLocaleString("en")
+const percent = (part, total) => total ? `${Math.round(100 * part / total)}%` : "—"
+
+function renderUsage(doc, state) {
+  const usage = doc.usage
+  const details = el("details", "agent-usage")
+  const share = percent(usage.in, usage.in + usage.out)
+  const requests = `${number(usage.turns)} request${usage.turns === 1 ? "" : "s"}`
+  details.append(el("summary", null, `Usage · ${requests} · ${share} input`))
+  const body = el("div")
+  details.append(body)
+  const populate = () => {
+    if (body.childElementCount) return
+    body.append(el("p", null, `${number(usage.in)} input tokens · ${number(usage.out)} output tokens`))
+    const cache = Number.isFinite(usage.cached) ? `${number(usage.cached)} cached input tokens recorded` : "Cached input unrecorded"
+    const coverage = usage.cacheReports ? ` (reported on ${usage.cacheReports} of ${requests})` : ""
+    const cost = formatCost(usage)
+    body.append(el("p", null, cache + coverage + (cost ? ` · Recorded cost ${cost}` : "")))
+    if (doc.config?.providerId === "chatgpt") body.append(el("p", null, "ChatGPT plan quota charged is unavailable."))
+    if (usage.analysis) body.append(el("p", "agent-usage-analysis", String(usage.analysis)))
+    const receipts = doc.turns.filter(t => t.role === "assistant" && t.usage).map(t => t.usage)
+    if (!receipts.length) return
+    const table = el("table")
+    table.append(el("caption", null, "Recorded replies, in order"))
+    const row = (group, tag, cells) => {
+      const tr = el("tr")
+      group.append(tr)
+      for (const cell of cells) tr.append(el(tag, null, cell))
+    }
+    const head = el("thead")
+    const tbody = el("tbody")
+    table.append(head, tbody)
+    row(head, "th", ["Input", "Cached", "Output", "Tools offered", "Repeated text", "Cost"])
+    let repeated = 0
+    let results = 0
+    let compared = 0
+    for (const r of receipts) {
+      const text = r.text
+      const comparable = Number.isFinite(text?.repeated)
+      if (comparable) {
+        compared += text.chars
+        repeated += text.repeated
+        results += text.repeatedResults
+      }
+      row(tbody, "td", [number(r.in), Number.isFinite(r.cached) ? number(r.cached) : "—", number(r.out),
+        r.tools ?? "—", comparable ? percent(text.repeated, text.chars) : "—", formatCost(r) ?? "—"])
+    }
+    if (compared) {
+      body.append(el("p", null, `${percent(repeated, compared)} of visible text repeated across comparable requests (${number(repeated)} characters, including ${number(results)} in tool results).`))
+    }
+    body.append(table, el("p", null, "Repeated text counts matching messages, call arguments and results from the preceding request in the same run. It excludes schemas, media and provider-only data. A dash means unavailable."))
+  }
+  details.open = state.open.has("usage")
+  if (details.open) populate()
+  details.addEventListener("toggle", () => {
+    if (!details.parentNode) return
+    if (details.open) {
+      state.open.add("usage")
+      populate()
+    } else state.open.delete("usage")
+  })
+  return details
+}
+
 /**
  * Render the whole transcript into `container`.
  *
- * Scroll position is preserved unless the view was already pinned to the
- * bottom, in which case it follows the stream down — the behaviour you want
- * while watching and while reading back.
+ * Where the person is reading is kept (ui/scroll.js): at the end it follows
+ * the stream down, anywhere else what was at the top of the panel stays put —
+ * across this rebuild, and as pictures and views settle afterwards. Every
+ * top-level node carries a data-key for that: `t<index>` for a turn.
+ * Pictures already decoded are reused, not rebuilt, so they keep their height.
  */
 export function renderTranscript(container, doc, state, handlers) {
-  const pinnedToBottom =
-    container.scrollHeight - container.scrollTop - container.clientHeight < 60
-  const previousScroll = container.scrollTop
+  const keeper = scrollKeeperFor(container)
+  keeper.before()
+  const shots = shotsFor(container)
+  state = { ...state, shots, shotsUsed: new Set() }
 
   container.replaceChildren()
+  try {
+    drawTurns(container, doc, state, handlers)
+  } finally {
+    for (const key of shots.keys()) if (!state.shotsUsed.has(key)) shots.delete(key)
+    keeper.after()
+  }
+}
 
+const shotCaches = new WeakMap()
+function shotsFor(container) {
+  let shots = shotCaches.get(container)
+  if (!shots) shotCaches.set(container, (shots = new Map()))
+  return shots
+}
+
+function drawTurns(container, doc, state, handlers) {
   const results = indexResults(doc)
   const turns = doc.turns ?? []
   const stopped = stoppedFromOutside(doc)
@@ -320,8 +426,12 @@ export function renderTranscript(container, doc, state, handlers) {
     return
   }
 
-  for (const turn of turns) {
+  for (const [index, turn] of turns.entries()) {
     if (turn.role === "tool") continue // results render inside their call
+    const put = (node) => {
+      node.dataset.key = `t${index}`
+      container.append(node)
+    }
 
     // News a tool delivered (kernel/events.js). It rides in a user turn, but nobody
     // said it, so it must not look as if anybody did.
@@ -333,7 +443,7 @@ export function renderTranscript(container, doc, state, handlers) {
         node.append(el("div", "agent-author", `Woken by ${head}`))
         node.append(prose(block.text ?? ""))
       }
-      container.append(node)
+      put(node)
       continue
     }
 
@@ -352,7 +462,7 @@ export function renderTranscript(container, doc, state, handlers) {
         node.dataset.kind = block.kind
         node.append(prose(turn.role === "assistant" ? `⚠ ${block.text ?? ""}` : (block.text ?? "")))
       }
-      container.append(node)
+      put(node)
       continue
     }
 
@@ -369,7 +479,7 @@ export function renderTranscript(container, doc, state, handlers) {
           if (chip) node.append(chip)
         }
       }
-      container.append(node)
+      put(node)
       continue
     }
 
@@ -387,12 +497,19 @@ export function renderTranscript(container, doc, state, handlers) {
       }
     }
 
-    if (node.childElementCount) container.append(node)
+    if (node.childElementCount) put(node)
+  }
+
+  if (doc.usage?.turns) {
+    const usage = renderUsage(doc, state)
+    usage.dataset.key = "usage"
+    container.append(usage)
   }
 
   // What waits on the person at the end of the conversation — a spent budget,
   // the session's or its workflow's — answered right here, as a permission is.
-  for (const node of handlers?.inline?.() ?? []) container.append(node)
-
-  container.scrollTop = pinnedToBottom ? container.scrollHeight : previousScroll
+  for (const [index, node] of (handlers?.inline?.() ?? []).entries()) {
+    node.dataset.key = `inline${index}`
+    container.append(node)
+  }
 }

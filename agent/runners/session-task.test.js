@@ -18,7 +18,6 @@ import { _holdClient, setHostUrls } from "../host/import.js"
 import { standIn } from "../fixtures/tasks-stand-in.js"
 import { installed } from "../fixtures/pool-registry.js"
 import { findCall, findResult } from "../session/calls.js"
-import { fullTools } from "../kernel/toolset.js"
 import { AGENT } from "../assembly/agent.js"
 import { loadPluginTools } from "../assembly/plugins.js"
 import { pageCalls } from "./page.js"
@@ -91,7 +90,7 @@ async function world({ burst = null, runs = ["run-1"] } = {}) {
 }
 
 describe("the session task", () => {
-  it("runs one burst from its input: the model key reaches the provider, the notes are read through the run's repo, the result is { outcome, heads, own }", async () => {
+  it("runs one burst from its input: the model key reaches the provider, the library is identified through the run's repo, the result is { outcome, heads, own }", async () => {
     const requests = provider(["Hello ", "there."])
     const { session, input, ctx } = await world()
     const before = Object.keys(ctx)
@@ -104,7 +103,8 @@ describe("the session task", () => {
     expect(requests[0].url).toBe(`${STAND_IN}/api/v1/chat/completions`)
     expect(requests[0].headers.authorization).toBe(`Bearer ${MODEL_KEY}`)
     expect(requests[0].body.model).toBe("made/up-model")
-    expect(JSON.stringify(requests[0].body.messages[0])).toContain("The sloop is called Kestrel.")
+    expect(JSON.stringify(requests[0].body.messages[0])).toMatch(/Agent Library: automerge:/)
+    expect(JSON.stringify(requests[0].body.messages[0])).not.toContain("Kestrel")
     const doc = session.doc()
     expect(doc.turns.at(-1).blocks.map((b) => b.text).join("")).toBe("Hello there.")
     expect(doc.burst).toBe(null)
@@ -173,7 +173,7 @@ describe("the tools a burst has: its pool's registry", () => {
   const resultText = (doc, id) => String(findResult(doc, id)?.block.output ?? "")
   /** What the session's last turn says. */
   const lastWords = (doc) => doc.turns.at(-1).blocks.map((b) => b.text ?? "").join("")
-  const builtins = (doc) => fullTools(doc, { builtins: AGENT.builtins }).map((t) => t.id)
+  const everyday = ["doc_read", "doc_edit", "doc_create", "doc_tree", "doc_search", "registry_list", "ask_user"]
 
   beforeEach(() => {
     setHostUrls({ "@inkandswitch/patchwork-plugins": join(process.cwd(), "fixtures", "pool-registry.js") })
@@ -181,14 +181,36 @@ describe("the tools a burst has: its pool's registry", () => {
   })
   afterEach(() => setHostUrls(null))
 
-  it("offers what the registry has: its agent tools after the built-ins, a page's among them, and its skills in the prompt", async () => {
+  it("discovers installed page and worker tools on a worker, without sending package guidance up front", async () => {
     installed["agent:tool"] = [tool("pkg_count", "worker", () => "3"), tool("pkg_draw", "host", () => "drawn")]
     installed["patchwork:skill"] = [{ id: "pkg-howto", name: "Pkg how-to", description: "How to count with the package", load: async () => "Count twice." }]
-    const requests = provider(["Fine."])
-    const { session, input, ctx } = await world()
+    const requests = provider({ calls: [{ id: "c1", name: "registry_list", input: { query: "pkg_" } }] }, ["Fine."])
+    const { input, ctx } = await world()
     expect((await sessionTask(input, ctx)).outcome).toBe("idle")
-    expect(offered(requests[0])).toEqual([...builtins(session.doc()), "pkg_count", "pkg_draw"])
-    expect(JSON.stringify(requests[0].body.messages[0])).toContain("pkg-howto")
+    expect(offered(requests[0]).sort()).toEqual([...everyday].sort())
+    expect(offered(requests[1]).sort()).toEqual([...everyday, "pkg_count", "pkg_draw"].sort())
+    expect(JSON.stringify(requests[0].body.messages[0])).not.toContain("pkg-howto")
+  })
+
+  it("describes a package's tool from the first request when it says it is upfront", async () => {
+    installed["agent:tool"] = [{ ...tool("pkg_compute", "worker", () => "42"), upfront: true }, tool("pkg_count", "worker", () => "3")]
+    const requests = provider(["Fine."])
+    const { input, ctx } = await world()
+    expect((await sessionTask(input, ctx)).outcome).toBe("idle")
+    expect(offered(requests[0]).sort()).toEqual([...everyday, "pkg_compute"].sort())
+  })
+
+  it("names the pool's installed document types in the first request's system prompt", async () => {
+    installed["patchwork:datatype"] = [
+      { type: "patchwork:datatype", id: "pkg-register", name: "Register", description: "Estimates and their evidence.", icon: "List", load: async () => ({}) },
+      { type: "patchwork:datatype", id: "pkg-internal", name: "Internal", unlisted: true, icon: "List", load: async () => ({}) },
+    ]
+    const requests = provider(["Fine."])
+    const { input, ctx } = await world()
+    expect((await sessionTask(input, ctx)).outcome).toBe("idle")
+    const system = String(requests[0].body.messages[0].content)
+    expect(system).toContain("- pkg-register (Register): Estimates and their evidence.")
+    expect(system).not.toContain("pkg-internal")
   })
 
   it("runs a worker tool of another package in the burst, with the burst's context, and its result lands in the session, said as its code says", async () => {
@@ -247,7 +269,7 @@ describe("the tools a burst has: its pool's registry", () => {
     const requests = provider(["Fine."])
     const { session, input, ctx, logs } = await world()
     expect((await sessionTask(input, ctx)).outcome).toBe("idle")
-    expect(offered(requests[0])).toEqual(builtins(session.doc()))
+    expect(offered(requests[0]).sort()).toEqual([...everyday].sort())
     expect(logs.filter((line) => /left out|error/.test(line))).toEqual([])
   })
 })

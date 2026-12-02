@@ -66,7 +66,11 @@ switches it in one step, and each provider's last model comes back with it
 provider's credential where it belongs, never in the session.
 
 - **OpenRouter** (`providers/openrouter.js`): every lab's models for an API
-  key, kept with the account's LLM settings.
+  key, kept with the account's LLM settings. A reasoning model's
+  `reasoning_details` (signed or encrypted thinking) are kept as the turn's
+  `carry` and sent back with it to the same model while the turn still says
+  what the reply said; a request the upstream refuses over them goes again
+  without.
 - **ChatGPT plan** (`providers/chatgpt.js`): OpenAI's Responses API, paid for
   by the person's ChatGPT plan through Sign in with ChatGPT
   (`providers/chatgpt-auth.js`). The sign-in's callback is a 127.0.0.1 address

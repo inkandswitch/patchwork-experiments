@@ -20,9 +20,12 @@ import { NotebookWriter } from "../shared/notebook-writer"
 import { type DatatypeLookup, type LastRun, forDocument, lookupIn, noRegistry, runHooks } from "../shared/run"
 import { kernelBootstrap } from "../shared/types"
 import { PyodideKernelClient } from "../native/src/kernel/pyodide"
-import { checkReport, type Input, linkImports, pickCells, report, staleLine, strip } from "./notebook-run"
+import { cellsToRun, checkReport, figureOf, type Input, linkImports, pickCells, report, staleLine, strip } from "./notebook-run"
 
 export { linkImports, pickCells, report }
+
+/** What a call hands back: the report, and the figure the added cell drew, for the model to look at. */
+type Output = string | { text: string; image: string }
 
 /** Built by native/scripts/build_kernel.py; chunks live in dist/, next to native/. */
 const PYODIDE_URL = new URL(/* @vite-ignore */ "./native/pyodide/pyodide.mjs", import.meta.url).href
@@ -97,8 +100,10 @@ function sessionFor(url: string, handle: any, ctx: Ctx, datatype: DatatypeLookup
 // ---------------------------------------------------------------- the tool
 
 export const notebookRun = {
-  async execute(input: Input, ctx: Ctx): Promise<string> {
-    if (!input?.url) throw new Error("Pass `url`: the automerge: URL of a Jupyter notebook.")
+  async execute(input: Input, ctx: Ctx): Promise<Output> {
+    if (!input?.url) throw new Error("Pass `url`: the automerge: URL of a Jupyter notebook. To start one, create it with doc_create (datatype jupyter-notebook).")
+    if (input.code !== undefined && (typeof input.code !== "string" || !input.code.trim())) throw new Error("`code` is the Python to add as a new cell, and it is empty.")
+    if (input.code !== undefined && input.check) throw new Error("`check` runs nothing, so it takes no `code`. Pass one or the other.")
     const url = strip(input.url)
     const handle = await ctx.repo.find(url)
     // The latest version the server has, not just some version: see shared/sync.ts.
@@ -123,9 +128,10 @@ export const notebookRun = {
     const previous = runOf(handle.doc())
     const staleness = await assess(previous, { find: u => ctx.repo.find(u), datatype })
     if (input.check) return checkReport(titleOf(handle.doc()), previous, staleness) + (synced ? ` Note: ${synced}` : "")
-    const ids = pickCells(handle.doc(), input.cells)
-    if (!ids.length) return `"${titleOf(doc)}" has no code cells; nothing ran.`
     if (input.restart) drop(url)
+    const added = input.code !== undefined ? writer.appendCodeCell(input.code) : null
+    const ids = cellsToRun(handle.doc(), input, { added, live: sessions.has(url) })
+    if (!ids.length) return `"${titleOf(doc)}" has no code cells; nothing ran.`
     const session = sessionFor(url, handle, ctx, datatype)
     keepAlive(session)
 
@@ -144,11 +150,16 @@ export const notebookRun = {
     ]).finally(() => clearTimeout(timer))
     if (timedOut) drop(url)
     const last = session.last()
-    return report({ title: titleOf(handle.doc()), doc: handle.doc(), outcome, last, elapsedMs: Date.now() - started, notes: [...(synced ? [synced] : []), ...(last?.notes ?? [])], timedOut, before: staleLine(previous, staleness) })
+    const after = handle.doc()
+    const addedAt = added ? (after.cells ?? []).findIndex((c: any) => String(c?.id) === added) + 1 : 0
+    const figure = added ? figureOf(after, added) : null
+    const notes = [...(added ? [`Your code is cell ${addedAt}.${figure ? " The figure it drew is attached." : ""}`] : []), ...(synced ? [synced] : []), ...(last?.notes ?? [])]
+    const text = report({ title: titleOf(after), doc: after, outcome, last, elapsedMs: Date.now() - started, notes, timedOut, before: staleLine(previous, staleness) })
+    return figure ? { text, image: figure } : text
   },
 
-  summarize(input: Input, output: string): string {
-    const first = String(output ?? "").split("\n")[0]
+  summarize(input: Input, output: Output): string {
+    const first = String((typeof output === "string" ? output : output?.text) ?? "").split("\n")[0]
     return `run notebook · ${first.replace(/^Ran /, "").slice(0, 120)}`
   },
 }

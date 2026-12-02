@@ -150,6 +150,12 @@ describe("the request", () => {
 })
 
 describe("the reply", () => {
+  it.each([[{}, null], [{ cached_tokens: 0 }, 0]])("preserves an omitted or zero cache count", async (details, expected) => {
+    const usage = { input_tokens: 100, input_tokens_details: details, output_tokens: 2 }
+    const events = await collect(decodeStream(chunks(sse({ type: "response.completed", response: { usage } }))))
+    expect(events.find(e => e.type === "usage").cached).toBe(expected)
+  })
+
   it("streams text and the reasoning summary, then the calls, the carry, the usage and why it stopped", async () => {
     const events = await collect(
       decodeStream(

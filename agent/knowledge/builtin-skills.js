@@ -758,15 +758,27 @@ that they would not want sitting in a folder.`,
   {
     name: "running-workflows",
     description:
-      "When a job is worth splitting across several agent sessions, how to write steps that stand alone, choosing each step's tier and placement, fanning out on results, and bringing it together.",
+      "Plan backward from the user's outcome, compare candidate solutions, and coordinate steps as evidence comes in.",
     body: `# Running workflows
 
 \`workflow_start\` hands a job to several agent sessions at once — each step its
 own session, on its own model, running in parallel where it can and in order
-where one step needs another's result. It costs a session per step, so it is
-worth it only when the job really divides: many independent pieces (one per
-file, per document, per finding), or a pipeline where a cheap model gathers and
-a strong one judges. A job you could do in a few tool calls, do yourself.
+where one step needs another's result. Each step costs a session. Do a job
+yourself when a few tool calls suffice.
+
+## Choosing the work
+
+Start with what the person wants to do, decide or rely on. Preserve their
+constraints. Work backward from the evidence that would justify that result.
+
+When the solution is open, sketch a few materially different candidates before
+committing. A sentence each often suffices. Compare them on the tradeoff that
+matters to the person. Use existing evidence or the cheapest check that could
+change the choice. Defer work specific to a candidate until you choose it.
+
+If two decisions depend on each other, sketch them together. Where a separate
+check is useful, make a provisional choice, test it, and revise it in light of
+the result. Put only prerequisites for starting work in \`after\`.
 
 ## Writing a step
 
@@ -774,14 +786,15 @@ a strong one judges. A job you could do in a few tool calls, do yourself.
   results of the steps in its \`after\` — not this conversation. Name the URLs,
   paths and constraints it needs. Say what its result should contain, because
   that result is all you will get back.
-- **Small and checkable.** "Review tools/ops.js for automerge misuse and list
-  each problem with its line" beats "review the code".
+- **Small and checkable.** Say which decision or claim depends on the step.
+  Ask for the observation, example or executable check that would settle it.
 - **\`after\` is for real dependencies.** Everything not waiting on something
   starts at once, up to the parallel limit.
 - **\`subject\` is its main document** — the report it writes, the model it
   edits. Its session is attached to it, so \`doc_read\`, \`doc_edit\` and
   \`doc_watch\` work on it without a url. A step without one passes a url on
-  every call. Research steps take none.
+  every call. A worker can create its own deliverable with \`doc_create\` and
+  return its URL. Research steps take no subject.
 - **\`tools\` lists the tools it cannot do without**, by id. They are checked
   when it starts: one no installed package provides fails the step at once
   ("Not installed: …"), and a worker step listing one that needs the page
@@ -795,7 +808,7 @@ a strong one judges. A job you could do in a few tool calls, do yourself.
   \`why\` — the person sees it beside the step.
 - **where: worker** unless the step needs the page: mounting or driving a view
   (\`view_mount\`, \`view_interact\`, \`view_inspect\`), screenshots,
-  \`package_test\`, \`doc_create\`, \`registry_list\` or \`plugin_source\`. A
+  \`package_test\` or \`plugin_source\`. A
   worker step has every other tool, the tools of installed packages included
   (an assumptions register's, say), unless a package declares that one needs
   the page. Worker steps run side by side; host steps take turns on the page, one
@@ -834,13 +847,11 @@ need.
 ## Fanning out, and finishing
 
 \`workflow_start\` returns at once; you are woken as steps finish, with their
-results. When a result calls for more work — a review that found five problems
-— \`workflow_add_steps\` with one step per problem, \`after\` the review. A
-common shape: gather (fast, many) → judge or verify (deep) → act (standard)
-→ check (deep).
+results. Use \`workflow_add_steps\` when a finding makes further work worthwhile.
 
-When the workflow is over, bring the results together for the person: what was
-done, what was found, what failed and why. \`workflow_status\` shows every
+Compare the combined result with the original request. Link consequential
+claims to the evidence and version checked. Identify what still depends on
+an assumption and what would settle it. \`workflow_status\` shows every
 step; \`workflow_stop\` cancels steps or the whole thing.
 
 ## Changing the plan as you learn
@@ -1216,6 +1227,8 @@ else here.
 - **\`doc_search\`** by name — cheap: it reads folder listings only. To search
   inside files, name their folder with \`root\` and add \`content: true\`; it reads
   up to 50 files there, never your whole account.
+- **\`doc_read\`** accepts several URLs, or a name query, to read the same field
+  across documents in one call. Specify a path or literal match for focused excerpts.
 - **\`fs_grep\`** for code — it is far cheaper than reading files one by one.
   \`include: "\\\\.js$"\` narrows it. Then **\`fs_list\`** to see what is around a
   match, and **\`fs_read\`** for the file itself — with \`offset\` and \`limit\` if

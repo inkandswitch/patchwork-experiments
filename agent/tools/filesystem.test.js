@@ -1,7 +1,10 @@
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi } from "vitest"
 import { generateAutomergeUrl } from "@automerge/automerge-repo"
 import { fsWrite, fsList, fsRead, fsDelete, fsEdit } from "./folders.js"
-import { fileInFolder } from "./docs.js"
+import { runTool, pluginTool } from "../kernel/tool.js"
+import { discoveryContext, toolsetOf } from "../kernel/toolset.js"
+import * as host from "../host/import.js"
+import { docCreate, fileInFolder, loadFailure } from "./docs.js"
 import { needsApproval as approval, askOf } from "../session/grants.js"
 import { initSession } from "../session/schema.js"
 
@@ -32,6 +35,21 @@ describe("fs_write creates what does not exist", () => {
     expect(file.content).toBe("hello")
     expect(file.mimeType).toBe("text/markdown")
     expect(file["@patchwork"].type).toBe("file")
+  })
+
+  it("keeps new SVGs viewable and editable as UTF-8, including batch writes", async () => {
+    const repo = fakeRepo()
+    const path = "Plan.SVG"
+    const first = '<svg xmlns="http://www.w3.org/2000/svg"><title>épure</title></svg>'
+    await fsWrite.execute({ files: { [path]: first } }, ctx(repo))
+    const file = repo.docs.get(entry(repo, "automerge:root", path).url)
+    expect(file).toMatchObject({ extension: "svg", mimeType: "image/svg+xml" })
+    expect(new TextDecoder().decode(file.content)).toBe(first)
+    await fsEdit.execute({ path, edits: [{ op: "replace", find: "épure", text: "coupe" }] }, ctx(repo))
+    expect(new TextDecoder().decode(file.content)).toBe(first.replace("épure", "coupe"))
+    await fsWrite.execute({ path, content: first }, ctx(repo))
+    expect(new TextDecoder().decode(file.content)).toBe(first)
+    expect(await fsRead.execute({ path }, ctx(repo))).toContain("épure")
   })
 
   it("creates intermediate folders", async () => {
@@ -371,6 +389,97 @@ describe("data kept as a file is pointed at a datatype instead", () => {
 })
 
 describe("doc_create files what it makes", () => {
+
+  it("distinguishes discovery, unsupported requests, and real document creation", async () => {
+    const repo = fakeRepo()
+    const type = { id: "drawing", name: "Drawing", importUrl: "design-package", module: {} }
+    const types = { load: async (id) => id === type.id ? type : null, all: () => [type] }
+    const views = { all: () => [{ id: "draw", supportedDatatypes: ["drawing"] }] }
+    const stub = vi.spyOn(host, "hostImport").mockResolvedValue({
+      getRegistry: (kind) => kind === "patchwork:datatype" ? types : views,
+      async createDocOfDatatype2(_type, repo, init) {
+        const handle = await repo.create2()
+        handle.change(init)
+        return handle
+      },
+    })
+    const tools = toolsetOf([
+      pluginTool({ id: "measure", supportedDatatypes: ["drawing"] }, null),
+      pluginTool({ id: "save", importUrl: "design-package" }, null),
+      pluginTool({ id: "unrelated", description: "Tests a drawing package" }, null),
+      { id: "view_mount" },
+    ])
+    const context = { ...ctx(repo), ...discoveryContext(tools, docCreate), hasTool: id => !!tools.get(id) }
+    try {
+      const unknown = await runTool(docCreate, { datatype: "missing" }, context)
+      expect(unknown).toMatchObject({ isError: true, summary: "doc_create failed" })
+      expect(unknown.output).toMatch(/Nothing was created/)
+      const found = await runTool(docCreate, { query: "drawing", datatype: "drawing" }, context)
+      expect(found).toMatchObject({ isError: false, doc: null, summary: "matching document types", facts: { offeredTools: ["measure", "save"] } })
+      expect(repo.docs.size).toBe(1)
+      const created = await runTool(docCreate, { datatype: "drawing", title: "Plan" }, context)
+      expect(created).toMatchObject({ isError: false, summary: "created drawing · Plan", doc: { kind: "drawing" }, facts: { offeredTools: ["measure", "save", "view_mount"] } })
+      types.all = () => [type, { ...type, id: "invoice" }]
+      const headless = await runTool(docCreate, { datatype: "drawing" }, { ...context, hasTool: () => false })
+      expect(headless.facts.offeredTools).toEqual(["measure"])
+    } finally {
+      stub.mockRestore()
+    }
+  })
+
+  it("says why a datatype's code would not load, and creates nothing", async () => {
+    const repo = fakeRepo()
+    const before = repo.docs.size
+    const stub = vi.spyOn(host, "hostImport").mockResolvedValue({
+      // What @patchwork/datagrid's Vite preload helper does in a worker.
+      getRegistry: () => ({ load: async () => { throw new ReferenceError("document is not defined") } }),
+      createDocOfDatatype2: () => { throw new Error("must not be reached") },
+    })
+    try {
+      const failed = await runTool(docCreate, { datatype: "datagrid", title: "BOM" }, ctx(repo))
+      expect(failed).toMatchObject({ isError: true, summary: "doc_create failed" })
+      expect(failed.output).toContain("Datatype 'datagrid' is installed but its code failed to load (ReferenceError: document is not defined). Nothing was created.")
+      expect(repo.docs.size).toBe(before)
+    } finally {
+      stub.mockRestore()
+    }
+    const dom = new ReferenceError("document is not defined")
+    expect(loadFailure("datagrid", dom, { page: false })).toMatch(/ran in a worker, which has no page, and this package's code needs one to load/)
+    expect(loadFailure("datagrid", new TypeError("x is not a function"), { page: false })).toMatch(/may only load in one/)
+    expect(loadFailure("datagrid", dom, { page: true })).toMatch(/Its package is broken here\.$/)
+  })
+
+  it("resolves an explicit workspace root before creating and distinguishes an omitted destination", async () => {
+    const repo = fakeRepo()
+    const datatype = { module: { setFolder: (d, url) => { d.scope = url } } }
+    const stub = vi.spyOn(host, "hostImport").mockResolvedValue({
+      getRegistry: () => ({ load: async () => datatype }),
+      async createDocOfDatatype2(_type, repo, init) {
+        const handle = await repo.create2()
+        handle.change(init)
+        return handle
+      },
+    })
+    try {
+      const input = { title: "Project", datatype: "folder", folder: "root" }
+      await expect(docCreate.execute(input, { repo })).rejects.toThrow(/root is unavailable/)
+      expect(repo.docs.size).toBe(1)
+      const created = await docCreate.execute(input, ctx(repo))
+      expect(created.text).toContain("filed in 'root'")
+      expect(entry(repo, ctx(repo).rootFolderUrl, "Project").url).toBe(created.doc.url)
+      expect(repo.docs.get(created.doc.url).scope).toBe(ctx(repo).rootFolderUrl)
+      const find = repo.find.bind(repo)
+      repo.find = (url) => find(url === "mistyped-folder" ? ctx(repo).rootFolderUrl : url)
+      const resolved = await docCreate.execute({ ...input, title: "Resolved", folder: "mistyped-folder" }, ctx(repo))
+      expect(repo.docs.get(resolved.doc.url).scope).toBe(ctx(repo).rootFolderUrl)
+      const separate = await docCreate.execute({ title: "Draft", datatype: "folder" }, ctx(repo))
+      expect(separate.text).toContain("no destination folder")
+      expect(entry(repo, ctx(repo).rootFolderUrl, "Draft")).toBeUndefined()
+    } finally {
+      stub.mockRestore()
+    }
+  })
+
   it("links the new document into the folder under its title, as its datatype", async () => {
     const repo = fakeRepo()
     const said = await fileInFolder(repo, "automerge:root", { name: "Parts", type: "datagrid", url: "automerge:grid" })

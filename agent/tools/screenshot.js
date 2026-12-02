@@ -23,9 +23,11 @@
  */
 
 import { bytes } from "../documents/format.js"
-import { fitWithin } from "../documents/images.js"
+import { fitWithin, MAX_IMAGE_SIDE } from "../documents/images.js"
+import { viewShowing } from "./environment.js"
 
-const DEFAULT_MAX_WIDTH = 800
+const VIEWPORT_WIDTH = 1280
+const VIEWPORT_HEIGHT = 800
 
 const DEFAULT_QUALITY = 0.7
 
@@ -89,6 +91,36 @@ export function inlineImages(element, clone, doc) {
   }
 }
 
+/** More elements than this, and a DOM picture is refused rather than attempted. */
+export const MAX_ELEMENTS = 4000
+
+/** More serialized markup than this, likewise. */
+export const MAX_MARKUP = 32 * 1024 * 1024
+
+/** How long an image may take to load or decode before the capture gives up. */
+export const IMAGE_LOAD_MS = 15000
+
+const what = (element) => (element?.tagName ? `<${element.tagName.toLowerCase()}>` : "The element")
+
+/**
+ * Load an image, or fail saying so, within IMAGE_LOAD_MS. An image that never
+ * fires `load` or `error` — a huge SVG, a page the browser has frozen — left
+ * the call waiting forever.
+ */
+export function loadImage(view, src, label, ms = IMAGE_LOAD_MS) {
+  const image = new (view.Image ?? globalThis.Image)()
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      image.onload = image.onerror = null
+      image.src = ""
+      reject(new Error(`${label} did not load within ${Math.round(ms / 1000)} s.`))
+    }, ms)
+    image.onload = () => (clearTimeout(timer), resolve(image))
+    image.onerror = () => (clearTimeout(timer), reject(new Error(`${label} could not be decoded as an image.`)))
+    image.src = src
+  })
+}
+
 /**
  * Rasterize an element by way of an SVG foreignObject.
  *
@@ -104,6 +136,16 @@ export function inlineImages(element, clone, doc) {
  */
 export async function rasterize(element, { width, height, doc }) {
   const view = doc.defaultView ?? globalThis
+  // Every element's computed style is copied, a few kilobytes each, so the
+  // whole Patchwork page — the agent's own transcript in it, with every
+  // picture taken so far — made hundreds of megabytes of markup, and the call
+  // sat "running" while the page choked on it. Refused up front instead.
+  const count = (element.getElementsByTagName?.("*").length ?? 0) + 1
+  if (count > MAX_ELEMENTS) {
+    throw new Error(
+      `${what(element)} has ${count} elements, more than the ${MAX_ELEMENTS} a picture can be drawn from without stalling the page. Capture an open document (mountId), or pass a selector for the part you want to see.`
+    )
+  }
   const clone = element.cloneNode(true)
   inlineComputedStyles(element, clone, view)
 
@@ -134,6 +176,9 @@ export async function rasterize(element, { width, height, doc }) {
 
   const wrapper = doc.createElementNS(XHTML, "div")
   wrapper.setAttribute("xmlns", XHTML)
+  if (element === doc.body || element === doc.documentElement) {
+    wrapper.style.transform = `translate(${-view.scrollX}px, ${-view.scrollY}px)`
+  }
   wrapper.append(clone)
 
   const serialized = new view.XMLSerializer().serializeToString(wrapper)
@@ -141,13 +186,13 @@ export async function rasterize(element, { width, height, doc }) {
     `<svg xmlns="${SVG_NS}" width="${width}" height="${height}">` +
     `<foreignObject width="100%" height="100%">${serialized}</foreignObject></svg>`
 
-  const image = new (view.Image ?? globalThis.Image)()
-  const loaded = await new Promise((resolve) => {
-    image.onload = () => resolve(true)
-    image.onerror = () => resolve(false)
-    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
-  })
-  if (!loaded) throw new Error("The view could not be rasterized (the serialized markup did not load as an image).")
+  if (svg.length > MAX_MARKUP) {
+    throw new Error(
+      `${what(element)} serializes to ${bytes(svg.length)} of markup, more than the ${bytes(MAX_MARKUP)} a picture can be drawn from. Pass a selector for a smaller part of it.`
+    )
+  }
+
+  const image = await loadImage(view, `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, "the view's markup")
 
   const canvas = doc.createElement("canvas")
   canvas.width = width
@@ -173,23 +218,19 @@ export async function shrink(dataUrl, options = {}) {
  * `shrink`, saying how big the result is: `{ image, width, height }`, the
  * size null where nothing was decoded (no page to decode it in).
  */
-export async function shrinkSized(dataUrl, { maxWidth = DEFAULT_MAX_WIDTH, quality = DEFAULT_QUALITY, doc } = {}) {
+export async function shrinkSized(dataUrl, { maxWidth, quality = DEFAULT_QUALITY, doc } = {}) {
   const ownerDocument = doc ?? globalThis.document
   if (!ownerDocument || !dataUrl?.startsWith("data:")) return { image: dataUrl, width: null, height: null }
 
   const view = ownerDocument.defaultView ?? globalThis
-  const image = new (view.Image ?? globalThis.Image)()
-  await new Promise((resolve, reject) => {
-    image.onload = resolve
-    image.onerror = () => reject(new Error("could not decode the captured image"))
-    image.src = dataUrl
-  })
+  const image = await loadImage(view, dataUrl, "the captured image")
 
   const width = image.naturalWidth || image.width
   const height = image.naturalHeight || image.height
   if (!width || !height) return { image: dataUrl, width: width || 0, height: height || 0 }
 
-  const size = fitWithin(width, height, { maxWidth })
+  const edge = Number.isFinite(maxWidth) && maxWidth > 0 ? maxWidth : VIEWPORT_WIDTH
+  const size = fitWithin(width, height, { maxSide: Math.min(edge, MAX_IMAGE_SIDE) })
   const canvas = ownerDocument.createElement("canvas")
   canvas.width = size.width
   canvas.height = size.height
@@ -213,7 +254,7 @@ export function canvasWithin(element) {
 }
 
 /** Where a mount waits when no view of it is on screen: off-screen, but laid out. */
-export const HOLDER_STYLE = "position:fixed;left:-10000px;top:0;width:600px;height:400px;overflow:auto"
+export const HOLDER_STYLE = `position:fixed;left:-10000px;top:0;width:${VIEWPORT_WIDTH}px;height:${VIEWPORT_HEIGHT}px;overflow:auto`
 
 /**
  * The box a mount's container gets: the one `<patchwork-view>` gets from the
@@ -339,7 +380,7 @@ const frames = (doc) =>
  * person has it collapsed — or has the panel closed, or has scrolled it out of
  * a virtual list. A container in there measures 0×0, and one in a narrow
  * sidebar can measure a few pixels. So a container too small to photograph is
- * moved to the off-screen holder (600×400, laid out), captured there, and
+ * moved to the off-screen holder, captured at its desktop size, and
  * returned to where it was. Moving it is what adopting it did, and the tool in
  * it keeps running.
  */
@@ -373,8 +414,13 @@ export async function layOut(container, doc) {
  * finding, and a sliver of an image presented as a screenshot is worse than
  * none.
  */
-export async function captureElement(target, { doc, maxWidth = DEFAULT_MAX_WIDTH, what } = {}) {
-  const box = boxOf(target)
+export async function captureElement(target, { doc, maxWidth, what } = {}) {
+  // A canvas may update its drawing buffer in a ResizeObserver after the
+  // mount moves. Give the view a paint at its current size before reading it.
+  await frames(doc)
+  // The whole page is photographed at the window's size, however long it is.
+  const page = target === doc.body || target === doc.documentElement
+  const box = page ? boxOf(doc.documentElement) : boxOf(target)
   const small = tooSmall(box, what)
   if (small) return { rejected: small, ...box }
   const frame = framing(box)
@@ -382,7 +428,7 @@ export async function captureElement(target, { doc, maxWidth = DEFAULT_MAX_WIDTH
   let raw
   let method
   try {
-    const canvas = canvasFilling(target, box)
+    const canvas = page ? null : canvasFilling(target, box)
     if (canvas) {
       method = "canvas"
       try {
@@ -444,7 +490,7 @@ async function capture(input, root, ownerDocument) {
 
   const shot = await captureElement(target, {
     doc: ownerDocument,
-    maxWidth: input.maxWidth ?? DEFAULT_MAX_WIDTH,
+    maxWidth: input.maxWidth,
     what: input.selector ? `'${input.selector}'` : "The view",
   })
   if (shot.rejected) return rejection(shot.rejected)
@@ -455,6 +501,9 @@ async function capture(input, root, ownerDocument) {
       `Captured ${shot.width}×${shot.height} via ${shot.method}${input.selector ? ` (${input.selector})` : ""}.`,
       ...(shot.cropped ? [`Only the top: the element is ${shot.width}×${shot.fullHeight}, too tall to fit in one picture. Pass a selector for the part you want.`] : []),
       `Image attached, ${bytes(shot.image.length)} as sent.`,
+      ...(ownerDocument.visibilityState === "hidden"
+        ? ["The page is in a background tab, where the browser draws no animation frames: a canvas that redraws each frame may still show an older frame than what the view now holds."]
+        : []),
       shot.method === "dom"
         ? "Rasterized from the DOM: cross-origin images will be missing."
         : "Read straight off the canvas, so this is exactly what was drawn.",
@@ -471,7 +520,7 @@ export const viewScreenshot = {
     "",
     "Use it when the question is visual: does this look right, is anything overlapping, is the canvas drawing at all, did my change land where I meant it to. Reading the DOM and reading the document tell you what is *there*; only this tells you what it *looks like*.",
     "",
-    "Pass a mountId from view_mount to capture that view, or a selector to capture part of the live page. The image comes back attached to the result, so you can see it directly. When the thing has no useful size (hidden, or a few pixels across) the call fails and says so, rather than handing back an empty picture.",
+    "Pass a mountId from view_mount to capture that view, a url to capture the view showing that document on the live page (the session's own document when neither is given and it is open), or a selector to capture part of either. The image comes back attached to the result, so you can see it directly. When the thing has no useful size (hidden, or a few pixels across) the call fails and says so, rather than handing back an empty picture.",
   ].join("\n"),
   where: "host",
   risk: "read",
@@ -479,8 +528,9 @@ export const viewScreenshot = {
     type: "object",
     properties: {
       mountId: { type: "string", description: "A mount from view_mount. Omit to capture the live page." },
+      url: { type: "string", description: "A document's URL: capture the view showing it on the live page. Defaults to this session's document, if a view of it is open." },
       selector: { type: "string", description: "CSS selector within the target. Defaults to the whole thing." },
-      maxWidth: { type: "number", description: "Downscale to this width. Default 800." },
+      maxWidth: { type: "number", description: `Fit the screenshot within this many pixels on each side. Default ${VIEWPORT_WIDTH}.` },
     },
   },
 
@@ -500,7 +550,13 @@ export const viewScreenshot = {
       // In a collapsed transcript view it has no size; see layOut.
       putBack = await layOut(root, ownerDocument)
     } else {
-      root = firstUsable([...ownerDocument.querySelectorAll("patchwork-view")]) ?? ownerDocument.body
+      // The view of the document asked about, else of the session's own,
+      // when one is open: the whole page is mostly the agent's own panel,
+      // and too big to draw.
+      const url = input.url ?? ctx.subject ?? null
+      const shown = url ? viewShowing(ownerDocument, url) : null
+      if (input.url && !shown) throw new Error(`${input.url} is not open on the page. Open it with view_open, or mount it with view_mount.`)
+      root = shown && usable(boxOf(shown)) ? shown : firstUsable([...ownerDocument.querySelectorAll("patchwork-view")]) ?? ownerDocument.body
       if (!usable(boxOf(root))) root = ownerDocument.body
     }
     try {

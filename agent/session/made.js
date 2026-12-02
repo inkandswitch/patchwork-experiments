@@ -15,7 +15,7 @@
  */
 export const MAX_ARTIFACTS = 40
 
-export function recordArtifact(doc, ref) {
+export function recordArtifact(doc, ref, { file = false } = {}) {
   if (!doc || !ref?.url) return false
   if (!doc.made) doc.made = []
 
@@ -46,6 +46,10 @@ export function recordArtifact(doc, ref) {
     entry.chars = ref.chars ?? null
     // What it is — a snapshot, say — so a capture of the same page can find it.
     if (ref.what) entry.what = ref.what
+  }
+  if (file && !doc.scope && !doc.workflow?.planUrl) {
+    if (!doc.pendingFiles) doc.pendingFiles = []
+    doc.pendingFiles.push({ name: entry.name, type: entry.kind, url: entry.url })
   }
   doc.made.unshift(entry)
   // Only what is not a kept source is capped: this list is what a later fetch

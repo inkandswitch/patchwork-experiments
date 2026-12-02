@@ -18,6 +18,7 @@ export const plugins = [
     type: "patchwork:datatype",
     id: "web-snapshot",
     name: "Web Snapshot",
+    description: "A web page kept as it looked, frozen: its rendered page with every stylesheet, font and image, so it can be cited after the live page changes.",
     icon: "Globe",
     async load() {
       return (await import("./snapshot/datatype.js")).WebSnapshotDatatype

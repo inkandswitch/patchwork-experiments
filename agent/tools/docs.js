@@ -10,15 +10,19 @@
  * what it is looking at.
  */
 
+import { matchingActions, viewsForDatatype } from "../kernel/toolset.js"
 import { hostImport } from "../host/import.js"
 import { applyOps, opLabel, valueAtOrThrow, OP_NAMES } from "../documents/ops.js"
 import { isBytes, isLines, textForm, textOf, valueAt } from "../documents/values.js"
-import { previewJson, preview, shape, bytes, truncate, noDocumentError } from "../documents/format.js"
+import { DEFAULTS, previewJson, preview, shape, bytes, truncate, noDocumentError } from "../documents/format.js"
 import { editsBetween, editsOfChange, headsAt, matchEdit, touchesPath } from "../documents/history.js"
 import { isCodePath } from "./folders.js"
+import { searchDocuments } from "./discovery.js"
+import { isSensitive } from "../session/grants.js"
+import { isInterruption } from "../net/network.js"
 import { entriesOf, isDirectory, isFile, isFolder, treeNode, treeLink } from "../documents/tree.js"
 import { imageForModel } from "../documents/images.js"
-import { findAll, MAX_MATCHES, pdfOf, pdfWithoutText } from "./read-source.js"
+import { readSourceHandle, findAll, MAX_MATCHES, pdfOf, pdfWithoutText } from "./read-source.js"
 import { fileKind, officeText, describeFile } from "../documents/files.js"
 import { shortDoc, pathLabel, describeOps } from "../documents/labels.js"
 
@@ -40,6 +44,7 @@ async function findDoc(url, ctx) {
 
 /** How much of a string one ranged read returns by default. */
 export const RANGE_LIMIT = 8000
+const PREVIEW_CHARS = 2500
 
 /**
  * Text at a path, when it should be shown as itself: a string, an
@@ -146,27 +151,83 @@ function foundIn(url, path, find, { count, strings, hits }, { pages = false } = 
   ].join("\n")
 }
 
+const MAX_DOCUMENTS = 8
+const MAX_SEARCH_READS = 3
+const MULTI_READ_CHARS = 6000
+
+async function readDocuments({ url, query, ...options }, ctx) {
+  const canRead = (target) => !isSensitive(target, ctx.sensitiveDocs)
+  let targets
+  let heading = ""
+  if (query != null) {
+    if (typeof query !== "string" || !query.trim() || Array.isArray(url)) {
+      throw new Error("Use a name query with an optional single folder URL.")
+    }
+    const root = url ?? ctx.rootFolderUrl ?? ctx.subject
+    if (root && !canRead(root)) throw new Error("Search the sensitive folder directly so it can go through approval.")
+    const { matches, coverage } = await searchDocuments(
+      { root, query, limit: MAX_SEARCH_READS + 1 }, ctx, { canOpen: canRead },
+    )
+    if (!matches.length) return "No documents matched (" + coverage + ")."
+    targets = matches.slice(0, MAX_SEARCH_READS)
+    heading = coverage + "." + (matches.length > MAX_SEARCH_READS ? " More documents matched; narrow the query." : "") + "\n\n"
+  } else {
+    if (!url.length || url.length > MAX_DOCUMENTS || url.some((target) => typeof target !== "string" || !target.trim())) {
+      throw new Error("Give between 1 and " + MAX_DOCUMENTS + " document URLs.")
+    }
+    targets = [...new Set(url)].map((target) => ({ url: target }))
+  }
+
+  const ranged = options.path?.length || options.offset != null
+  const requested = options.limit ?? (ranged ? RANGE_LIMIT : PREVIEW_CHARS)
+  const share = Math.floor((MULTI_READ_CHARS - heading.length) / targets.length) - 2
+  const results = []
+  for (const target of targets) {
+    ctx.signal?.throwIfAborted()
+    const label = truncate(target.path ? target.path + " (" + target.url + ")" : target.url, 180)
+    const room = share - label.length - 1
+    let excerpt
+    if (!canRead(target.url)) {
+      excerpt = "Read this sensitive document individually so it can go through approval."
+    } else {
+      try {
+        const limit = Math.min(requested, Math.max(1, room - 200))
+        const result = await docRead.execute({ ...options, url: target.url, limit }, ctx)
+        ctx.signal?.throwIfAborted()
+        excerpt = typeof result === "string" ? result : String(result?.text ?? "")
+        if (result?.image || result?.file) excerpt = "Read this document individually to see its media."
+      } catch (error) {
+        if (ctx.signal?.aborted || isInterruption(error)) throw error
+        excerpt = "Error: " + (error?.message ?? error)
+      }
+    }
+    const note = "\n[Excerpt truncated. Request a narrower range before using the end offset.]"
+    if (excerpt.length > room) excerpt = truncate(excerpt, room - note.length) + note
+    results.push(label + "\n" + excerpt)
+  }
+  return heading + results.join("\n\n")
+}
+
 export const docRead = {
   id: "doc_read",
+  upfront: true,
   present: {
     verb: "read",
-    detail: (i, subject) => pathLabel(i.path) ?? (i.shapeOnly ? "shape" : shortDoc(i.url, subject)),
+    detail: (i, subject) => i.query ?? (Array.isArray(i.url) ? i.url.length + " documents" : pathLabel(i.path) ?? (i.shapeOnly ? "shape" : shortDoc(i.url, subject))),
   },
   name: "Read document",
-  target: { fields: ["url"], fallback: "subject" },
-  description: [
-    "Read an automerge document, or one path inside it. Defaults to the document this session is attached to. A file is read in the form you can use: an image is shown to you, a PDF gives its text, each page under a `[Page N]` line to cite (a scan with no text layer is handed to you whole), a Word, Excel or PowerPoint file gives its text, and text stored as bytes is decoded — read it, rather than opening it in a view to screenshot.",
-    "",
-    "Point `path` at text — a string, an ImmutableString, or a notebook cell's list of lines — and it is shown as itself, not JSON-escaped, so you can quote it exactly as a doc_edit anchor. Up to 8000 characters come at once; page on with `offset` and `limit`, and the result says how much is left. Inside a bigger value, long strings and byte arrays are summarized. For a page, PDF or response a fetch kept, source_read is better: it searches, and knows the headings.",
-    "",
-    "To find something without reading everything, pass `find`: it lists each match as its string's path and line (in a PDF, its page too), then the line exactly as written — the `path` and the anchor text doc_edit takes. Read around one with `path` and `offset`.",
-  ].join("\n"),
+  target: { fields: ["url"], fallback: "subject", multiple: true },
+  description: "Read one or several Automerge documents, files, or captured sources. Omit url for the attached document. Give a URL, or a name query for up to three documents. Narrow with a field path, text to find, or an offset and limit. A source read preserves headings and citation locations. Use shapeOnly for field names.",
   where: "worker",
   risk: "read",
   input_schema: {
     type: "object",
     properties: {
-      url: { type: "string", description: "automerge: URL. Defaults to the session's document." },
+      url: {
+        oneOf: [{ type: "string" }, { type: "array", items: { type: "string" }, minItems: 1, maxItems: MAX_DOCUMENTS }],
+        description: "One document URL or a list. Defaults to the session document. With query, use a single folder URL to narrow the search.",
+      },
+      query: { type: "string", description: "Find documents by name or path, then read excerpts. Searches the workspace root by default." },
       path: {
         type: "array",
         items: { type: ["string", "number"] },
@@ -186,14 +247,20 @@ export const docRead = {
       },
       limit: {
         type: "number",
-        description: "For text: how many characters to return. Default 8000.",
+        description: `Whole-document previews default to ${PREVIEW_CHARS} characters. For a text range, default ${RANGE_LIMIT}. Set limit for a longer read.`,
       },
     },
   },
   async execute(input, ctx) {
+    if (Array.isArray(input.url) || input.query != null) return readDocuments(input, ctx)
     const url = targetUrl(input, ctx)
-    const { doc } = await findDoc(url, ctx)
+    const { handle, doc } = await findDoc(url, ctx)
     const path = input.path ?? []
+    const find = String(input.find ?? "")
+    const overview = !path.length && input.limit == null && input.offset == null && !find.trim()
+    if (!path.length && !input.shapeOnly && doc.source && (doc.text != null || doc.marks || doc.engine)) {
+      return readSourceHandle(handle, overview ? { ...input, limit: PREVIEW_CHARS } : input)
+    }
     const value = valueAt(doc, path)
 
     if (value === undefined) {
@@ -211,7 +278,6 @@ export const docRead = {
     const wholeFile = path.length === 0 || (path.length === 1 && path[0] === "content")
     const kind = wholeFile && isBytes(doc.content) ? fileKind(doc) : null
 
-    const find = String(input.find ?? "")
     if (find.trim()) {
       // A file's text is what is searched, when it has text: its bytes would be skipped.
       if (kind?.kind === "text") return foundIn(url, ["content"], find, findInValue(kind.text, ["content"], find))
@@ -227,6 +293,8 @@ export const docRead = {
     }
 
     if (input.shapeOnly) return `${url} /${path.join("/")}\n${shape(value)}`
+    const requested = input.limit ?? (overview ? PREVIEW_CHARS : DEFAULTS.maxTotal)
+    const maxTotal = Math.min(DEFAULTS.maxTotal, Math.max(1, Math.floor(requested)))
     if (kind) {
       const about = `${url} — ${describeFile(doc, kind)}`
       if (kind.kind === "image") {
@@ -253,10 +321,10 @@ export const docRead = {
       if (text != null) {
         const from = kind.kind === "office" ? `the text of this ${kind.format} file` : kind.kind === "pdf" ? `the text of this PDF (${pdfNote ?? "read from the PDF"})` : "its text"
         if (input.offset != null || input.limit != null) return readRange(text, input, url, ["content"])
-        const shown = text.slice(0, RANGE_LIMIT)
+        const shown = text.slice(0, overview ? PREVIEW_CHARS : RANGE_LIMIT)
         return `${about} — ${from}, ${text.length} characters${text.length > shown.length ? `; the first ${shown.length} below (read on with offset: ${shown.length})` : ""}.\n\n${shown}`
       }
-      return `${previewJson(value)}\n\n${about}: binary${doc.mimeType ? "" : " of an unknown kind"}, not something readable here as text, an image or a document.`
+      return `${previewJson(value, { maxTotal })}\n\n${about}: binary${doc.mimeType ? "" : " of an unknown kind"}, not something readable here as text, an image or a document.`
     }
 
     // A range over a string, so a long one can be read in full rather than
@@ -267,12 +335,15 @@ export const docRead = {
     if (text) return readRange(text.text, input, url, path, text.what)
 
     return previewJson(value, {
+      maxTotal,
       path,
       more: (at, shown) => `read on with doc_read {url:"${url}", path:${JSON.stringify(at)}, offset:${shown}}`,
       narrow: "point path at a part of it, or search it with find",
     })
   },
   summarize(input, output) {
+    if (input?.query != null) return "read documents matching " + input.query
+    if (Array.isArray(input?.url)) return "read " + input.url.length + " documents"
     const where = input?.path?.length ? `/${input.path.join("/")}` : "document"
     if (String(input?.find ?? "").trim()) {
       const found = String(output ?? "").match(/— (\d+) match/)
@@ -319,6 +390,7 @@ const MAX_REPORT = 6000
 
 export const docEdit = {
   id: "doc_edit",
+  upfront: true,
   present: { verb: "edit", detail: (i) => describeOps(i.ops), body: "edits" },
   name: "Edit document",
   // The url defaults to the session's subject in execute(), so it does here.
@@ -437,54 +509,92 @@ export const docEdit = {
 
 export const docCreate = {
   id: "doc_create",
+  upfront: true,
+  discoversActions: true,
   present: { verb: "create", detail: (i) => i.title || i.datatype || null },
   name: "Create document",
   // A new document is about no existing one. Keyed on the subject, its card
   // offered "this document", which was not what it was going to touch.
   target: "none",
-  description: [
-    "Create a new document of an installed datatype, and return its URL. This is how to make something for the person — a table, a board, a list, a sketch — so it opens in a real tool and merges field by field, instead of keeping it as a file.",
-    "",
-    "Use registry_list to find the datatype id first — this fails on one that is not installed, and the id is rarely what you would guess.",
-    "",
-    "Pass `folder` (a folder's automerge: URL) to file it there; without one it is listed only in this session's panel of what it made. Then doc_read it to see the shape the datatype starts with, and fill it in with doc_edit.",
-  ].join("\n"),
-  // Host tier: it needs the datatype from the page's plugin registry.
-  where: "host",
+  description: "Create a native Patchwork document by installed datatype, optionally in a folder. If you know the intended use but not the datatype, pass query to see matching types and package actions. A query only lists choices.",
+  where: "worker",
   risk: "edit",
   input_schema: {
     type: "object",
-    required: ["datatype"],
     properties: {
+      query: { type: "string", description: "Describe the document you want, for example estimates and evidence." },
       datatype: { type: "string", description: "Datatype id, e.g. 'folder' or 'chitterchatter'. Get one from registry_list." },
       title: { type: "string", description: "What to call it. Give it one — an untitled document is hard for the user to find later." },
-      folder: { type: "string", description: "automerge: URL of the folder to file it in, under its title." },
+      folder: { type: "string", description: "Destination folder URL, or 'root' for the workspace root. Omit to keep the document with this session." },
     },
   },
   async execute(input, ctx) {
     const { getRegistry, createDocOfDatatype2 } = await hostImport("plugins")
-    const datatype = await getRegistry("patchwork:datatype").load(input.datatype)
-    if (!datatype) throw new Error(`No datatype '${input.datatype}' is installed.`)
-
+    const types = getRegistry("patchwork:datatype")
+    const related = (type) => {
+      if (!ctx.actionsForDatatype) return []
+      const packageIsSpecific = !!type.importUrl && !types.all().some((other) => other.id !== type.id && other.importUrl === type.importUrl)
+      return ctx.actionsForDatatype(type, packageIsSpecific)
+    }
+    if (input.query || !input.datatype) {
+      const query = input.query ?? input.datatype ?? ""
+      const choices = matchingActions(types.all(), query)
+      const actions = [...new Set(choices.flatMap(related))].slice(0, 6)
+      const lines = [...choices.map((p) => "Datatype " + p.id + " — " + (p.name ?? p.id)), ...actions]
+      return { text: lines.length ? "Available choices (nothing created):\n" + lines.join("\n") : "No matching datatype or action. Try a shorter query.", facts: { offeredTools: actions } }
+    }
+    const datatype = await types.load(input.datatype).catch((err) => {
+      throw new Error(loadFailure(input.datatype, err))
+    })
+    if (!datatype) throw new Error(`Datatype '${input.datatype}' is unavailable here. Nothing was created. Use doc_create with query to find an installed datatype.`)
+    // Check the destination before creating a document that might otherwise be orphaned.
+    const destination = input.folder === "root" ? ctx.rootFolderUrl : input.folder
+    if (input.folder === "root" && !destination) throw new Error("The workspace root is unavailable here. Pass a destination folder URL.")
+    const folder = destination ? await ctx.repo.find(destination) : null
+    if (folder && !treeNode(folder)) throw new Error("The destination is not a folder.")
     const handle = await createDocOfDatatype2(datatype, ctx.repo, (doc) => {
       if (input.title && datatype.module.setTitle) datatype.module.setTitle(doc, input.title)
       else if (input.title) doc.title = input.title
+      if (folder) datatype.module.setFolder?.(doc, folder.url)
     })
 
-    const filed = input.folder ? await fileInFolder(ctx.repo, input.folder, { name: input.title || input.datatype, type: input.datatype, url: handle.url }) : null
+    const filed = folder ? await fileInFolder(ctx.repo, folder.url, { name: input.title || input.datatype, type: input.datatype, url: handle.url }) : null
 
+    const actions = related(datatype)
+    if (ctx.hasTool?.("view_mount") && viewsForDatatype(getRegistry("patchwork:tool").all(), datatype.id).length) actions.push("view_mount")
+    const next = actions.length ? "\nRelated actions: " + actions.join(", ") : ""
     return {
-      text: `Created ${input.datatype} document: ${handle.url}${filed ? ` — filed in ${filed}` : ""}. doc_read it to see its shape, then fill it in with doc_edit.`,
+      text: `Created ${input.datatype} document: ${handle.url}${filed ? ` — filed in ${filed}` : " — no destination folder supplied"}. Read its fields with doc_read and change them with doc_edit.` + next,
       // Without this the new document is reachable from this one line of the
       // transcript and nowhere else — the shortest path to losing the thing the
       // user just asked for.
       doc: { url: handle.url, name: input.title || input.datatype, kind: input.datatype },
-      facts: { plugins: [{ type: "patchwork:datatype", id: input.datatype }] },
+      facts: { plugins: [{ type: "patchwork:datatype", id: input.datatype }], offeredTools: actions },
     }
   },
-  summarize(input, output) {
-    return `created ${input?.datatype} · ${String(output ?? "").split(": ")[1] ?? ""}`
+  summarize(input, _output, facts) {
+    const created = facts?.plugins?.[0]?.id
+    if (!created) return "matching document types"
+    return `created ${created}${input.title ? " · " + input.title : ""}`
   },
+}
+
+/**
+ * Why a datatype's code would not load, said so that the reader (the model, or
+ * the person reading the transcript) can tell a broken package from a missing
+ * page. doc_create runs in workers, and a package whose datatype code reaches
+ * for the DOM while loading (Vite's modulepreload helper, a custom element in a
+ * shared chunk) only loads in a page.
+ */
+export function loadFailure(id, err, { page = typeof globalThis.document !== "undefined" } = {}) {
+  const cause = `${err?.name ?? "Error"}: ${err?.message ?? err}`
+  const dom = /\b(document|window|HTMLElement|customElements) is not defined/.test(cause)
+  const why = page
+    ? "Its package is broken here."
+    : dom
+      ? "This call ran in a worker, which has no page, and this package's code needs one to load. A workflow step placed on the page (where: host) can create it."
+      : "This call ran in a worker, which has no page; the package may only load in one."
+  return `Datatype '${id}' is installed but its code failed to load (${cause}). Nothing was created. ${why}`
 }
 
 /**

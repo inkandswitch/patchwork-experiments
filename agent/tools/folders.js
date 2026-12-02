@@ -549,7 +549,7 @@ function spliceContent(handle, before, steps, splice) {
         }
       }
     } catch {
-      draft.content = after
+      draft.content = draft.content instanceof Uint8Array ? new TextEncoder().encode(after) : after
     }
   })
   return after

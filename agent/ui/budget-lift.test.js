@@ -19,7 +19,7 @@ import { needsWork } from "../kernel/runner.js"
 import { AgentTool } from "./session-view.js"
 import { WorkflowView } from "./workflow-view.js"
 import { initPlan, PLAN, STEP } from "../workflow/plan.js"
-import { _resetDrivers } from "../workflow/driver.js"
+import { _resetDrivers, sessionOutcome } from "../workflow/driver.js"
 import { _reset as resetRunners } from "../runners/page.js"
 import { STOP, stopOf } from "../session/status.js"
 
@@ -115,6 +115,39 @@ describe("lifting a spent budget", () => {
 })
 
 describe("the lift, inline where the person is", () => {
+  it.each(["legacy", "structured"])("offers a token grant on a %s checkpoint and resumes only once", (format) => {
+    const doc = stoppedSession()
+    const spent = 1_005_980, limit = 1_000_000
+    doc.usage = { in: 985707, out: 20273, turns: 24 }
+    doc.config.providerId = "chatgpt"
+    const notice = format === "legacy"
+      ? noticeBlock(STOP.error, `Stopped after using ${spent} tokens. Raise config.tokenBudget above ${spent} (current limit ${limit}) to continue.`)
+      : noticeBlock(STOP.budget, "Paused", { spent, limit, unit: "tokens" })
+    doc.turns.at(-1).blocks = [notice]
+    doc.workflow = { orchestratorUrl: "automerge:parent" }
+    expect(sessionOutcome(doc)).toEqual({ state: "running", waiting: true })
+    liftBudget(doc, 1) // A workflow dollar grant cannot clear the token checkpoint.
+    expect(stopOf(doc).data.unit).toBe("tokens")
+    const handle = fakeHandle(doc)
+    const card = renderWaitingItem({ ...waitingIn(doc)[0], handle })
+    const buttons = [...card.querySelectorAll("button")]
+    expect(buttons.map(b => b.textContent)).toEqual(["Give 250,000 more tokens", "Give 1,000,000 more tokens"])
+    buttons[0].click()
+    expect(doc.config.tokenBudget).toBe(1_255_980)
+    expect(stopOf(doc)).toBeNull()
+    expect(needsWork(doc)).toBe(true)
+    buttons[0].click()
+    expect(doc.config.tokenBudget).toBe(1_255_980)
+    expect(doc.turns).toHaveLength(3)
+  })
+
+  it("leaves a provider's own usage refusal as an error", () => {
+    const doc = stoppedSession()
+    doc.turns.at(-1).blocks = [noticeBlock(STOP.error, "Your ChatGPT plan's usage limit for Patchwork is reached.")]
+    expect(waitingIn(doc)).toEqual([])
+    expect(stopOf(doc).kind).toBe(STOP.error)
+  })
+
   it("a session that spent its budget shows Give more at the end of its transcript", () => {
     const doc = stoppedSession()
     const handle = fakeHandle(doc)

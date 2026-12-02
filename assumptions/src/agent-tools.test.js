@@ -40,6 +40,14 @@ const sheet = () =>
   })
 
 describe("set", () => {
+  it("keeps the resolved folder URL when the session corrects a reference", async () => {
+    const corrected = { find: async (url) => url === "mistyped-folder" ? folder : repo.find(url), create2: () => repo.create2() }
+    const out = await create.execute({ folder: "mistyped-folder", title: "Design inputs" }, { ...ctx, repo: corrected })
+    expect((await repo.find(out.doc.url)).doc().scope).toBe(folder.url)
+    expect(folder.doc().docs.some((entry) => entry.url === out.doc.url)).toBe(true)
+    expect(out.text).toContain("filed in " + folder.url)
+  })
+
   it("verifies quotes, reads their qualifiers, and computes support", async () => {
     const register = await newRegister()
     const source = sheet().url
@@ -54,8 +62,10 @@ describe("set", () => {
       ctx,
     )
     expect(out).toMatch(/Wrote 2 entries/)
-    expect(out).toContain("cell_R_ac_mOhm ≤ 0.25 mΩ · fact, supported")
-    expect(out).toContain("cite: ≤ 0.25 mΩ (`cell_R_ac_mOhm`)")
+    expect(out).toBe(`Wrote 2 entries.\nRead values with assumptions_read on ${register}.`)
+    const figures = await read.execute({ register, ids: ["cell_R_ac_mOhm"] }, ctx)
+    expect(figures).toContain("cell_R_ac_mOhm ≤ 0.25 mΩ · fact, supported")
+    expect(figures).toContain("cite: ≤ 0.25 mΩ (`cell_R_ac_mOhm`)")
     const doc = (await repo.find(register)).doc()
     expect(doc.entries.cell_R_ac_mOhm.value).toEqual({ max: 0.25, dp: 2 })
     expect(doc.entries.cell_R_ac_mOhm.claims[0]).toMatchObject({ key: "c1", verified: true, reading: "upper bound 0.25 mΩ", section: "Item  Parameter  Remark", by: { kind: "agent", session: "automerge:session" } })

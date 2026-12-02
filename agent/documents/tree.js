@@ -178,17 +178,18 @@ const MIME_BY_EXTENSION = {
   html: "text/html",
   md: "text/markdown",
   txt: "text/plain",
+  svg: "image/svg+xml",
 }
 
 /** Make a file document, typed by its extension. */
 export async function createFile(repo, name, content) {
-  const extension = name.includes(".") ? name.split(".").pop() : ""
+  const extension = name.includes(".") ? name.split(".").pop().toLowerCase() : ""
   const handle = await repo.create2()
   handle.change((doc) => {
     doc.name = name
     doc.extension = extension
     doc.mimeType = MIME_BY_EXTENSION[extension] ?? "text/plain"
-    doc.content = content
+    doc.content = extension === "svg" && typeof content === "string" ? new TextEncoder().encode(content) : content
     doc["@patchwork"] = { type: "file" }
   })
   return handle

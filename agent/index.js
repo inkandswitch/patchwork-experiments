@@ -13,6 +13,7 @@ export const plugins = [
     type: "patchwork:datatype",
     id: "agent-session",
     name: "Agent Session",
+    description: "A conversation with the Patchwork agent: a person's request, the agent's tool calls and their results, and its replies.",
     icon: "Bot",
     async load() {
       return (await import("./session/datatype.js")).AgentSessionDatatype
@@ -36,6 +37,7 @@ export const plugins = [
     type: "patchwork:datatype",
     id: "agent-workflow",
     name: "Agent Workflow",
+    description: "A plan of agent steps that run as sessions of their own, side by side or in order, each with a budget and a result; the agent makes one for a large job.",
     icon: "Workflow",
     async load() {
       return (await import("./workflow/datatype.js")).AgentWorkflowDatatype

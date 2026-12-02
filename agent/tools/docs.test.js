@@ -80,6 +80,33 @@ describe("reading a long string in ranges", () => {
   })
 })
 
+describe("whole-document previews", () => {
+  it.each([
+    ["text file", { name: "log.txt", content: new TextEncoder().encode("0123456789".repeat(1200)) }],
+    ["captured source", { source: "https://example.org/page", text: "0123456789".repeat(1200), marks: [{ at: 2500, label: "Results" }] }],
+  ])("can continue a %s from the preview boundary", async (_name, doc) => {
+    const url = "automerge:work"
+    const ctx = { subject: url, repo: { find: async () => ({ url, doc: () => doc }) } }
+    const preview = await docRead.execute({}, ctx)
+    expect(preview.split("\n\n").at(-1)).toBe("0123456789".repeat(250))
+    const more = await docRead.execute({ offset: 2500 }, ctx)
+    expect(more).toContain("2500–10500")
+    expect(more.split("\n\n").at(-1)).toBe("0123456789".repeat(800))
+    if (doc.marks) expect(more).toContain('under "Results"')
+  })
+
+  it("keeps a broad structured read small and leaves the full fields accessible", async () => {
+    const doc = { rows: Array.from({ length: 180 }, (_, index) => ({ index, label: "a workshop observation" })) }
+    const ctx = { subject: "automerge:work", repo: { find: async () => ({ doc: () => doc }) } }
+    const preview = await docRead.execute({}, ctx)
+    expect(preview.length).toBeLessThan(2700)
+    expect(preview).toContain("point path at a part of it")
+    expect(JSON.parse(await docRead.execute({ path: ["rows"] }, ctx))).toEqual(doc.rows)
+    expect(JSON.parse(await docRead.execute({ limit: 24000 }, ctx))).toEqual(doc)
+    expect((await docRead.execute({ limit: 300 }, ctx)).length).toBeLessThan(500)
+  })
+})
+
 describe("reading text written once", () => {
   // A kept source's content and a tool result are ImmutableStrings: not a
   // string to `typeof`, but read in ranges exactly like one.

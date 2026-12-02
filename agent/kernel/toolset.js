@@ -16,9 +16,95 @@
  * runner then builds.
  */
 
+import { summaryWindow } from "../session/request.js"
 import { sessionCapabilities } from "../session/capabilities.js"
 import { fitsPlacement, WORKER } from "./placement.js"
 import { toSchema } from "./tool.js"
+
+/** Rank installed descriptions, without loading the packages. An exact ID always wins. */
+export function matchingActions(entries, query, limit = 6) {
+  const terms = String(query ?? "").toLowerCase().match(/[a-z0-9_]+/g) ?? []
+  const words = [...new Set(terms.filter((word) => !["the", "for", "and", "with", "from", "that", "this", "what", "make"].includes(word)))]
+  const scored = []
+  for (const entry of entries) {
+    const label = [entry.id, entry.name, ...[].concat(entry.supportedDatatypes ?? [])].join(" ").toLowerCase()
+    const detail = String(entry.description ?? "").toLowerCase()
+    let score = entry.id === query ? 1000 : 0
+    for (const word of words) score += label.includes(word) ? 4 : detail.includes(word) ? 1 : 0
+    if (score || !terms.length) scored.push({ entry, score })
+  }
+  return scored.sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id)).slice(0, limit).map(({ entry }) => entry)
+}
+
+/** Editors offered by the registry, with datatype-specific views before generic inspectors. */
+export function viewsForDatatype(views, datatype) {
+  const specific = []
+  const generic = []
+  for (const view of views) {
+    if (view.unlisted) continue
+    const supported = [].concat(view.supportedDatatypes ?? [])
+    if (supported.includes(String(datatype))) specific.push(view)
+    else if (supported.includes("*")) generic.push(view)
+  }
+  return [...specific, ...generic]
+}
+
+/**
+ * Does this tool describe itself in every request? Its own word (`upfront:
+ * true`), a built-in's or a package's alike: the everyday operations, and
+ * whatever an installed package says a model should know it can reach for
+ * from the start — a notebook to compute in, say — rather than find out by
+ * searching for something it does not know is there.
+ */
+export const isUpfront = (tool) => tool?.upfront === true
+
+/**
+ * The tool descriptions a request carries. Only descriptions sent to the
+ * model change: pending calls keep the same executor and scope.
+ *
+ * In a session that discovers its actions (it has registry_list and no list
+ * of enabled tools): the tools that are upfront, then each action discovered
+ * or called since the last summary, in the order it was found, so the
+ * request's prefix stays byte-stable as the work finds more.
+ */
+export function requestSchemas(toolset, doc) {
+  if (!toolset.get("registry_list") || Array.isArray(doc.tools?.enabled)) return toolset.schemas
+  const turns = (doc.turns ?? []).filter((turn) => !turn.streaming)
+  const { startIndex } = summaryWindow(turns)
+  const discovered = new Set()
+  for (let i = startIndex; i < turns.length; i++) {
+    for (const block of turns[i].blocks ?? []) {
+      if (block.type === "call") discovered.add(block.tool)
+      if (block.type === "result" && Array.isArray(block.facts?.offeredTools)) {
+        for (const id of block.facts.offeredTools) discovered.add(id)
+      }
+    }
+  }
+  const upfront = (id) => isUpfront(toolset.get(id))
+  const schemas = toolset.schemas.filter((schema) => upfront(schema.id))
+  const byId = new Map(toolset.schemas.map((schema) => [schema.id, schema]))
+  for (const id of discovered) {
+    if (!upfront(id) && byId.has(id)) schemas.push(byId.get(id))
+  }
+  return schemas
+}
+
+/** Descriptions are safe to pass to tool discovery. Never pass executable tool objects. */
+export function discoveryContext(toolset, tool) {
+  if (!tool?.discoversActions) return {}
+  return {
+    findActions: (query) => findActions(toolset, query),
+    actionsForDatatype: (datatype, packageIsSpecific) => toolset.tools.filter((action) => {
+      const supported = [].concat(action.supportedDatatypes ?? [])
+      if (supported.length) return supported.includes(datatype.id) || supported.includes("*")
+      return packageIsSpecific && action.source === datatype.importUrl
+    }).slice(0, 6).map((action) => action.id),
+  }
+}
+
+export function findActions(toolset, query) {
+  return matchingActions(toolset.tools, query).map(({ id, name }) => ({ id, name }))
+}
 
 /** Tools as a toolset: what the loop is given, and what a view asks about calls. */
 export function toolsetOf(tools) {

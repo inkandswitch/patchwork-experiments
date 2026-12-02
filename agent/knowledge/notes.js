@@ -1,35 +1,11 @@
-/**
- * What the agent has learned, kept where the user can find it.
- *
- * A session starts knowing only what the system prompt and skills say. When it
- * works something out the hard way — how a datatype is shaped, why a write
- * failed, what the user prefers — that knowledge used to end with the session.
- * Notes keep it: markdown files in an "Agent notes" folder in the user's own
- * tree, so the user can read, correct or delete anything the agent believes,
- * and every later session starts with an index of them (`notesSection`).
- *
- * The folder is a markdown store (markdown-folder.js): each note is an
- * ordinary file written the way fs_write writes, so a note is a document with
- * history like any other, and editing one writes only what changed.
- */
-
+/** Cross-session knowledge lives in one editable workspace folder, reachable from each session. */
 import { markdownFolder } from "./markdown-folder.js"
 import { truncate } from "../documents/format.js"
 
-export const NOTES_FOLDER_NAME = "Agent notes"
+export const NOTES_FOLDER_NAME = "Agent Library"
 /** Set on the folder document itself, so a renamed folder is still found. */
 const MARKER = "agentNotes"
-const README_TEXT = `# Agent notes
-
-The agent keeps what it learns here: one markdown file per topic. Every new
-session starts with a list of these notes and reads the ones that matter.
-
-They are yours. Correct one that is wrong, delete one you do not want, or write
-one yourself — the agent reads them the same way.
-`
-
-/** How many notes the prompt lists before saying how many more there are. */
-const INDEX_LIMIT = 80
+const README_TEXT = "# Agent Library\n\nKeep documents and sources here when they will help with future work. People and agents can add links and edit the same documents."
 
 /**
  * Credentials must never be written anywhere the agent can write: everything
@@ -73,6 +49,7 @@ export const notesStore = markdownFolder({
   parent: (ctx) => ctx.rootFolderUrl ?? null,
   given: (ctx) => ctx.notesFolderUrl ?? null,
   marker: MARKER,
+  reference: "agentLibraryUrl",
   readme: README_TEXT,
 })
 
@@ -104,28 +81,9 @@ export async function listNotes(ctx) {
  * Null when there is nowhere to keep notes.
  */
 export async function notesSection(ctx) {
-  const { folderUrl, notes } = await listNotes(ctx)
   if (!ctx.rootFolderUrl) return null
-
-  const lines = [
-    "## Your notes",
-    "",
-    `You keep notes in the user's "${NOTES_FOLDER_NAME}" folder${folderUrl ? ` (${folderUrl})` : ""}, which they can read and edit. They carry what earlier sessions worked out.`,
-  ]
-  if (!notes.length) {
-    lines.push("", "You have none yet.")
-  } else {
-    lines.push("", "What you know so far:")
-    for (const note of notes.slice(0, INDEX_LIMIT)) {
-      lines.push(`- ${note.file.replace(/\.md$/i, "")} — ${note.title}${note.summary ? `: ${note.summary}` : ""}`)
-    }
-    if (notes.length > INDEX_LIMIT) lines.push(`- …and ${notes.length - INDEX_LIMIT} more; note_read with no name lists them all.`)
-    lines.push("", "Before you start, note_read any that bear on the task.")
-  }
-  lines.push(
-    "When you work out something non-obvious that will matter again — and especially when you got it wrong first — note_write it before you finish. How to use a package's tools is the exception: that goes in the package's usage guide (guide_write), not a note."
-  )
-  return lines.join("\n")
+  const url = await notesFolder(ctx)
+  return url ? `Agent Library: ${url}. Search this folder for relevant material.` : null
 }
 
 function findNote(notes, name) {

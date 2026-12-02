@@ -20,8 +20,11 @@
  *   ui/standing.js         where the session stands in its workflow
  *   ui/waiting.js          what workflow steps wait on a person for
  *   ui/transcript.js       the conversation, with ui/views.js inline
+ *   ui/scroll.js           keeping the reading place while it changes
  */
 
+import { fileSessionArtifacts } from "../session/folders.js"
+import { notesFolder } from "../knowledge/notes.js"
 import { handleStore } from "../kernel/store.js"
 import { decide, answerQuestion } from "../kernel/loop.js"
 import { accountContext, follow, askFor, followWorkFor, stopFor, takeOverFor, letGo } from "../runners/page.js"
@@ -36,6 +39,7 @@ import { watchWaiting, renderWaiting, renderWaitingItem } from "./waiting.js"
 import { watchStanding, renderStandingLine } from "./standing.js"
 import { markCitations } from "./citations.js"
 import { renderTranscript } from "./transcript.js"
+import { forgetScroll, scrollKeeperFor } from "./scroll.js"
 import { createGuidesButton } from "./guides.js"
 import { createInlineViews } from "./views.js"
 import { watchInstalls } from "./install.js"
@@ -214,6 +218,27 @@ export function AgentTool(handle, element, options = {}) {
   const guides = createGuidesButton({ repo, rootFolderUrl: accountContext().rootFolderUrl, openDoc })
   guides.refresh()
   const header = sessionHeader(guides)
+  const rootFolderUrl = accountContext().rootFolderUrl
+  if (repo && rootFolderUrl && !handle.doc()?.scope && !handle.doc()?.workflow?.planUrl) {
+    for (const [label, resolve] of [
+      ["Session folder", () => fileSessionArtifacts(repo, store, rootFolderUrl)],
+      ["Agent Library", () => notesFolder({ repo, rootFolderUrl }, { create: true })],
+    ]) {
+      const button = el("button", "agent-folder-link", label)
+      button.addEventListener("click", async () => {
+        button.disabled = true
+        try {
+          const url = await resolve()
+          if (url) openDoc(url)
+        } catch (error) {
+          button.title = String(error?.message ?? error)
+        } finally {
+          button.disabled = false
+        }
+      })
+      header.element.insertBefore(button, header.model)
+    }
+  }
   const standingLine = el("div", "agent-standing")
   standingLine.hidden = true
   const strip = el("div", "agent-waiting")
@@ -232,7 +257,11 @@ export function AgentTool(handle, element, options = {}) {
     place: () => standing?.current() ?? null,
     contextFor,
     openDoc,
-    onSent: () => ask(),
+    // What you just sent is where you look next, wherever you were reading.
+    onSent: () => {
+      scrollKeeperFor(transcript).follow()
+      ask()
+    },
     // Who stopped it goes on the notice's turn; then its task on this
     // person's queue is stopped, which only makes it quicker.
     onStop: async () => {
@@ -251,7 +280,7 @@ export function AgentTool(handle, element, options = {}) {
   // A person's own mount goes through the same loader as the agent's, with a
   // context of its own — it needs a repo and a page, nothing of the runner's.
   const views = createInlineViews({
-    getMount,
+    getMount: (id) => getMount(id, handle.url),
     parkMount,
     mountForPerson: (input) => mountForPerson(input, { repo, element: root }),
     openDoc,
@@ -358,7 +387,7 @@ export function AgentTool(handle, element, options = {}) {
       // of the conversation as a permission is.
       inline: () =>
         [
-          ...v.inline.session.map((item) => renderWaitingItem({ ...item, handle }, { showStep: false })),
+          ...v.inline.session.map((item) => renderWaitingItem({ ...item, handle, repo }, { showStep: false })),
           ...v.inline.workflows.map((item) => renderWaitingItem(item, { showStep: false, onOpen: openDoc, holder: root })),
         ].map((card) => {
           card.classList.add("agent-inline-waiting")
@@ -415,6 +444,7 @@ export function AgentTool(handle, element, options = {}) {
     settings.destroy()
     views.dispose()
     composer.dispose()
+    forgetScroll(transcript)
     workspace?.dispose()
     names.dispose()
     installs.dispose()

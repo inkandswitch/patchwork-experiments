@@ -92,12 +92,22 @@ export function Viewer3D(props: {
 		let mesh: THREE.Mesh | null = null
 		let partMaterials: THREE.MeshStandardMaterial[] = []
 
+		// Drawn whenever what is shown changes, not only by the frame loop: a
+		// background tab runs no animation frames, so a view rendering there (an
+		// agent's mount, a workflow step on a page nobody is looking at) kept
+		// the first frame — the grid, no part — however many renders finished.
+		function draw() {
+			controls.update()
+			renderer.render(scene, camera)
+		}
+
 		function resize() {
 			const w = container.clientWidth || 1
 			const h = container.clientHeight || 1
 			camera.aspect = w / h
 			camera.updateProjectionMatrix()
 			renderer.setSize(w, h, false)
+			draw()
 		}
 		resize()
 		const resizeObserver = new ResizeObserver(resize)
@@ -105,8 +115,7 @@ export function Viewer3D(props: {
 
 		let frameId = 0
 		function tick() {
-			controls.update()
-			renderer.render(scene, camera)
+			draw()
 			frameId = requestAnimationFrame(tick)
 		}
 		tick()
@@ -171,10 +180,10 @@ export function Viewer3D(props: {
 			const selected = props.selected ?? null
 			const lit = props.lit
 			clearHighlights()
-			if (!model || !map) return
+			if (!model || !map) return draw()
 			const soft = new Set([...(lit ?? [])].filter(r => r !== selected))
 			if (soft.size) highlight(trianglesOf(model, map, soft), false)
-			if (selected == null) return
+			if (selected == null) return draw()
 			// the clicked piece strongest, the part's other pieces softly
 			const p = piece()
 			const clicked = p && p.record === selected && p.model === model ? p.positions : null
@@ -182,6 +191,7 @@ export function Viewer3D(props: {
 				highlight(trianglesOf(model, map, new Set([selected])), false)
 				highlight(clicked, true)
 			} else highlight(trianglesOf(model, map, new Set([selected])), true)
+			draw()
 		})
 
 		let pressed: {x: number; y: number} | null = null
@@ -257,6 +267,7 @@ export function Viewer3D(props: {
 			geometry.computeBoundingSphere()
 			const r = geometry.boundingSphere?.radius ?? 0
 			if (wasEmpty || needsReframe(framedRadius, r)) frameCamera(geometry)
+			draw()
 		})
 
 		onCleanup(() => {

@@ -22,13 +22,13 @@ async function account() {
 const NOTE = "# Automerge counters\nPlain numbers lose concurrent increments; use Counter.\n\nMeasured: two += 1 merged to 1.\n"
 
 describe("note_write", () => {
-  it("makes the notes folder in the user's root on first use, with a README saying what it is", async () => {
+  it("creates a workspace library on first use and leaves sidebar pinning to the user", async () => {
     const { repo, root, ctx } = await account()
     await noteWrite.execute({ name: "Automerge counters", content: NOTE }, ctx())
 
-    const entry = root.doc().docs.find((d) => d.name === NOTES_FOLDER_NAME)
-    expect(entry?.type).toBe("folder")
-    const folder = (await repo.find(entry.url)).doc()
+    expect(root.doc().docs.map((d) => d.name)).toEqual(["Recipes"])
+    const folder = (await repo.find(root.doc().agentLibraryUrl)).doc()
+    expect(folder.title).toBe(NOTES_FOLDER_NAME)
     expect(folder.docs.map((d) => d.name).sort()).toEqual(["README.md", "automerge-counters.md"])
   })
 
@@ -36,13 +36,18 @@ describe("note_write", () => {
     const { root, ctx } = await account()
     await noteWrite.execute({ name: "one", content: "# One\nfirst" }, ctx())
     await noteWrite.execute({ name: "two", content: "# Two\nsecond" }, ctx()) // a fresh ctx: nothing memoized
-    expect(root.doc().docs.filter((d) => d.name === NOTES_FOLDER_NAME)).toHaveLength(1)
+    expect(await notesFolder(ctx())).toBe(root.doc().agentLibraryUrl)
+    expect(await noteRead.execute({}, ctx())).toMatch(/one[\s\S]*two/)
   })
 
   it("finds the folder after the user renames it", async () => {
     const { root, ctx } = await account()
     await noteWrite.execute({ name: "one", content: "# One\nfirst" }, ctx())
-    root.change((d) => { d.docs.find((e) => e.name === NOTES_FOLDER_NAME).name = "What the robot knows" })
+    // A pre-existing user-pinned folder with a different name and no workspace pointer.
+    root.change((d) => {
+      d.docs.push({ name: "What the robot knows", type: "folder", url: d.agentLibraryUrl })
+      delete d.agentLibraryUrl
+    })
     await noteWrite.execute({ name: "two", content: "# Two\nsecond" }, ctx())
     expect(root.doc().docs).toHaveLength(2) // Recipes and the renamed folder, no new one
     expect(await noteRead.execute({}, ctx())).toMatch(/one[\s\S]*two/)
@@ -179,7 +184,7 @@ describe("note_edit", () => {
     const { repo, root, ctx } = await account()
     const live = { ...ctx(), splice } // the runner gives its tools splice, which is what makes a write a diff
     await noteWrite.execute({ name: "counters", content: BASE }, live)
-    const folder = (await repo.find(root.doc().docs.find((d) => d.name === NOTES_FOLDER_NAME).url)).doc()
+    const folder = (await repo.find(root.doc().agentLibraryUrl)).doc()
     const handle = await repo.find(folder.docs.find((d) => d.name === "counters.md").url)
     const before = handle.heads()
     await noteEdit.execute({ name: "counters", append: "## Fix\nUse Counter." }, live)
@@ -211,19 +216,17 @@ describe("note_read and note_delete", () => {
 })
 
 describe("the prompt", () => {
-  it("lists every note with its first line, and says to read and write them", async () => {
+  it("offers the library URL without replaying its contents", async () => {
     const { ctx } = await account()
     await noteWrite.execute({ name: "automerge counters", content: NOTE }, ctx())
     const section = await notesSection(ctx())
-    expect(section).toContain("- automerge-counters — Automerge counters: Plain numbers lose concurrent increments; use Counter.")
-    expect(section).toMatch(/note_read any that bear on the task/)
-    expect(section).toMatch(/note_write it/)
-    expect(section).not.toContain("README")
+    expect(section).toContain(await notesFolder(ctx()))
+    expect(section).not.toContain("automerge-counters")
   })
 
-  it("says there are none yet, without creating anything", async () => {
+  it("omits an empty library without creating it", async () => {
     const { root, ctx } = await account()
-    expect(await notesSection(ctx())).toMatch(/none yet/)
+    expect(await notesSection(ctx())).toBeNull()
     expect(root.doc().docs).toHaveLength(1)
   })
 
@@ -241,8 +244,8 @@ describe("the prompt", () => {
     const provider = makeMock([[{ type: "text", delta: "hello" }]])
     const toolset = { tools: [], schemas: [], get: () => null }
     await run({ store: memoryStore(doc), provider, toolset, ctx: ctx(), sections: [notesSection], canRun: () => true, flushMs: 0, system: "BASE" })
-    expect(provider.requests[0].system).toMatch(/^BASE\n\n## Your notes/)
-    expect(provider.requests[0].system).toContain("automerge-counters")
+    expect(provider.requests[0].system).toMatch(/^BASE\n\nAgent Library:/)
+    expect(provider.requests[0].system).toContain(await notesFolder(ctx()))
   })
 })
 

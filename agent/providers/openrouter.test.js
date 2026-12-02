@@ -26,6 +26,21 @@ const collect = async (iterable) => {
 }
 
 describe("toOpenAIMessages", () => {
+  it("keeps parallel results consecutive when the first contains media", () => {
+    const out = toOpenAIMessages("", [
+      { role: "assistant", content: [
+        { type: "call", id: "first", name: "screenshot" },
+        { type: "call", id: "second", name: "read" },
+      ] },
+      { role: "tool", content: [
+        { type: "result", callId: "first", output: "screenshot", image: "data:image/png;base64,AA" },
+        { type: "result", callId: "second", output: "text" },
+      ] },
+    ])
+    expect(out.map((message) => message.role)).toEqual(["assistant", "tool", "tool", "user"])
+    expect(out[3].content[0].text).toContain("first")
+  })
+
   it("keeps a turn's text parts apart, so a URL never runs into the words after it", () => {
     const note = "[Workspace when this message was sent]\nFocused: \"board\" — automerge:xaDNcJdLK5n9ia6BqPQebwR4xnU"
     const [user] = toOpenAIMessages(null, [{ role: "user", content: [{ type: "text", text: note }, { type: "text", text: "okay, the board" }] }])
@@ -251,13 +266,20 @@ describe("decodeStream", () => {
     expect(events).toContainEqual({ type: "text", delta: "ok" })
   })
 
+  it.each([[{}, null], [{ cached_tokens: 0 }, 0]])("preserves an omitted or zero cache count", async (details, expected) => {
+    const usage = { prompt_tokens: 100, prompt_tokens_details: details, completion_tokens: 2 }
+    const wire = frame({ content: "ok" }, "stop") + `data: ${JSON.stringify({ choices: [], usage })}\n\n`
+    const events = await collect(decodeStream(chunked(wire)))
+    expect(events.find(e => e.type === "usage").cached).toBe(expected)
+  })
+
   it("reports usage when the provider sends it", async () => {
     const wire =
       frame({ content: "hi" }, "stop") +
-      `data: ${JSON.stringify({ choices: [{ delta: {} }], usage: { prompt_tokens: 10, completion_tokens: 3, cost: 0.0123 } })}\n\n`
+      `data: ${JSON.stringify({ choices: [{ delta: {} }], usage: { prompt_tokens: 10, prompt_tokens_details: { cached_tokens: 4, cache_write_tokens: 2 }, completion_tokens: 3, completion_tokens_details: { reasoning_tokens: 1 }, cost: 0.0123 } })}\n\n`
     const usage = (await collect(decodeStream(chunked(wire)))).find((e) => e.type === "usage")
     // The cost is what OpenRouter charged, in dollars, reported on every response.
-    expect(usage).toMatchObject({ in: 10, out: 3, cost: 0.0123 })
+    expect(usage).toMatchObject({ in: 10, cached: 4, cacheWrite: 2, out: 3, reasoning: 1, cost: 0.0123 })
   })
 
   it("always ends with exactly one stop event", async () => {
@@ -366,6 +388,7 @@ describe("a model that cannot read images", () => {
           {
             id: "xiaomi/mimo",
             name: "MiMo",
+            pricing: { input_cache_read: "0", input_cache_write: "0.000003" },
             default_parameters: { temperature: 1, top_p: 0.95, frequency_penalty: 0, top_k: null },
             supported_parameters: ["temperature", "top_p", "repetition_penalty", "tools", "reasoning"],
             top_provider: { max_completion_tokens: 131072 },
@@ -379,12 +402,16 @@ describe("a model that cannot read images", () => {
     expect(mimo.defaults).toEqual({ temperature: 1, top_p: 0.95, frequency_penalty: 0 }) // nulls are "no opinion"
     expect(mimo.supports).toContain("repetition_penalty")
     expect(mimo.maxOutput).toBe(131072)
+    expect(mimo.cacheReadPerM).toBe(0)
+    expect(mimo.cacheWritePerM).toBe(3)
     expect(describeDefaults(mimo)).toBe("temperature 1 · top_p 0.95 · frequency_penalty 0")
 
     const terse = list.find((m) => m.id === "terse/one")
     expect(terse.defaults).toEqual({})
     expect(terse.supports).toBeNull()
     expect(terse.maxOutput).toBeNull()
+    expect(terse.cacheReadPerM).toBeNull()
+    expect(terse.cacheWritePerM).toBeNull()
     expect(describeDefaults(terse)).toBe("")
   })
 })

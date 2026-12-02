@@ -50,6 +50,7 @@ export const plugins = [
     type: "patchwork:datatype",
     id: "ink-scene",
     name: "Ink Studio scene",
+    description: "An Ink Studio scene: shapes sculpted with signed distance functions and drawn as pixel-art Gaussian splats.",
     icon: "Sparkles",
     async load() {
       return (await import("./datatype.js")).default;

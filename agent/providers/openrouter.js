@@ -10,6 +10,13 @@
  * The translation boundary lives here and nowhere else. Session documents never
  * contain an OpenAI-shaped message; `toOpenAIMessages` builds them on the way
  * out and `decodeStream` turns the wire format back into neutral events.
+ *
+ * A reasoning model's `reasoning_details` — its thinking, signed or encrypted
+ * by its lab — are kept on the turn (`carry`) and sent back with it, exactly
+ * as they came, to the same model. Without them every request starts the
+ * model's thinking afresh: a session that thinks rather than writes decides
+ * the same things again each turn, since nothing it decided is in what it is
+ * sent.
  */
 
 import { Interruption } from "../net/network.js"
@@ -82,7 +89,25 @@ export function effortsOf(reasoning) {
  */
 export const PARTS = "\n\n"
 
-export function toOpenAIMessages(system, messages, { dropImages = false } = {}) {
+/**
+ * The reasoning a turn's carry gives back to `model`, or null. Only to the
+ * model that thought it — a signature is its lab's, and another model's
+ * thinking is not this one's — and only while the carry still describes the
+ * turn: the same text, the same calls in the same order. The harness can
+ * drop what a reply said (a repeating model's calls, a call cut off
+ * mid-arguments), and reasoning that led to calls the transcript no longer
+ * holds would tell the model it did what it did not.
+ */
+export function replayedReasoning(carry, model, texts, calls) {
+  if (!carry || !Array.isArray(carry.details) || !carry.details.length) return null
+  if (!model || carry.model !== model) return null
+  if ((carry.said ?? "") !== texts.join("")) return null
+  const ids = Array.isArray(carry.calls) ? carry.calls : []
+  if (ids.length !== calls.length || !ids.every((callId, i) => callId === calls[i].id)) return null
+  return carry.details
+}
+
+export function toOpenAIMessages(system, messages, { dropImages = false, model = null, replay = true } = {}) {
   const out = []
   if (system) out.push({ role: "system", content: system })
 
@@ -110,6 +135,8 @@ export function toOpenAIMessages(system, messages, { dropImages = false } = {}) 
           function: { name: c.name, arguments: JSON.stringify(c.input ?? {}) },
         }))
       }
+      const reasoning = replay && msg.carry?.provider === id ? replayedReasoning(msg.carry.data, model, text, calls) : null
+      if (reasoning) assistant.reasoning_details = reasoning
       // An assistant message with neither text nor calls is not useful to send.
       if (assistant.content || assistant.tool_calls) out.push(assistant)
     } else if ((images.length || files.length) && msg.role !== "system") {
@@ -133,6 +160,10 @@ export function toOpenAIMessages(system, messages, { dropImages = false } = {}) 
         content: typeof r.output === "string" ? r.output : JSON.stringify(r.output),
       })
 
+    }
+
+    // Keep every tool result in this batch adjacent to the assistant call.
+    for (const r of results) {
       // A tool message may only carry text, so a screenshot follows as its own
       // user message. This is the standard workaround and every vision model
       // reads it the same way — and a model that is not one rejects the whole
@@ -140,13 +171,13 @@ export function toOpenAIMessages(system, messages, { dropImages = false } = {}) 
       // A file a tool handed over (a PDF) follows as its own user message, as
       // an image does: a tool message carries text only.
       if (r.file?.data) {
-        out.push({ role: "user", content: [{ type: "text", text: "File from the tool call above:" }, fileContent(r.file)] })
+        out.push({ role: "user", content: [{ type: "text", text: results.length === 1 ? "File from the tool call above:" : `File from tool call ${r.callId}:` }, fileContent(r.file)] })
       }
       if (r.image && !dropImages) {
         out.push({
           role: "user",
           content: [
-            { type: "text", text: "Image from the tool call above:" },
+            { type: "text", text: results.length === 1 ? "Image from the tool call above:" : `Image from tool call ${r.callId}:` },
             { type: "image_url", image_url: { url: r.image } },
           ],
         })
@@ -195,21 +226,19 @@ const KNOBS = [
  * anything: { supports: [param names] | null, maxOutput: number | null,
  * efforts: [levels] }.
  */
-export function buildBody({ system, messages, tools, model, params = {}, dropImages = false, capabilities = null, cacheKey = null }) {
+export function buildBody({ system, messages, tools, model, params = {}, dropImages = false, capabilities = null, cacheKey = null, replay = true }) {
   const body = {
     model,
-    messages: toOpenAIMessages(system, messages, { dropImages }),
+    messages: toOpenAIMessages(system, messages, { dropImages, model, replay }),
     stream: true,
   }
 
   // Prompt caching. Every request re-sends the whole conversation, and in a
   // long session that is nearly all of the bill: one measured session spent
   // 1.2M input tokens against 19k output. Claude caches only when asked; the
-  // top-level field lets the cache point advance with the conversation, so
-  // each turn pays a tenth of the price for everything the last turn sent.
-  // Other providers cache on their own. `session_id` keeps a session on one
-  // provider so its cache is there to hit — and is a hash, not the session's
-  // URL, which would hand OpenRouter a key to the document.
+  // top-level field lets the cache point advance with the conversation.
+  // session_id requests sticky routing. Cache hits and prices depend on the
+  // upstream. The session key is hashed to keep the document URL private.
   if (params.cache !== false && isClaude(model)) body.cache_control = { type: "ephemeral" }
   if (cacheKey) body.session_id = cacheKey
   const t = toOpenAITools(tools)
@@ -264,8 +293,10 @@ export function buildBody({ system, messages, tools, model, params = {}, dropIma
  * accumulated here and emitted as whole `call` events at the end of the
  * stream, so the loop never sees a half-parsed call.
  */
-export async function* decodeStream(chunks) {
+export async function* decodeStream(chunks, { model = null } = {}) {
   const calls = new Map() // index -> { id, name, args }
+  const details = []
+  let said = ""
   let stopReason = "end"
   let finished = false
   let usage = null
@@ -286,7 +317,12 @@ export async function* decodeStream(chunks) {
     const delta = choice.delta ?? {}
 
     if (typeof delta.content === "string" && delta.content) {
+      said += delta.content
       yield { type: "text", delta: delta.content }
+    }
+
+    if (Array.isArray(delta.reasoning_details)) {
+      for (const piece of delta.reasoning_details) mergeDetail(details, piece)
     }
 
     // OpenRouter surfaces reasoning models' thinking on a side channel.
@@ -316,6 +352,7 @@ export async function* decodeStream(chunks) {
   // calls' arguments may be half-written. The loop discards it and asks again.
   if (!finished && !seen.done) throw new Interruption("The reply from OpenRouter ended before it was finished")
 
+  const callIds = []
   for (const [, acc] of [...calls.entries()].sort((a, b) => a[0] - b[0])) {
     let input = {}
     let parseError = null
@@ -324,9 +361,11 @@ export async function* decodeStream(chunks) {
     } catch (err) {
       parseError = String(err?.message ?? err)
     }
+    const callId = acc.id ?? `call_${acc.name}_${Math.random().toString(36).slice(2, 8)}`
+    callIds.push(callId)
     yield {
       type: "call",
-      id: acc.id ?? `call_${acc.name}_${Math.random().toString(36).slice(2, 8)}`,
+      id: callId,
       name: acc.name,
       input,
       parseError,
@@ -337,12 +376,20 @@ export async function* decodeStream(chunks) {
     stopReason = "tool_use"
   }
 
+  // Kept only from a reply that ended on its own: one cut off by the output
+  // limit ends mid-thought, and its last block has no signature to send back.
+  if (details.length && finished && stopReason !== "length" && model) {
+    yield { type: "carry", data: { model, details, said, calls: callIds } }
+  }
+
   if (usage) {
     yield {
       type: "usage",
       in: usage.prompt_tokens ?? 0,
       out: usage.completion_tokens ?? 0,
-      cached: usage.prompt_tokens_details?.cached_tokens ?? 0,
+      cached: usage.prompt_tokens_details?.cached_tokens ?? null,
+      cacheWrite: usage.prompt_tokens_details?.cache_write_tokens ?? 0,
+      reasoning: usage.completion_tokens_details?.reasoning_tokens ?? 0,
       // What the request actually cost, in dollars (OpenRouter credits),
       // reported on every response; null when an upstream leaves it out.
       cost: typeof usage.cost === "number" ? usage.cost : null,
@@ -350,6 +397,34 @@ export async function* decodeStream(chunks) {
   }
 
   yield { type: "stop", reason: stopReason }
+}
+
+/**
+ * Fold one streamed piece of `reasoning_details` into the list. A block
+ * arrives in pieces under one `index`: its text (or summary, or encrypted
+ * data) a little at a time, its signature at the end. Pieces with no index
+ * extend the last block of their type until it is signed. Every field is
+ * kept as it came, since the lab checks what is sent back against what it
+ * sent.
+ */
+export function mergeDetail(details, piece) {
+  if (!piece || typeof piece !== "object" || typeof piece.type !== "string") return
+  const at =
+    typeof piece.index === "number"
+      ? details.findIndex((d) => d.index === piece.index && d.type === piece.type)
+      : details.length && details.at(-1).type === piece.type && !details.at(-1).signature
+        ? details.length - 1
+        : -1
+  if (at < 0) {
+    details.push({ ...piece })
+    return
+  }
+  const into = details[at]
+  for (const [key, value] of Object.entries(piece)) {
+    if (value == null) continue
+    if (["text", "summary", "data"].includes(key) && typeof value === "string") into[key] = (into[key] ?? "") + value
+    else into[key] = value
+  }
 }
 
 /**
@@ -405,8 +480,12 @@ export async function* stream({
   // Whether to include screenshots. Starts from what the caller believes and
   // is turned off for good the moment the provider says otherwise.
   let withImages = params?.images !== false
+  // Whether to send kept reasoning back. Off for this request the moment a
+  // provider refuses it: thinking the transcript kept is worth having, never
+  // worth a failed turn.
+  let replay = true
   const render = () =>
-    JSON.stringify(buildBody({ system, messages, tools, model, params, capabilities, cacheKey, dropImages: !withImages }))
+    JSON.stringify(buildBody({ system, messages, tools, model, params, capabilities, cacheKey, dropImages: !withImages, replay }))
 
   let body = render()
   let lastError = null
@@ -444,7 +523,7 @@ export async function* stream({
 
     if (response.ok) {
       try {
-        yield* decodeStream(readBody(response, dog, "OpenRouter"))
+        yield* decodeStream(readBody(response, dog, "OpenRouter"), { model })
       } finally {
         dog.stop()
       }
@@ -464,6 +543,16 @@ export async function* stream({
     // Retry without them rather than failing. The catalogue says which models
     // take images, but it can be stale or unreachable, and this is the only
     // signal that is never wrong.
+    // Reasoning sent back that the upstream will not take — a signature it
+    // cannot check, after a model alias moved or a route changed lab — fails
+    // the whole request. Send the turns without it.
+    if (replay && body.includes('"reasoning_details"') && /signature|reasoning_details|thinking/i.test(detail)) {
+      replay = false
+      body = render()
+      onRetry?.({ attempt, delay: 0, reason: "the model refused its earlier reasoning; retrying without it" })
+      continue
+    }
+
     if (withImages && /image input|image support|support image/i.test(detail)) {
       withImages = false
       body = render()
@@ -500,6 +589,13 @@ export async function* stream({
   throw lastError ?? new Error("OpenRouter: exhausted retries")
 }
 
+/** Convert an optional catalogue price per token to dollars per million. */
+function perMillion(price) {
+  if (price == null || price === "") return null
+  const n = Number(price)
+  return Number.isFinite(n) && n >= 0 ? n * 1e6 : null
+}
+
 /**
  * Every model OpenRouter offers.
  *
@@ -520,8 +616,10 @@ export async function models({ key, fetchImpl = fetch } = {}) {
       context: model.context_length ?? null,
       // Prices come back as strings in dollars per token; per-million is the
       // unit people actually think in.
-      promptPerM: model.pricing?.prompt ? Number(model.pricing.prompt) * 1e6 : null,
-      completionPerM: model.pricing?.completion ? Number(model.pricing.completion) * 1e6 : null,
+      promptPerM: perMillion(model.pricing?.prompt),
+      completionPerM: perMillion(model.pricing?.completion),
+      cacheReadPerM: perMillion(model.pricing?.input_cache_read),
+      cacheWritePerM: perMillion(model.pricing?.input_cache_write),
       tools: (model.supported_parameters ?? []).includes("tools"),
       // Whether a screenshot can be sent at all. A model without this rejects
       // the WHOLE request with a 404, not just the image, so it is not an

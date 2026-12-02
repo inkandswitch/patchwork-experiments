@@ -19,16 +19,18 @@
 import { CALL, WHERE } from "../session/schema.js"
 import { STOP, stopOf, stoppedFromOutside } from "../session/status.js"
 import { askOf, covered, needsApproval, ownGrant } from "../session/grants.js"
-import { addUsage, costOf, dollars } from "../session/usage.js"
-import { resultsToKeepWhole, pinResult, rejectSentImages, toRequest, estimateTokens, DENIED_RESULT } from "../session/request.js"
+import { addUsage, compareRequestText, costOf, dollars } from "../session/usage.js"
+import { resultsToKeepWhole, pinResult, rejectSentImages, toRequest, estimateInput, compactionWindow, DENIED_RESULT } from "../session/request.js"
 import { makeTurn, textBlock, contextBlock, reasoningBlock, callBlock, resultBlock, summaryBlock, attachmentBlock, noticeBlock, carryOf } from "../session/blocks.js"
 import { unansweredCalls, callsAwaitingApproval, questionsAwaitingAnswer, runnableCalls, findCall, findResult, move, results as landed } from "../session/calls.js"
+import { maintainSessionFolder } from "../session/folders.js"
 import { recordArtifact } from "../session/made.js"
 import { markReconnecting, speak } from "../session/recovery.js"
 import { batchedAppender } from "./store.js"
 import { presentCall, runTool } from "./tool.js"
 import { withFileData } from "../documents/files.js"
 import { isInterruption } from "../net/network.js"
+import { discoveryContext, requestSchemas } from "./toolset.js"
 import { callNeeds } from "./placement.js"
 
 /**
@@ -150,7 +152,9 @@ export async function run(opts) {
       : null,
     // List prices, for estimating a request's cost when the provider does not
     // report one.
-    prices: modelInfo ? { promptPerM: modelInfo.promptPerM ?? null, completionPerM: modelInfo.completionPerM ?? null } : null,
+    contextWindow: modelInfo?.context ?? Infinity,
+    defaultEffort: modelInfo?.defaultEffort ?? null,
+    prices: modelInfo,
     repeatWindow: opts.repeatWindow ?? REPEAT_WINDOW,
     sessionUrl: opts.sessionUrl ?? null,
     afterCall: opts.afterCall ?? [],
@@ -189,8 +193,8 @@ export async function run(opts) {
       const ended = await opts.boundary()
       if (ended) return ended
     }
-    const spent = spentBudget(store.doc())
-    if (spent) return stopForBudget(store, spent, emit)
+    const budgetStop = checkBudget(settings)
+    if (budgetStop) return budgetStop
 
     // ---- 1. Anything already pending decides what happens before we call out.
     //
@@ -205,9 +209,6 @@ export async function run(opts) {
     // person answers "yes, docs.python.org" and the other two go on waiting.
     releaseNowPermitted(settings)
 
-    const pending = callsAwaitingApproval(store.doc())
-    if (pending.length) return finish(store, OUTCOME.awaitingApproval, emit)
-
     const runnable = runnableCalls(store.doc())
     if (runnable.length) {
       const result = await executeCalls(settings)
@@ -215,9 +216,15 @@ export async function run(opts) {
       continue // results landed; go straight back to the model
     }
 
+    if (callsAwaitingApproval(store.doc()).length) return finish(store, OUTCOME.awaitingApproval, emit)
+
     // ---- 2. Compact first if the conversation has outgrown the window.
     try {
-      await maybeCompact(settings)
+      if (await maybeCompact(settings)) {
+        if (signal?.aborted || !stillOurs() || stopOf(store.doc())) return stopped()
+        const budgetStop = checkBudget(settings)
+        if (budgetStop) return budgetStop
+      }
     } catch (err) {
       if (signal?.aborted) return stopped()
       if (isInterruption(err)) return reconnect(store, err, emit)
@@ -281,15 +288,13 @@ export async function run(opts) {
           settings.capabilities?.maxOutput ?? Infinity,
           (settings.paramsOverride?.maxTokens ?? store.doc().config?.params?.maxTokens ?? 8192) * 2
         )
-        settings.paramsOverride = { ...(settings.paramsOverride ?? {}), maxTokens }
-        // A turn that was mostly thinking will only think longer with more
-        // room. Turn the thinking down as well, a step each time. Mostly, not
-        // wholly: a turn that thinks at length and then has its long write
-        // cut off would otherwise keep the same thinking and run out the same
-        // way every time.
-        if (mostlyThinking(turnById(store.doc(), assistant.turnId), assistant.broken)) {
+        const outputCap = provider.limits?.outputCap !== false
+        settings.paramsOverride = { ...settings.paramsOverride }
+        if (outputCap) settings.paramsOverride.maxTokens = maxTokens
+        if (!outputCap || mostlyThinking(turnById(store.doc(), assistant.turnId), assistant.broken)) {
           const current = settings.paramsOverride.reasoning ?? store.doc().config?.params?.reasoning ?? null
-          settings.paramsOverride.reasoning = quieterReasoning(current, settings.capabilities, maxTokens)
+          const quieter = quieterReasoning(current, { ...settings.capabilities, defaultEffort: settings.defaultEffort }, outputCap ? maxTokens : null)
+          if (quieter) settings.paramsOverride.reasoning = outputCap ? quieter : { ...current, ...quieter }
         }
         nudge(
           store,
@@ -297,8 +302,8 @@ export async function run(opts) {
             ? `(Your ${assistant.broken.map((c) => c.name).join(" and ")} call was cut off before its ` +
               "arguments finished, so it was not run.) Make the call again, and keep the arguments small — " +
               "several narrow calls are better than one that does not fit."
-            : "(Your previous message was cut off by the output limit before you finished.) " +
-              "Continue from where you stopped. Do not restate the plan — make the tool calls."
+            : "(Your previous message was cut off by the output limit before you finished, and its thinking is not kept.) " +
+              "Do not restate the plan — make the tool calls now: write what you had worked out into a document, in small steps."
         )
         continue
       }
@@ -306,9 +311,11 @@ export async function run(opts) {
       return fail(
         store,
         `Cut off by the model's output limit ${truncations} times. ` +
-          "It is spending its output budget on thinking before it acts. Raise `params.maxTokens` in this " +
-          "session's config, cap the thinking with `params.reasoning` (e.g. { effort: \"low\" } or " +
-          "{ max_tokens: 1024 }), or pick a model that reasons less.",
+          (provider.limits?.outputCap === false
+            ? "Try a lower reasoning effort or split the task into smaller steps."
+            : "It is spending its output budget on thinking before it acts. Raise `params.maxTokens` in this " +
+              "session's config, cap the thinking with `params.reasoning` (e.g. { effort: \"low\" } or " +
+              "{ max_tokens: 1024 }), or pick a model that reasons less."),
         OUTCOME.truncated,
         emit,
         "output limit"
@@ -382,11 +389,9 @@ export async function run(opts) {
       return finish(store, OUTCOME.awaitingAnswer, emit)
     }
 
-    const nowPending = callsAwaitingApproval(store.doc())
-    if (nowPending.length) return finish(store, OUTCOME.awaitingApproval, emit)
-
     const result = await executeCalls(settings)
     if (result) return result
+    if (callsAwaitingApproval(store.doc()).length) return finish(store, OUTCOME.awaitingApproval, emit)
   }
 
   return finish(store, OUTCOME.budgetExhausted, emit)
@@ -428,9 +433,10 @@ export const DEFAULT_COMPACT_AT = 80000
 const COMPACT_PROMPT = `Summarize the conversation above for your own future reference. You are about to lose the detail, so keep what you would need to carry on:
 
 - what the user asked for, in their terms
-- what you did, and what the results were
+- which requested outcomes were verified, how, and which are still missing
+- observed failures and useful native actions, including ones discovered but not yet tried
 - every document URL, tool name and decision that still matters, written out exactly
-- what is still outstanding
+- the next action toward the outstanding user goal. Preserve the scope of examples and label untested inferences
 
 Write it as notes to yourself, not as a message to the user. Be specific and complete rather than brief — this replaces the conversation.`
 
@@ -443,50 +449,63 @@ Write it as notes to yourself, not as a message to the user. Be specific and com
  * failing — a large request is better than no request.
  */
 async function maybeCompact(settings) {
-  const { store, provider, system, key, signal, emit, capabilities } = settings
+  const { store, provider, system, key, signal, emit, capabilities, stillOurs } = settings
   const doc = store.doc()
-  const threshold = doc.config?.compactAt ?? DEFAULT_COMPACT_AT
+  const model = doc.config?.model
+  const context = settings.contextWindow
+  const threshold = Math.min(doc.config?.compactAt ?? DEFAULT_COMPACT_AT, Math.floor(context * 0.75))
+  const built = toRequest(doc, { system })
+  const estimate = estimateInput({ ...built, tools: requestSchemas(settings.toolset, doc) })
+  const last = settings.inputUsage
+  const overhead = last && last.model === model ? Math.max(0, last.actual - last.estimated) : 0
+  if (estimate + overhead < threshold) return false
 
-  if (estimateTokens(doc, system) < threshold) return false
+  const window = compactionWindow(doc.turns ?? [], 6)
+  if (!window || settings.lastCompaction === window.upTo.id) return false
+  const { upTo } = window
+  settings.lastCompaction = upTo.id
+  emit({ type: "compacting", upToTurnId: upTo.id })
 
-  const turns = doc.turns ?? []
-  // Keep the most recent exchanges intact; they are what the next turn is
-  // actually about. Summarize everything before them.
-  const keep = 6
-  if (turns.length <= keep + 1) return false
-  const upTo = turns[turns.length - keep - 1]
-
-  emit({ type: "compacting", turns: turns.length - keep })
-
-  const window = { ...doc, turns: turns.slice(0, turns.length - keep) }
-  const request = toRequest(window, { system })
+  const request = toRequest({ ...doc, turns: window.turns }, { system })
+  request.messages = await withFileData(request.messages, settings.ctx?.repo)
   request.messages.push({ role: "user", content: [{ type: "text", text: COMPACT_PROMPT }] })
 
+  settings.previousText = null
   let text = ""
+  let stop = null
   try {
     for await (const event of provider.stream({
       ...request,
       tools: [],
-      model: doc.config?.model,
-      params: { ...(doc.config?.params ?? {}), maxTokens: 4000 },
+      model,
+      params: provider.limits?.outputCap === false
+        ? doc.config?.params ?? {}
+        : { ...doc.config?.params, maxTokens: Math.min(4000, capabilities?.maxOutput ?? Infinity) },
       capabilities: capabilities ?? null,
+      cacheKey: sessionKey(settings.sessionUrl),
       key,
       signal,
     })) {
+      if (event.type === "usage") recordUsage(settings, event)
       if (event.type === "text") text += event.delta
+      if (event.type === "stop") stop = event.reason
     }
   } catch (err) {
-    // No network is no network for the turn after it either: wait for it.
     if (isInterruption(err)) throw err
     emit({ type: "compact-failed", error: String(err?.message ?? err) })
-    return false
+    return true
   }
 
-  if (!text.trim()) return false
+  if (signal?.aborted || !stillOurs() || stopOf(store.doc())) return true
+  if (!text.trim() || (stop !== "end" && stop !== "stop")) {
+    emit({ type: "compact-failed", error: `Summary did not complete (${stop ?? "no stop reason"})` })
+    return true
+  }
 
   store.change((d) => {
     d.turns.push(makeTurn("user", [summaryBlock(text, upTo.id)]))
   })
+  settings.inputUsage = null
   emit({ type: "compacted", supersededUpTo: upTo.id, summaryChars: text.length })
   return true
 }
@@ -501,6 +520,15 @@ async function maybeCompact(settings) {
  * block — and text is appended through a batching appender so a long answer
  * is not one automerge change per token.
  */
+function recordUsage(settings, event, saveReceipt) {
+  const priced = { ...event, ...costOf(event, settings.prices) }
+  settings.store.change((doc) => {
+    addUsage(doc, priced)
+    saveReceipt?.(doc, priced)
+  })
+  settings.emit({ type: "usage", ...priced })
+}
+
 async function streamTurn(opts) {
   const { store, provider, toolset, signal, system, flushMs = 120, emit, stillOurs } = opts
 
@@ -509,9 +537,11 @@ async function streamTurn(opts) {
   const built = toRequest(store.doc(), { system })
   // Files the request refers to are loaded now, not kept in the session.
   built.messages = await withFileData(built.messages, opts.ctx?.repo ?? null)
+  let previousText = opts.previousText
+  opts.previousText = null
   const request = {
     ...built,
-    tools: toolset.schemas,
+    tools: requestSchemas(toolset, store.doc()),
     model: store.doc().config?.model,
     params: { ...(store.doc().config?.params ?? {}), ...(opts.paramsOverride ?? {}) },
     capabilities: opts.capabilities ?? null,
@@ -519,6 +549,7 @@ async function streamTurn(opts) {
     key: opts.key ?? null,
     signal,
     onRetry: (info) => {
+      previousText = null
       // The provider refused the images this request carried. Mark them, so the
       // next request leaves them out instead of failing first, every turn.
       if (info?.imagesRejected) store.change((d) => rejectSentImages(d))
@@ -655,9 +686,18 @@ async function streamTurn(opts) {
       } else if (event.type === "carry") {
         carry = event.data ?? null
       } else if (event.type === "usage") {
-        const priced = { ...event, ...costOf(event, opts.prices) }
-        store.change((d) => addUsage(d, priced))
-        emit({ type: "usage", ...priced })
+        const { parts, counts } = compareRequestText(request.messages, previousText)
+        opts.previousText = parts
+        recordUsage(opts, event, (doc, priced) => {
+          const t = ours(reply(doc))
+          if (!t) return
+          t.usage = { in: event.in ?? 0, out: event.out ?? 0, cached: event.cached ?? null, text: counts, tools: request.tools.length }
+          if (Number.isFinite(priced.cost)) {
+            t.usage.cost = priced.cost
+            t.usage.costEstimated = priced.estimated
+          }
+        })
+        if (event.in > 0) opts.inputUsage = { model: request.model, actual: event.in, estimated: estimateInput(request) }
       } else if (event.type === "stop") {
         stopReason = event.reason
       }
@@ -750,7 +790,7 @@ async function streamTurn(opts) {
         t.blocks.push(
           callBlock(call.name, call.input, {
             id: call.id,
-            where: tool?.where ?? WHERE.worker,
+            where: callNeeds(call, tool, d.tools?.where),
             status,
             ask: status === CALL.pending ? ask : null,
             shown: presentCall(tool, call.input, opts.subject ?? null),
@@ -800,7 +840,7 @@ async function executeCalls(opts) {
     if (!stillOurs()) return { outcome: OUTCOME.aborted, reason: NOT_OURS }
 
     const tool = toolset.get(call.tool)
-    const where = callNeeds(call, tool)
+    const where = callNeeds(call, tool, store.doc().tools?.where)
 
     // A call this run cannot execute parks the session rather than failing
     // it: a call that needs a page waits for one (runners/page.js), it does
@@ -836,7 +876,7 @@ async function executeCalls(opts) {
     // added for this call alone, so no other tool ever holds it.
     // `hasTool`: which tools this session has, so a result can point to one
     // that is here (web_fetch to web_capture) and never to one that is not.
-    const outcome = await runTool(tool, call.input, { ...ctx, ...privileged(tool), signal, events, recall: storeRecall(store), hasTool: (id) => !!toolset.get(id) })
+    const outcome = await runTool(tool, call.input, { ...ctx, ...privileged(tool), signal, events, recall: storeRecall(store), hasTool: (id) => !!toolset.get(id), ...discoveryContext(toolset, tool) })
 
     // The network went away under it. A tool says so only when its call had
     // no effect (net/network.js), so the call goes back to waiting to run, exactly
@@ -898,8 +938,9 @@ async function executeCalls(opts) {
           d.turns.push(turn)
         }
       }
-      for (const ref of made) recordArtifact(d, ref)
+      for (const ref of made) recordArtifact(d, ref, { file: !!ctx.rootFolderUrl })
     })
+    if (made.length && ctx.rootFolderUrl && stillOurs()) await maintainSessionFolder(ctx.repo, store, ctx.rootFolderUrl)
   }
   return null
 }
@@ -1041,8 +1082,22 @@ export function quieterReasoning(current, capabilities, maxTokens) {
     const lower = allowed.find((e) => EFFORTS.indexOf(e) > (from < 0 ? 1 : from))
     if (lower) return { effort: lower }
   }
+  if (maxTokens == null) return null
   const cap = current?.max_tokens ? Math.floor(current.max_tokens / 2) : Math.floor(maxTokens / 4)
   return { max_tokens: Math.max(512, cap) }
+}
+
+function checkBudget({ store, provider, emit }) {
+  const doc = store.doc()
+  if (provider.limits?.sessionTokens != null) {
+    const configured = doc.config?.tokenBudget
+    const limit = Number.isFinite(configured) && configured >= 0 ? configured : provider.limits.sessionTokens
+    const spent = (doc.usage?.in ?? 0) + (doc.usage?.out ?? 0)
+    if (spent < limit) return null
+    return stopForBudget(store, { spent, limit, unit: "tokens" }, emit)
+  }
+  const spent = spentBudget(doc)
+  return spent ? stopForBudget(store, spent, emit) : null
 }
 
 /**
@@ -1063,12 +1118,17 @@ export function spentBudget(doc) {
  * (session/status.js stopOf). No runner picks the session up again until
  * someone speaks to it.
  */
-function stopForBudget(store, { spent, limit }, emit) {
+function stopForBudget(store, budget, emit) {
+  const { spent, limit, unit } = budget
+  const tokens = unit === "tokens"
+  const text = tokens
+    ? `Paused at this session’s ${limit.toLocaleString("en")}-token budget after using ${spent.toLocaleString("en")} input and output tokens.`
+    : `Stopped: this session has spent its ${dollars(limit)} budget (${dollars(spent)}). It carries on only if it is given more.`
   store.change((d) => {
-    d.turns.push(makeTurn("assistant", [noticeBlock(STOP.budget, `Stopped: this session has spent its ${dollars(limit)} budget (${dollars(spent)}). It carries on only if it is given more.`, { spent, limit })]))
+    d.turns.push(makeTurn("assistant", [noticeBlock(STOP.budget, text, budget)]))
     if (d.reconnecting != null) d.reconnecting = null
   })
-  return finish(store, OUTCOME.budgetExhausted, emit, "budget")
+  return finish(store, OUTCOME.budgetExhausted, emit, tokens ? "token-budget" : "budget")
 }
 
 function finish(store, outcome, emit, reason = null) {
@@ -1174,7 +1234,7 @@ export function say(store, text, author = null, context = null, attachments = []
       blocks.push(attachmentBlock(attachment))
       // A file kept from the computer or a paste is something this session
       // made: it is listed with the rest, so it can be found again.
-      if (attachment.kept) recordArtifact(d, { url: attachment.url, name: attachment.name, kind: "file" })
+      if (attachment.kept) recordArtifact(d, { url: attachment.url, name: attachment.name, kind: "file" }, { file: !!d.folderUrl })
     }
     // Speaking to a session that was stopped is deciding it should carry on:
     // a user turn after the stop is what ends it (session/status.js stopOf),

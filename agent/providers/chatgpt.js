@@ -40,6 +40,7 @@
  * limits move, and a refused request costs nothing.
  */
 
+import { DEFAULT_TOKEN_BUDGET } from "../session/usage.js"
 import { Interruption } from "../net/network.js"
 import { sseEvents, readBody, providerSays, watchdog, sleep, isRetryable, retryDelay, QUIET_MS } from "./http.js"
 
@@ -426,7 +427,7 @@ export async function* decodeStream(chunks) {
       type: "usage",
       in: usage.input_tokens ?? 0,
       out: usage.output_tokens ?? 0,
-      cached: usage.input_tokens_details?.cached_tokens ?? 0,
+      cached: usage.input_tokens_details?.cached_tokens ?? null,
       reasoning: usage.output_tokens_details?.reasoning_tokens ?? 0,
       // Paid for by the plan: there is no price per request to report.
       cost: null,
@@ -688,6 +689,7 @@ export default {
   id,
   name,
   signIn,
+  limits: { outputCap: false, sessionTokens: DEFAULT_TOKEN_BUDGET },
   stream,
   models,
   describeModel,

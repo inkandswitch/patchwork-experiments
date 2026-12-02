@@ -87,6 +87,23 @@ describe("a plain text turn", () => {
     expect(request.messages[0]).toEqual({ role: "user", content: [{ type: "text", text: "hello" }] })
   })
 
+  it("records usage and repeated tool text without sending the measurements to the model", async () => {
+    const store = session({ turns: [makeTurn("user", [textBlock("hello")])] })
+    const provider = makeMock([
+      [{ type: "call", id: "a", name: "doc_read", input: {} }, { type: "usage", in: 50, out: 5 }],
+      [{ type: "call", id: "b", name: "doc_read", input: {} }, { type: "usage", in: 80, out: 7, cached: 0 }],
+      [{ type: "text", delta: "done" }, { type: "usage", in: 90, out: 1, cached: 40 }],
+    ])
+    await run({ store, provider, toolset: fakeToolset([readTool(async () => "a tool result")]), runnerUrl: "a" })
+    const receipts = store.doc().turns.filter(t => t.role === "assistant").map(t => t.usage)
+    expect(receipts[0]).toMatchObject({ cached: null, text: { chars: 5 } })
+    expect(receipts[0].text.repeated).toBeUndefined()
+    expect(receipts[1]).toMatchObject({ cached: 0, text: { repeated: 5, repeatedResults: 0 } })
+    expect(receipts[2].text.repeatedResults).toBe("a tool result".length)
+    expect(store.doc().usage).toMatchObject({ in: 220, out: 13, cached: 40, cacheReports: 2 })
+    expect(JSON.stringify(provider.requests.at(-1).messages)).not.toContain("repeatedResults")
+  })
+
   it("creates no empty text block when the model only calls a tool", async () => {
     const store = session({ turns: [makeTurn("user", [textBlock("read it")])] })
     const provider = makeMock([
@@ -220,6 +237,23 @@ describe("tool calls", () => {
 })
 
 describe("approvals", () => {
+  it("runs a cleared sibling before waiting and sends the model both results after the decision", async () => {
+    const store = session()
+    const provider = makeMock([
+      [{ type: "call", id: "w", name: "doc_edit", input: {} }, { type: "call", id: "r", name: "doc_read", input: {} }],
+      [{ type: "text", delta: "done" }],
+    ])
+    const opts = { store, provider, toolset: fakeToolset([readTool(), writeTool()]), runnerUrl: "run", flushMs: 0 }
+    expect((await run(opts)).outcome).toBe(OUTCOME.awaitingApproval)
+    const results = () => transcript(store).filter((b) => b.type === "result").map((b) => b.callId)
+    expect(results()).toEqual(["r"])
+    expect(needsWork(store.doc())).toBe(false)
+    expect(provider.requests).toHaveLength(1)
+    decide(store, "w", "once")
+    expect((await run(opts)).outcome).toBe(OUTCOME.idle)
+    expect(results()).toEqual(["r", "w"])
+  })
+
   it("stops before running a write tool and records why", async () => {
     const store = session()
     let ran = 0

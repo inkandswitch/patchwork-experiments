@@ -13,8 +13,9 @@
 
 import { previewJson, truncate } from "../documents/format.js"
 import { ROOT_DESCRIPTION } from "./folders.js"
-import { isFile, isTreeEntry, treeEntries, treeNode } from "../documents/tree.js"
-import { contentText } from "../documents/values.js"
+import { isTreeEntry, treeEntries, treeNode } from "../documents/tree.js"
+import { decodeIfText, isBytes, textOf, valueAt } from "../documents/values.js"
+import { isSensitive } from "../session/grants.js"
 
 const DEFAULT_MAX_VISITS = 300
 
@@ -57,7 +58,7 @@ export async function walkTree(
   repo,
   rootUrl,
   visit,
-  { maxVisits = DEFAULT_MAX_VISITS, budgetMs = WALK_BUDGET_MS, now = () => Date.now() } = {}
+  { maxVisits = DEFAULT_MAX_VISITS, budgetMs = WALK_BUDGET_MS, now = () => Date.now(), canOpen = () => true } = {}
 ) {
   const seen = new Set([rootUrl])
   const queue = [{ url: rootUrl, node: null, path: "" }]
@@ -69,6 +70,7 @@ export async function walkTree(
     if (visits) await breathe()
     let node = place.node
     if (!node) {
+      if (!canOpen(url)) continue
       try {
         node = treeNode(await repo.find(url))
       } catch {
@@ -97,10 +99,11 @@ export async function walkTree(
 
 export const docSearch = {
   id: "doc_search",
+  upfront: true,
   present: { verb: "search docs", detail: (i) => (i.query ? `“${i.query}”` : null) },
   name: "Find documents",
   description:
-    "Search the user's documents by name. This is how you find something you were not handed — start here when the user refers to a document you do not have a URL for. Returns paths, types and URLs. It reads only folder listings, never the documents themselves, so it is cheap; it stops after a few seconds and says so.\n\nTo search inside files, name the folder they are in with `root` and pass `content: true`: it reads up to 50 files under that folder. It will not read your whole account.",
+    "Find documents by name or path. With an explicit root and content:true, also search file text and web snapshots. For native documents specify their type and the path to a text field. Results include a short excerpt and the field and offset for doc_read.",
   where: "worker",
   risk: "read",
   input_schema: {
@@ -112,8 +115,9 @@ export const docSearch = {
       },
       content: {
         type: "boolean",
-        description: "Also search inside files' text. Needs `root`: it reads the files under that folder (up to 50), and only files — never sessions, scenes or other documents.",
+        description: "Search text under the named root, up to 50 documents.",
       },
+      path: { type: "array", items: { anyOf: [{ type: "string" }, { type: "integer" }] }, description: "Text field in documents of the specified type, e.g. [\"description\"] or [\"rows\",0,\"title\"]." },
       type: { type: "string", description: "Only return documents of this datatype, e.g. 'folder'." },
       root: { type: "string", description: "Folder to search under. Defaults to the account root." },
       limit: { type: "number", description: "Default 30." },
@@ -121,82 +125,11 @@ export const docSearch = {
   },
 
   async execute(input, ctx) {
-    // Reading inside documents across a whole account loaded every one of them,
-    // sessions and scenes included, on the page's main thread — and froze it.
-    if (input.content && !input.root) {
-      throw new Error("Give `root`: a content search reads the files under one folder, not your whole account. Find the folder by name first.")
-    }
-    const root = searchRoot(input, ctx)
-    const limit = input.limit ?? 30
-    const matches = []
-    let filesRead = 0
-    let charsRead = 0
-    let contentCapped = false
-
-    let pattern = null
-    if (input.query) {
-      try {
-        pattern = new RegExp(input.query, "i")
-      } catch {
-        // A query that is not valid regex is almost certainly meant literally.
-        pattern = new RegExp(input.query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
-      }
-    }
-
-    const { visits, truncated } = await walkTree(ctx.repo, root, async ({ entry, path }) => {
-      if (input.type && entry.type !== input.type) return false
-
-      let matched = !pattern || pattern.test(entry.name) || pattern.test(path)
-      let context = null
-
-      // Only files, judged by the listing before anything is loaded, and only so
-      // many of them.
-      if (!matched && input.content && pattern && entry.type === "file") {
-        if (filesRead >= MAX_CONTENT_FILES || charsRead >= MAX_CONTENT_CHARS) {
-          contentCapped = true
-        } else {
-          try {
-            await breathe()
-            filesRead++
-            const doc = (await ctx.repo.find(entry.url)).doc()
-            if (isFile(doc)) {
-              const text = contentText(doc.content)
-              charsRead += text.length
-              const line = text.split("\n").find((candidate) => pattern.test(candidate))
-              if (line) {
-                matched = true
-                context = truncate(line.trim(), 160)
-              }
-            }
-          } catch {
-            /* unreadable; not a match */
-          }
-        }
-      }
-
-      if (matched) {
-        matches.push({ path: `/${path}`, name: entry.name, type: entry.type ?? null, url: entry.url, context })
-      }
-      return matches.length >= limit
-    })
-
-    const coverage = [
-      `searched ${visits} folder${visits === 1 ? "" : "s"}`,
-      truncated ? "stopped early (time or folder budget) — narrow it with `root`" : null,
-      input.content ? `read ${filesRead} file${filesRead === 1 ? "" : "s"}${contentCapped ? `, stopped at the ${MAX_CONTENT_FILES}-file limit` : ""}` : null,
-    ]
-      .filter(Boolean)
-      .join("; ")
-
+    const { matches, coverage } = await searchDocuments(input, ctx)
     if (!matches.length) {
       return `No documents matched${input.query ? ` /${input.query}/` : ""} (${coverage}).`
     }
-
-    return previewJson({
-      matched: matches.length,
-      coverage,
-      results: matches,
-    })
+    return previewJson({ matched: matches.length, coverage, results: matches })
   },
 
   summarize(input, output) {
@@ -205,8 +138,88 @@ export const docSearch = {
   },
 }
 
+export async function searchDocuments(input, ctx, options) {
+  // Reading inside documents across a whole account loaded every one of them,
+  // sessions and scenes included, on the page's main thread — and froze it.
+  if (input.content && !input.root) {
+    throw new Error("Give `root`: a content search reads the files under one folder, not your whole account. Find the folder by name first.")
+  }
+  if (input.path && (!input.type || !Array.isArray(input.path))) throw new Error("Give a datatype and a field path for a native document search.")
+  const canOpen = (url) => !isSensitive(url, ctx.sensitiveDocs) && (options?.canOpen?.(url) ?? true)
+  const root = searchRoot(input, ctx)
+  const limit = Math.max(1, Math.min(100, input.limit ?? 30))
+  const matches = []
+  let filesRead = 0
+  let charsRead = 0
+  let contentCapped = false
+
+  let pattern = null
+  if (input.query) {
+    try {
+      pattern = new RegExp(input.query, "i")
+    } catch {
+      // A query that is not valid regex is almost certainly meant literally.
+      pattern = new RegExp(input.query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
+    }
+  }
+
+  const { visits, truncated } = await walkTree(ctx.repo, root, async ({ entry, path }) => {
+    ctx.signal?.throwIfAborted()
+    if (input.type && entry.type !== input.type) return false
+
+    let matched = !pattern || pattern.test(entry.name) || pattern.test(path)
+    let context = null
+
+    const field = input.path ?? (entry.type === "file" ? ["content"] : entry.type === "web-snapshot" ? ["text"] : null)
+    let location = {}
+    if (!matched && input.content && pattern && field && entry.url && canOpen(entry.url)) {
+      if (filesRead >= MAX_CONTENT_FILES || charsRead >= MAX_CONTENT_CHARS) {
+        contentCapped = true
+      } else {
+        try {
+          await breathe()
+          filesRead++
+          const doc = (await ctx.repo.find(entry.url)).doc()
+          const value = valueAt(doc, field)
+          const room = MAX_CONTENT_CHARS - charsRead
+          const raw = isBytes(value) ? decodeIfText(value.subarray(0, room)) : textOf(value)
+          const text = (raw ?? "").slice(0, room)
+          charsRead += text.length
+          if ((raw?.length ?? 0) > room || (isBytes(value) && value.byteLength > room)) contentCapped = true
+          const offset = text.search(pattern)
+          if (offset >= 0) {
+            const start = Math.max(text.lastIndexOf("\n", offset - 1) + 1, offset - 60)
+            const end = text.indexOf("\n", offset)
+            context = truncate(text.slice(start, end < 0 ? start + 160 : Math.min(end, start + 160)).trim(), 160)
+            location = { field, offset }
+            matched = true
+          }
+        } catch {
+          ctx.signal?.throwIfAborted()
+        }
+      }
+    }
+
+    if (matched) {
+      matches.push({ path: `/${path}`, name: entry.name, type: entry.type ?? null, url: entry.url, context, ...location })
+    }
+    return matches.length >= limit
+  }, { ...options, canOpen })
+
+  const coverage = [
+    `searched ${visits} folder${visits === 1 ? "" : "s"}`,
+    truncated ? "stopped early (time or folder budget) — narrow it with `root`" : null,
+    input.content ? `read ${filesRead} text field${filesRead === 1 ? "" : "s"}${contentCapped ? ", text search budget reached" : ""}` : null,
+  ]
+    .filter(Boolean)
+    .join("; ")
+
+  return { matches, coverage }
+}
+
 export const docTree = {
   id: "doc_tree",
+  upfront: true,
   present: { verb: "browse", detail: () => null },
   name: "Outline my documents",
   description:

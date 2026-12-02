@@ -15,7 +15,7 @@
 //            request), and one written after the model was asked and before
 //            its first token (the request dropped, 'stopped', no reply text)
 //   tools    a worker tool (doc_read) runs on the host and its result goes
-//            back to the model in the same burst; a page tool (doc_create)
+//            back to the model in the same burst; a page registry listing
 //            parks and the burst ends 'parked' with one request
 //   sensitive  doc_read of the own queue asks; doc_read of the session's own
 //            task is refused and its keys never reach the model
@@ -329,9 +329,9 @@ try {
         `${J(result)}; requests ${of("tools").length}; call ${J({ tool: call?.tool, status: call?.status, runner: call?.runner ?? null })}; result block ${resultBlock ? "present" : "absent"}; the tool message sent ${toolMsg ? (J(toolMsg).includes("Agent notes") ? "names the notes folder" : J(toolMsg).slice(0, 160)) : "absent"}; runs ${J(runsOf(asked.views))}`,
       );
     }
-    scripts.page = () => ({ pieces: ["Making it. "], everyMs: 100, calls: [{ id: "call_p1", name: "doc_create", args: { datatype: "folder", title: "Made by a page" } }] });
+    scripts.page = () => ({ pieces: ["Checking. "], everyMs: 100, calls: [{ id: "call_p1", name: "registry_list", args: { type: "patchwork:datatype" } }] });
     {
-      const session = newSession("Make a folder. (page)");
+      const session = newSession("List the page’s installed datatypes. (page)");
       const asked = ask(session);
       const result = await within(120_000, asked.result, "a burst with a page tool").catch((e) => ({ error: e.message }));
       await sleep(1500);
@@ -339,7 +339,7 @@ try {
       const call = doc.turns.flatMap((t) => t.blocks ?? []).find((b) => b.type === "call");
       check(
         "tools.2",
-        "a page tool (doc_create) parks: the burst ends 'parked' after one request, the call left approved for a page, burst cleared",
+        "a page registry listing parks: the burst ends 'parked' after one request, the call left approved for a page, burst cleared",
         result?.outcome === "parked" && of("page").length === 1 && call?.status === "approved" && call?.where === "host" && doc.burst === null,
         `${J(result)}; requests ${of("page").length}; call ${J({ tool: call?.tool, status: call?.status, where: call?.where ?? null })}; burst ${J(doc.burst)}; runs ${J(runsOf(asked.views))}`,
       );

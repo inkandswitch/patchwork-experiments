@@ -8,7 +8,7 @@ own transcript, it does through one.
       where, risk,                             who can run it, and whether it asks
       target?, group?, groupCovers?,           what a call is about, for approval
       alwaysAsk?, askWhen?,
-      scoped?, needs?,                         which sessions are offered it
+      scoped?, needs?, upfront?,               which sessions are offered it, and when
       present?,                                how its calls read in the log
       execute(input, ctx),
       summarize?(input, output),
@@ -33,6 +33,7 @@ decides anything about a tool.
 | `askWhen` | for an `edit` tool, a function of the input naming the calls that write source code, which need a grant |
 | `scoped` | `true`: a research step may have it too. `"only"`: a research step alone. Absent: full-access sessions alone |
 | `needs` | what it needs of the session, by name (`session/capabilities.js`) |
+| `upfront` | `true`: its description is in every request, so a model knows from the start it can reach for it (the everyday document operations; a package's notebook). Otherwise a model learns of it when a search finds it |
 | `asksHuman` | its call is a question to the person, answered and never approved |
 | `present` | `{ verb, detail, body?, format? }`, each a string or a function of the input: how a call reads in the log, and how it opens — `body` names a layout for its input (`files`, `edits`, `question`), `format` says what its result's text is (`markdown`, or a language such as `js`). It is worked out when the call is written and kept on the call, since a view has only the document. A package's tool exports `present` beside `execute` |
 
@@ -40,9 +41,9 @@ decides anything about a tool.
 
 `kernel/toolset.js` decides, from the declarations and the session document:
 
-- A **full-access session** is offered every built-in not marked `scoped:
-  "only"`, and every plugin, less what its `tools.enabled` / `tools.disabled`
-  leave out.
+- A **full-access session** can call its enabled built-ins and plugins. By default,
+  each model request describes the tools that declare `upfront` and the actions discovered or used
+  in the visible conversation. Follow-up messages retain these actions until compaction removes their discovery or use. An explicit `tools.enabled` list supplies its schemas directly.
 - A **research step** (`session.scope`) is offered the built-ins that declare
   `scoped`, and the plugins that declare `scoped: true` and `where: "worker"`.
   What the session says about its tools is not consulted.
@@ -80,7 +81,7 @@ in a document.
 | `ctx.signal` | aborted when the person stops the run, or its task is cancelled or taken by another run |
 | `ctx.events` | how to tell the session something later (*Waking the session*). In a burst it only records: what is opened there delivers nothing |
 | `ctx.recall` | earlier results of this session, in full |
-| `ctx.hasTool(id)` | whether the session was offered a tool |
+| `ctx.hasTool(id)`, `ctx.findActions(query)`, `ctx.actionsForDatatype(datatype, packageIsSpecific)` | availability by ID, keyword search, or actions for a registered datatype |
 | `ctx.fetchImpl` | the only way to the network: a guarded fetch (`net/guard.js`). There is no fallback to the platform's |
 | `ctx.search`, `ctx.direct` | web search, with the key from the task's input or the page, and whether fetches reach sites directly (a Node host, or the relay) |
 | `ctx.rootFolderUrl`, `ctx.sensitiveDocs` | the account's root folder, and the documents that always ask |
@@ -175,13 +176,13 @@ A package registers an `agent:tool` plugin beside its views and datatypes:
     {
       type: "agent:tool",
       id, name, description, input_schema, where, risk,
-      target?, group?, groupCovers?, alwaysAsk?, scoped?,
+      target?, group?, groupCovers?, alwaysAsk?, scoped?, upfront?, supportedDatatypes?, requiresWebWorker?,
       async load() { return (await import("./agent.js")).default },   // { execute, summarize? }
     }
 
 - The metadata is plain JSON at the top level, as a registry's entries cross
   into a pool's workers as plain descriptions; the code is behind `load()`.
-- It cannot take a built-in's id. `risk` defaults to `write`, `where` to `"worker"`.
+- IDs cannot shadow built-ins. Defaults are `risk: "write"` and `where: "worker"`. `requiresWebWorker: true` hands calls to a page on hosts without Web Workers.
 - A burst offers each tool of its pool's registry as declared, read once with
   the lookups a page makes in its own (`assembly/plugins.js`): a package
   installed mid-burst is offered from the next. Code is looked up at each
@@ -189,10 +190,8 @@ A package registers an `agent:tool` plugin beside its views and datatypes:
   registered now, with the burst's context, `present` and `summarize` read
   from it; a `"host"` tool's never in the pool, as its calls park for a page.
   Code that does not load, or a package gone since, fails that call, saying so.
-- What a burst offers is what its pool has: in a browser, the page's packages
-  kept in automerge (not the site's built-in plugins, served over http:
-  tasks/PLANS.md); on a Node host, what its `--modules` settings name that
-  loads in Node. A Node host with no module list has only the task client, so
+- Browser pools mirror the page’s Automerge and HTTP packages. Node pools offer
+  the packages in their `--modules` settings that load in Node. A Node host with no module list has only the task client, so
   a burst there offers the agent's built-in tools alone.
 
 **What this exposes, for the isolation work:** other packages' tool code now

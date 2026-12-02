@@ -39,6 +39,7 @@ export function callScope(input, tool, subject = null) {
 
   for (const field of spec.fields ?? []) {
     const value = input?.[field]
+    if (spec.multiple && Array.isArray(value)) return { target: null, kind: null }
     if (value != null && value !== "") {
       return { target: normalizeTarget(value), kind: spec.kind ?? (field === "root" || field === "folder" ? "folder" : "document") }
     }

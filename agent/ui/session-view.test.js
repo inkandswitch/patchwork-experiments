@@ -81,6 +81,24 @@ describe("switching provider from the header", () => {
 })
 
 describe("the render contract", () => {
+  it("shows the historical usage audit and distinguishes a missing cache report from a reported zero", () => {
+    const container = document.createElement("div")
+    const turn = makeTurn("assistant", [textBlock("done")])
+    const doc = { turns: [turn], config: { providerId: "chatgpt" }, usage: { in: 98, out: 2, turns: 1, analysis: "Offline replay." } }
+    const state = { open: new Set(["usage"]), names: new Map() }
+    renderTranscript(container, doc, state, {})
+    expect(container.querySelector("summary").textContent).toContain("98% input")
+    expect(container.textContent).toContain("Cached input unrecorded")
+    expect(container.textContent).toContain("Offline replay.")
+    doc.usage.cached = 0
+    doc.usage.cacheReports = 1
+    turn.usage = { in: 98, out: 2, cached: 0, tools: 7, text: { chars: 20, repeated: 10, repeatedResults: 8 } }
+    renderTranscript(container, doc, state, {})
+    expect(container.textContent).toContain("0 cached input tokens recorded (reported on 1 of 1 request)")
+    expect(container.textContent).toContain("50% of visible text repeated")
+    expect(container.querySelectorAll("tbody td")[1].textContent).toBe("0")
+  })
+
   it("mounts a root, a transcript and a composer", () => {
     const { element, cleanup } = mount(fakeHandle())
     expect(element.querySelector(".patchwork-agent")).toBeTruthy()
@@ -507,6 +525,25 @@ describe("transcript rendering", () => {
     expect(figure.dataset.size).toBe("large")
   })
 
+  it("labels a tall screenshot's cropped preview and enlarges the original image", () => {
+    const doc = {}
+    initSession(doc, {})
+    const image = "data:image/jpeg;base64,AAAA"
+    doc.turns.push(makeTurn("assistant", [callBlock("view_screenshot", {}, { id: "c1", status: CALL.done })]))
+    doc.turns.push(makeTurn("tool", [resultBlock("c1", "Captured.", { image })]))
+    const container = document.createElement("div")
+    renderTranscript(container, doc, state(), {})
+    const figure = container.querySelector(".agent-shot")
+    const img = figure.querySelector("img")
+    Object.defineProperties(img, { naturalWidth: { value: 600 }, naturalHeight: { value: 3429 } })
+    img.dispatchEvent(new Event("load"))
+    expect(figure.dataset.tall).toBe("yes")
+    expect(figure.textContent).toContain("the top of it")
+    figure.click()
+    expect(figure.textContent).toBe("click to shrink")
+    expect(img.getAttribute("src")).toBe(image)
+  })
+
   it("keeps an enlarged image enlarged across a re-render", () => {
     const image = "data:image/jpeg;base64,BBBB"
     const doc = {}
@@ -741,8 +778,7 @@ describe("what a call made or opened, inline", () => {
     ],
   }
 
-  function sessionWith(callId, input, output, doc = null) {
-    const handle = fakeHandle()
+  function sessionWith(callId, input, output, doc = null, handle = fakeHandle()) {
     handle.change((d) => {
       d.turns.push(makeTurn("assistant", [callBlock("view_mount", input, { id: callId, status: CALL.done })]))
       const said = typeof output === "string" ? { text: output } : output
@@ -755,13 +791,14 @@ describe("what a call made or opened, inline", () => {
 
   it("adopts the agent's live mount beside its call, keeps it across re-renders, and parks it on cleanup", async () => {
     const repo = packageRepo()
-    const out = await viewMount.execute({ url: "automerge:package", screenshot: false }, { repo, importModule: async () => module })
+    const handle = fakeHandle()
+    const out = await viewMount.execute({ url: "automerge:package", screenshot: false }, { repo, session: { url: handle.url }, importModule: async () => module })
     const mountId = out.facts.mountId
     const container = document.body.querySelector(".agent-mount-holder .agent-mount")
     expect(container).toBeTruthy()
     expect(container.querySelector("button").textContent).toBe("roll")
 
-    const handle = sessionWith("c1", { url: "automerge:package" }, out)
+    sessionWith("c1", { url: "automerge:package" }, out, null, handle)
     const { element, cleanup } = mount(handle, { repo })
 
     const view = element.querySelector('.agent-view[data-kind="mount"]')

@@ -378,7 +378,7 @@ describe("marks nobody will release", () => {
 describe("page and plugin tools", () => {
   const pluginsFile = join(process.cwd(), "fixtures", "plugins-page.js")
 
-  it("a built-in page tool parks, the open view runs it, and asks again", async () => {
+  it("creates a native document in one pool burst", async () => {
     setHostUrls({ "@inkandswitch/patchwork-plugins": pluginsFile })
     const repo = new Repo({ network: [] })
     const provider = makeMock([[{ type: "call", id: "d1", name: "doc_create", input: { datatype: "note", title: "N" } }], [{ type: "text", delta: "made it" }]])
@@ -390,8 +390,11 @@ describe("page and plugin tools", () => {
     const result = findResult(handle.doc(), "d1")?.block
     expect(result).toBeTruthy()
     expect(result.isError).toBe(false)
-    expect(handle.doc().made?.length).toBe(1)
-    expect(pool.asks.length).toBe(2)
+    expect(findCall(handle.doc(), "d1").block.where).toBe("worker")
+    const [made] = handle.doc().made
+    expect(made.kind).toBe("note")
+    expect((await repo.find(made.url)).doc().title).toBe("N")
+    expect(pool.asks).toHaveLength(1)
   }, 20_000)
 
   it("a plugin tool declared for a page parks in the pool, and the open view runs its code", async () => {
@@ -482,8 +485,8 @@ describe("a workflow on the real asker", () => {
     setHostUrls({ "@inkandswitch/patchwork-plugins": pluginsFile })
     const repo = new Repo({ network: [] })
     const STEPS = [
-      { id: "a", title: "A", prompt: "Say what a is.", where: "worker", tier: "fast", why: "words only" },
-      { id: "b", title: "B", prompt: "Make a note about a.", where: "host", tier: "fast", why: "makes a document", after: ["a"] },
+      { id: "a", title: "A", prompt: "Echo a on the page.", where: "host", tier: "fast", why: "uses the page plugin" },
+      { id: "b", title: "B", prompt: "Make a note about a.", tools: ["doc_create"], where: "worker", tier: "fast", why: "creates the note in the pool", after: ["a"] },
     ]
     const orchestrator = sessionIn(repo, [], {})
     orchestrator.change((d) => (d.config.workflows = { enabled: true, parallel: 2 }))
@@ -494,7 +497,7 @@ describe("a workflow on the real asker", () => {
     ])
     provider.session = orchestrator.url
     const steps = {
-      a: () => makeMock([[{ type: "text", delta: "a is the first letter" }]]),
+      a: () => makeMock([[{ type: "call", id: "echo1", name: "fake_echo", input: { text: "a" } }], [{ type: "text", delta: "a is the first letter" }]]),
       b: () => makeMock([[{ type: "call", id: "n1", name: "doc_create", input: { datatype: "note", title: "About a" } }], [{ type: "text", delta: "made the note" }]]),
     }
     wire(repo, models(repo, { provider }, steps))
@@ -508,8 +511,13 @@ describe("a workflow on the real asker", () => {
       ["done", "a is the first letter"],
       ["done", "made the note"],
     ])
-    const b = await repo.find(plan.doc().steps[1].sessionUrl)
-    expect(b.doc().made?.length).toBe(1)
+    const [first, second] = plan.doc().steps
+    const a = await repo.find(first.sessionUrl)
+    const b = await repo.find(second.sessionUrl)
+    expect(findCall(a.doc(), "echo1").block.where).toBe("host")
+    expect(second.where).toBe("worker")
+    expect(findCall(b.doc(), "n1").block.where).toBe("worker")
+    expect((await repo.find(b.doc().made[0].url)).doc().title).toBe("About a")
     // Wakes are at least MIN_GAP_MS (30 s) apart: the first may be a step's news, the end the next.
     expect(await until(() => lastText(orchestrator) === "All done.", 45_000)).toBe(true)
   }, 90_000)

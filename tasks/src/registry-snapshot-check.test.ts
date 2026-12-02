@@ -136,7 +136,7 @@ describe('work already running when a package updates', () => {
 });
 
 describe('the sending side', () => {
-  it('a registry type made later is sent within the look, and a plugin from an http url never crosses', async () => {
+  it('new registry types and later additions from HTTP packages reach the worker', async () => {
     vi.useFakeTimers();
     try {
       const pkg = aPackage();
@@ -147,11 +147,10 @@ describe('the sending side', () => {
       page.getRegistry('later:kind').register({ id: 'x', type: 'later:kind', name: 'X' } as any, pkg(1));
       page.getRegistry('web:kind').register({ id: 'w', type: 'web:kind', name: 'W' } as any, 'https://example.invalid/pkg/');
       vi.advanceTimersByTime(250);
-      expect(sent).toEqual([[], ['later:kind x']]);
-      // the http one changes nothing that crosses
+      expect(sent).toEqual([[], ['later:kind x', 'web:kind w']]);
       page.getRegistry('web:kind').register({ id: 'w2', type: 'web:kind', name: 'W2' } as any, 'https://example.invalid/pkg/');
       await Promise.resolve();
-      expect(sent).toHaveLength(2);
+      expect(sent.at(-1)).toEqual(['later:kind x', 'web:kind w', 'web:kind w2']);
       stop();
     } finally {
       vi.useRealTimers();

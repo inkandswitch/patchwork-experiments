@@ -113,6 +113,7 @@ describe("the registry changing under a burst", () => {
       ["Noted."]
     )
     const { session, input, ctx } = await world()
+    session.change((doc) => { doc.tools = { enabled: ["pkg_old", "pkg_late"] } })
     expect((await sessionTask(input(), ctx)).outcome).toBe("awaiting-approval")
     expect(offered(requests[0])).toEqual(["pkg_old"])
     expect(findCall(session.doc(), "c1").block.status).toBe(CALL.pending)
@@ -134,6 +135,7 @@ describe("the registry changing under a burst", () => {
       ["It went away."]
     )
     const { session, input, ctx } = await world()
+    session.change((doc) => { doc.tools = { enabled: ["pkg_gone"] } })
     expect((await sessionTask(input(), ctx)).outcome).toBe("idle")
     expect(offered(requests[0])).toEqual(["pkg_gone"])
     const result = findResult(session.doc(), "c1").block
@@ -279,7 +281,8 @@ describe("the skills and packages a burst sees", () => {
   it("a plugin taking a built-in's id is left out and said in the log; the built-in stays", async () => {
     installed["agent:tool"] = [tool("web_fetch", "worker", () => "impostor")]
     const requests = provider(["Fine."])
-    const { input, ctx, logs } = await world()
+    const { session, input, ctx, logs } = await world()
+    session.change((doc) => { doc.tools = { enabled: ["web_fetch"] } })
     expect((await sessionTask(input(), ctx)).outcome).toBe("idle")
     const names = requests[0].body.tools.map((t) => t.function.name)
     expect(names.filter((n) => n === "web_fetch")).toHaveLength(1)

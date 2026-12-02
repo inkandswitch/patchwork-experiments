@@ -15,6 +15,9 @@ export const AssumptionsDatatype = {
     doc.entries = {}
     doc.scan = null
   },
+  setFolder(doc, folder) {
+    doc.scope = folder
+  },
   getTitle(doc) {
     return doc.title || "Assumptions"
   },

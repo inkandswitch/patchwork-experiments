@@ -114,6 +114,7 @@ export const plugins = [
     type: "patchwork:datatype",
     id: "tabletop-game",
     name: "Tabletop game",
+    description: "A board game as data: what each piece looks like and is, and where everything starts, ready to set up on a table and play.",
     icon: "Dices",
     async load() {
       return (await import("./datatype.js")).TabletopGameDatatype;
@@ -135,6 +136,7 @@ export const plugins = [
     type: "patchwork:datatype",
     id: "game-library",
     name: "Game library",
+    description: "A library of tabletop games and the sessions played with them, with a launcher.",
     icon: "Library",
     async load() {
       return (await import("./library/datatype.js")).GameLibraryDatatype;
@@ -240,6 +242,7 @@ export const plugins = [
     type: "patchwork:datatype",
     id: "die",
     name: "Die",
+    description: "A die (d4 to d20, a coin, percentile and more) to roll on its own or on a table.",
     icon: "Dice5",
     async load() {
       return (await import("./dice/datatype.js")).DieDatatype;
@@ -400,6 +403,7 @@ export const plugins = [
     type: "patchwork:datatype",
     id: "bag",
     name: "Token bag",
+    description: "A bag of tokens to draw from at random, on its own or on a table.",
     icon: "ShoppingBag",
     async load() {
       return (await import("./bag/datatype.js")).BagDatatype;
@@ -470,6 +474,7 @@ export const plugins = [
     type: "patchwork:datatype",
     id: "tts-import",
     name: "Tabletop Simulator import",
+    description: "One import of a Tabletop Simulator mod: drop in the mod's .json and it becomes a tabletop game.",
     icon: "PackageOpen",
     async load() {
       return (await import("./tts/datatype.js")).TtsImportDatatype;

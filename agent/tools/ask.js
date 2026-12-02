@@ -21,6 +21,7 @@
 
 export const askUser = {
   id: "ask_user",
+  upfront: true,
   present: { verb: "ask", detail: (i) => i.question ?? null, body: "question" },
   name: "Ask the user",
   description: [

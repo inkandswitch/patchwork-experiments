@@ -24,6 +24,7 @@
  * Host tier throughout: they need a DOM and a real module import.
  */
 
+import { viewsForDatatype } from "../kernel/toolset.js"
 import { hostImport } from "../host/import.js"
 import { truncate, preview, changesBetween } from "../documents/format.js"
 import { captureElement, HOLDER_STYLE, VIEW_BOX_STYLE } from "./screenshot.js"
@@ -43,11 +44,11 @@ import { contentText } from "../documents/values.js"
 const mounts = new Map()
 const MAX_MOUNTS = 4
 
-function evictOldest() {
-  while (mounts.size >= MAX_MOUNTS) {
-    const oldest = mounts.keys().next().value
-    teardown(oldest, { silent: true })
-  }
+function keepMount(mountId, mount, owner) {
+  const owned = [...mounts].filter(([, item]) => item.owner === owner)
+  if (owned.length >= MAX_MOUNTS) teardown(owned[0][0], { silent: true })
+  mount.owner = owner
+  mounts.set(mountId, mount)
 }
 
 function teardown(mountId, { silent = false } = {}) {
@@ -261,18 +262,7 @@ async function resolveRegisteredTool(input, ctx, notes) {
     // is specific to it over a wildcard inspector.
     const target = (await ctx.repo.find(input.docUrl)).doc()
     const type = target?.["@patchwork"]?.type
-    const candidates = registry
-      .all()
-      .filter((p) => !p.unlisted)
-      .filter((p) => {
-        const supported = [].concat(p.supportedDatatypes ?? [])
-        return supported.includes(type) || supported.includes("*")
-      })
-      .sort((a, b) => {
-        const aWild = [].concat(a.supportedDatatypes ?? []).includes("*") ? 1 : 0
-        const bWild = [].concat(b.supportedDatatypes ?? []).includes("*") ? 1 : 0
-        return aWild - bWild
-      })
+    const candidates = viewsForDatatype(registry.all(), type)
     if (!candidates.length) {
       throw new Error(`No installed tool supports datatype '${type ?? "unknown"}'. Use registry_list to see what exists.`)
     }
@@ -285,13 +275,45 @@ async function resolveRegisteredTool(input, ctx, notes) {
   return { render: loaded.module, toolId }
 }
 
+/** Use the site's normal view loader so the package receives its normal styles, providers and isolation. */
+function renderInstalled(input) {
+  return async (handle, container) => {
+    const view = container.ownerDocument.createElement("patchwork-view")
+    view.setAttribute("doc-url", handle.url)
+    if (input.toolId) view.setAttribute("tool-id", input.toolId)
+    try {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("The Patchwork view did not finish opening.")), 15000)
+        const finish = (event) => {
+          if (event.target !== view) return
+          clearTimeout(timer)
+          view.removeEventListener("patchwork:mounted", finish)
+          view.removeEventListener("patchwork:no-tool", finish)
+          if (event.type === "patchwork:no-tool") reject(new Error("Patchwork could not open this document in that view."))
+          else resolve()
+        }
+        view.addEventListener("patchwork:mounted", finish)
+        view.addEventListener("patchwork:no-tool", finish)
+        container.append(view)
+      })
+    } catch (error) {
+      view.remove()
+      throw error
+    }
+    return () => view.remove()
+  }
+}
+
 /** Mount a tool — either from a package document, or a registered one. */
 async function mountTool({ plugins, input, ctx, doc, notes }) {
   // Registry path: a real tool on a real document.
   if (!plugins) {
     if (!input.docUrl) throw new Error("Pass `docUrl` (and optionally `toolId`) to mount a registered tool.")
-    const { render, toolId } = await resolveRegisteredTool(input, ctx, notes)
     const handle = await ctx.repo.find(input.docUrl)
+    if (doc.defaultView?.customElements.get("patchwork-view") && doc.querySelector("repo-provider")) {
+      return finishMount({ render: renderInstalled(input), handle, toolId: input.toolId ?? null, doc, notes, ctx })
+    }
+    const { render, toolId } = await resolveRegisteredTool(input, ctx, notes)
     return finishMount({ render, handle, toolId, doc, notes, ctx })
   }
 
@@ -372,27 +394,27 @@ async function mountTool({ plugins, input, ctx, doc, notes }) {
  * beside the call that opened it, and parks it back here when that view goes
  * away — the mount itself never stops.
  */
-export function mountHolder(doc = globalThis.document) {
-  let holder = doc.querySelector(".agent-mount-holder")
+export function mountHolder(doc = globalThis.document, element) {
+  const parent = element?.closest?.("repo-provider") ?? doc.querySelector("repo-provider") ?? doc.body
+  let holder = parent.querySelector(":scope > .agent-mount-holder")
   if (!holder) {
     holder = doc.createElement("div")
     holder.className = "agent-mount-holder"
     holder.style.cssText = HOLDER_STYLE
-    doc.body.append(holder)
+    parent.append(holder)
   }
   return holder
 }
 
 /** An empty holder is removed, so a page that mounted nothing is left exactly as it was. */
 function pruneHolder(doc = globalThis.document) {
-  const holder = doc?.querySelector?.(".agent-mount-holder")
-  if (holder && !holder.childElementCount) holder.remove()
+  for (const holder of doc?.querySelectorAll?.(".agent-mount-holder:empty") ?? []) holder.remove()
 }
 
 /** Put a mount's container back off-screen. Safe to call on one that is already there or gone. */
 export function parkMount(container) {
   if (!container || !container.isConnected) return
-  const holder = mountHolder(container.ownerDocument)
+  const holder = mountHolder(container.ownerDocument, container)
   if (container.parentElement !== holder) holder.append(container)
 }
 
@@ -420,7 +442,7 @@ async function finishMount({ render, handle, toolId, doc, notes, ctx }) {
   // `{}`, and the file tool's `useDocHandle(url, element)` refused to run —
   // which the agent recorded as "a harness artefact" and worked around.
   Object.assign(container, viewElementFields({ ctx, handle, toolId }))
-  mountHolder(doc).append(container)
+  mountHolder(doc, ctx.element).append(container)
 
   const captured = captureErrors(globalThis)
   let cleanup = null
@@ -563,8 +585,8 @@ function requireDom(ctx) {
   return doc
 }
 
-function requireMount(mountId) {
-  const mount = mounts.get(mountId)
+function requireMount(mountId, ctx) {
+  const mount = getMount(mountId, ctx?.session?.url)
   if (!mount) {
     throw new Error(
       `No mount '${mountId}'. It was unmounted, evicted (only ${MAX_MOUNTS} stay live), or the page has been reloaded since it was opened, which closes every view. If you still need it, open it again with view_mount.`
@@ -617,19 +639,20 @@ export const viewMount = {
   description: [
     "Open a document in a real Patchwork tool and leave it running. Returns a mountId for view_inspect, view_interact and view_unmount.",
     "",
-    "It renders in the transcript, beside this call, so the user can watch you work — and keeps running off-screen when nobody is looking. A picture of what rendered comes back with the result.",
+    "It renders in the transcript, beside this call, so the user can watch you work — and keeps running off-screen when nobody is looking. Set screenshot:true for a picture.",
     "",
     "This is how you work with what the user actually sees. Use it to check that a change you made looks right, to read a document whose state does not live in a readable shape (a canvas, a text editor), or to operate a tool that has no document-level API — you can click its buttons and type into its fields.",
     "",
     "Pass `docUrl` to open a real document in an installed tool. Pass `url` instead to mount a package you wrote with fs_write but have not installed. Always view_unmount when you are done.",
   ].join("\n"),
   where: "host",
-  risk: "write",
+  risk: "edit",
+  askWhen: (input) => !!input.url,
   input_schema: {
     type: "object",
     properties: {
       ...MOUNT_PROPS,
-      screenshot: { type: "boolean", description: "Attach a picture of what rendered. Default true." },
+      screenshot: { type: "boolean", description: "Attach a picture of what rendered. Default false." },
     },
   },
 
@@ -646,16 +669,15 @@ export const viewMount = {
       notes = loaded.notes
     }
 
-    evictOldest()
     const mount = await mountTool({ plugins, input, ctx, doc, notes })
     const mountId = `mount_${Math.random().toString(36).slice(2, 8)}`
-    mounts.set(mountId, mount)
+    keepMount(mountId, mount, ctx.session?.url ?? null)
 
     if (mount.mounted) notes.push(...describeRender(mount.container))
     notes.push("")
     notes.push(`mountId: ${mountId} — use view_interact / view_inspect with it, then view_unmount.`)
 
-    const image = mount.mounted && input.screenshot !== false ? await captureMount(mount.container, doc, notes) : null
+    const image = mount.mounted && input.screenshot === true ? await captureMount(mount.container, doc, notes) : null
     // What a view beside the call adopts, and what the call used, for code
     // that goes by it (knowledge/guides.js): the package folder it mounted
     // from, else the installed tool the document opened in.
@@ -694,8 +716,8 @@ export const viewInspect = {
     },
   },
 
-  async execute(input) {
-    const mount = requireMount(input.mountId)
+  async execute(input, ctx) {
+    const mount = requireMount(input.mountId, ctx)
     const target = input.selector ? mount.container.querySelector(input.selector) : mount.container
     if (!target) {
       const available = [...mount.container.querySelectorAll("*")]
@@ -743,7 +765,8 @@ export const viewInteract = {
     `To wait for something slow (a run, a render), click with a short settleMs (at most ${MAX_SETTLE_MS} ms) and then doc_watch the document field that changes: it wakes you when it does. A longer settleMs is refused.`,
   ].join("\n"),
   where: "host",
-  risk: "write",
+  // Interaction can edit the mounted document. Only the session that opened it can drive it.
+  risk: "edit",
   input_schema: {
     type: "object",
     required: ["mountId"],
@@ -756,8 +779,8 @@ export const viewInteract = {
     },
   },
 
-  async execute(input) {
-    const mount = requireMount(input.mountId)
+  async execute(input, ctx) {
+    const mount = requireMount(input.mountId, ctx)
     if (Number(input.settleMs) > MAX_SETTLE_MS) {
       const url = mount.handle?.url ?? "the document's url"
       throw new Error(
@@ -844,11 +867,11 @@ export const viewUnmount = {
     properties: { mountId: { type: "string", description: "The mount to act on, as returned by view_mount." } },
   },
 
-  async execute(input) {
+  async execute(input, ctx) {
     // Closing something already closed is not a failure. Mounts live in the
     // page, so a reload closes every one of them — and an error here sent the
     // agent off to mount the view again (asking permission) only to close it.
-    if (!mounts.has(input.mountId)) {
+    if (!getMount(input.mountId, ctx?.session?.url)) {
       return `Nothing to close: '${input.mountId}' is not open. It was already closed, or the page has been reloaded since it was opened, which closes every view.`
     }
     const notes = teardown(input.mountId)
@@ -910,7 +933,7 @@ export const toolCheck = {
     }
 
     const mountId = `mount_check_${Math.random().toString(36).slice(2, 8)}`
-    mounts.set(mountId, mount)
+    keepMount(mountId, mount, ctx.session?.url ?? null)
 
     // Captured BEFORE the interaction, so the picture is the tool as it first
     // renders rather than mid-click. Taken here because teardown below removes
@@ -975,8 +998,9 @@ export const toolCheck = {
 }
 
 /** Look up a live mount, so other tools (screenshots) can act on one. */
-export function getMount(mountId) {
-  return mounts.get(mountId) ?? null
+export function getMount(mountId, owner = null) {
+  const mount = mounts.get(mountId)
+  return mount?.owner === owner ? mount : null
 }
 
 /**

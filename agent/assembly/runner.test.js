@@ -129,7 +129,7 @@ async function account() {
     moduleSettingsUrl: accountDoc.url,
     sensitiveDocs: [accountDoc.url],
   }
-  return { repo, plan, ledger, subject, ctx, userIds }
+  return { repo, plan, ledger, subject, notes, ctx, userIds }
 }
 
 /** A session in that account: asked something while the person had the subject focused. */
@@ -178,11 +178,12 @@ describe("I5: a research step's model is told nothing of the person's", () => {
     expect(sent).toContain("research packs")
   })
 
-  it("while the same session unconfined is told all of it, which is how the check above can fail", async () => {
+  it("an unconfined session sees the library and subject URLs", async () => {
     const w = await account()
     const { provider } = await runOnce(w, sessionIn(w))
     const sent = JSON.stringify(provider.requests)
-    expect(sent).toContain("SENTINEL what was learned") // the notes section
+    expect(sent).toContain(w.notes.url)
+    expect(sent).not.toContain("SENTINEL what was learned")
     expect(sent).toContain(w.subject.url) // the workspace note
   })
 })

@@ -36,64 +36,89 @@ export function matchingPlugins(registries, { type = null, search = null } = {})
   const sections = []
   for (const [registryType, registry] of registries) {
     if (type && registryType !== type) continue
-    const plugins = registry.all().filter((p) => {
-      const datatypes = Array.isArray(p.supportedDatatypes) ? p.supportedDatatypes : []
-      return !pattern || pattern.test([p.id, p.name ?? "", registryType, ...datatypes].join(" "))
-    })
+    const plugins = registry.all().map((plugin) => {
+      const datatypes = Array.isArray(plugin.supportedDatatypes) ? plugin.supportedDatatypes : []
+      const label = [plugin.id, plugin.name ?? "", ...datatypes].join(" ")
+      const rank = !pattern || pattern.test(label) ? 3 : pattern.test(plugin.description ?? "") ? 2 : pattern.test(registryType) ? 1 : 0
+      return { plugin, rank }
+    }).filter((entry) => entry.rank).sort((a, b) => b.rank - a.rank).map((entry) => entry.plugin)
     if (plugins.length) sections.push({ type: registryType, plugins })
   }
   return sections
 }
 
-export function listRegistries(registries, { type = null, search = null, urls = false } = {}) {
+function registryListing(registries, { type = null, search = null, urls = false, limit = Infinity } = {}) {
   const sections = matchingPlugins(registries, { type, search })
   const count = sections.reduce((n, section) => n + section.plugins.length, 0)
-  if (!count) return `0 plugins matched${search ? ` /${search}/` : ""}${type ? ` in ${type}` : ""}.`
+  if (!count) return { listed: [], text: `0 plugins matched${search ? ` /${search}/` : ""}${type ? ` in ${type}` : ""}.` }
+  // Give every matching registry a turn before filling the remaining slots.
+  const listed = []
+  for (let i = 0; listed.length < Math.min(count, limit); i++) {
+    for (const section of sections) {
+      const plugin = section.plugins[i]
+      if (plugin && listed.length < limit) listed.push({ type: section.type, id: plugin.id })
+    }
+  }
   const shown = sections.map((section) => {
-    const lines = section.plugins.map((p) => {
+    const lines = section.plugins.slice(0, listed.filter((entry) => entry.type === section.type).length).map((p) => {
       const datatypes = Array.isArray(p.supportedDatatypes) ? p.supportedDatatypes : []
       const name = p.name && p.name !== p.id ? ` — ${p.name}` : ""
       const views = datatypes.length ? ` (for ${datatypes.join(", ")})` : ""
       const hidden = p.unlisted ? " [unlisted]" : ""
       return `  ${p.id}${name}${views}${hidden}${urls && p.importUrl ? `  ${p.importUrl}` : ""}`
     })
+    if (!lines.length) return null
     return `${section.type} (${lines.length})\n${lines.join("\n")}`
-  })
-  return `${count} plugin${count === 1 ? "" : "s"}${search ? ` matching /${search}/` : ""}:\n\n${shown.join("\n\n")}`
+  }).filter(Boolean)
+  if (count > limit) shown.push("Showing the first " + limit + ". Narrow with type or search.")
+  return { listed, text: `${count} plugin${count === 1 ? "" : "s"}${search ? ` matching /${search}/` : ""}:\n\n${shown.join("\n\n")}` }
+}
+
+export function listRegistries(registries, options) {
+  return registryListing(registries, options).text
 }
 
 export const registryList = {
   id: "registry_list",
+  upfront: true,
+  discoversActions: true,
   present: { verb: "installed", detail: (i) => i.search || i.type || null },
   name: "List installed plugins",
-  description:
-    "List what is installed in this Patchwork: tools, datatypes, components, themes, and any other plugin type. Use this before doc_create (to find a datatype id) or before opening a view (to find a tool id).\n\nPass type: 'agent:tool' to see the capabilities packages have exposed for YOU rather than for a person. Those are already in your tool list — this tells you which package each came from, and whether the thing the user is asking for exists as a tool you can simply call.",
-  // Host tier: a page's registry has the site's own plugins as well as the
-  // installed packages; a pool's has only packages kept in automerge.
-  where: "host",
+  description: "Find installed capabilities by task or exact ID. Search for an action such as checking evidence, opening a view, writing files or starting a workflow. Matching actions become callable on the next request. Use search for a subject to find native datatypes, providers and related tools across registries.",
+  // Action lookup uses the burst's own toolset. Browsing site plugins uses the page registry.
+  where: "worker",
+  whereFor: (input) => input?.query ? "worker" : "host",
   risk: "read",
   input_schema: {
     type: "object",
     properties: {
+      query: { type: "string", description: "Describe an action or give its ID to get matching callable tools." },
       type: {
         type: "string",
         description: "Restrict to one registry, e.g. 'patchwork:tool' or 'patchwork:datatype'. Omit for all.",
       },
       search: {
         type: "string",
-        description: "Case-insensitive regex over id, name, registry type and supported datatypes — 'pcb|kicad|circuit' finds any of them in one call.",
+        description: "Case-insensitive regex over names, descriptions, registry type and supported datatypes — 'pcb|kicad|circuit' finds any of them in one call.",
       },
       urls: { type: "boolean", description: "Also give each plugin's import URL. Rarely needed: plugin_source takes the id." },
     },
   },
-  async execute(input) {
+  async execute(input, ctx = {}) {
+    if (input.query) {
+      const actions = ctx.findActions?.(input.query) ?? []
+      return {
+        text: actions.length ? actions.map(({ id, name }) => id + " — " + name).join("\n") : "No matching actions. Try a shorter query.",
+        facts: { offeredTools: actions.map(({ id }) => id) },
+      }
+    }
     const { getAllRegistries } = await hostImport("plugins")
-    const registries = [...getAllRegistries()]
-    // Which plugins the listing names, for code that goes by them (knowledge/guides.js).
-    const listed = matchingPlugins(registries, input).flatMap((section) => section.plugins.map((p) => ({ type: section.type, id: p.id })))
-    return { text: listRegistries(registries, input), facts: { listed } }
+    const { text, listed } = registryListing(getAllRegistries(), { ...input, limit: 30 })
+    const offeredTools = listed.filter((p) => p.type === "agent:tool" && ctx.hasTool?.(p.id)).map((p) => p.id)
+    return { text, facts: { listed, ...(offeredTools.length ? { offeredTools } : {}) } }
   },
   summarize(input, output) {
+    if (input?.query) return "Matching actions for " + input.query
     const match = String(output ?? "").match(/^(\d+) plugins?/)
     return `registry · ${match ? match[1] : "0"} plugins`
   },

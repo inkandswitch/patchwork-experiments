@@ -16,6 +16,7 @@ export const plugins = [
     type: "patchwork:datatype",
     id: "openfoam-case",
     name: "OpenFOAM case",
+    description: "A CFD resistance analysis of a hull in OpenFOAM: link a hull, describe the case, have a machine with OpenFOAM run it, and read the forces and figures.",
     icon: "Waves",
     async load() {
       return (await import("./datatypes.js")).CaseDatatype;

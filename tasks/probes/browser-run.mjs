@@ -624,7 +624,7 @@ async function registryInPool() {
     const own = await client();
     check(`48 task code in a browser's run worker, nothing installed, gets the task client through the registry, the pool's own build, and uses it${offline}`, used(own, "the pool's own build"), `the task gave ${short(own)}`);
 
-    // registered as core's page registers a package's plugins, from its entry (served over http here, so the pool's registry does not have them)
+    // The page registers this package from an HTTP module URL; its run workers use that same source.
     const page = await R.js(`(async () => {
       const { getRegistry, registerPlugins } = await import('@inkandswitch/patchwork-plugins');
       registerPlugins((await import('/dist/index.js')).plugins, location.origin + '/dist/index.js');
@@ -632,6 +632,37 @@ async function registryInPool() {
       return { beat: tasks.BEAT_MS, found: (await tasks.findWhenThere(probe.repo, ${J(doc)})).doc(), names: Object.keys(tasks).sort() };
     })()`);
     check(`49 a page gets the same library through its registry, and uses it${offline}`, page.beat === BEAT_MS && page.found?.hello === "from the page" && J(page.names) === J(own?.names), `the page got ${short(page)}`);
+
+    const httpEntry = await R.js('location.origin + "/dist/index.js"');
+    const webClient = await client();
+    check(`49a a run worker uses the HTTP module installed on its page${offline}`, used(webClient, httpEntry), `the worker gave ${short(webClient)}`);
+    await R.js(`probe.uninstall(${J(httpEntry)})`);
+
+    // A site-supplied datatype in a package directory, resolved through package.json.
+    const dir = join(root, "site-datatype");
+    mkdirSync(dir, { recursive: true });
+    const type = "patchwork:datatype";
+    const id = "collection";
+    const manifest = {
+      exports: { "./collection": "./collection.js" },
+      patchwork: { plugins: { [type]: { [id]: { name: "Collection", export: "./collection" } } } },
+    };
+    writeFileSync(join(dir, "package.json"), J(manifest));
+    writeFileSync(join(dir, "collection.js"), "export default { init(doc) { doc.entries = []; } }");
+    const httpPackage = await R.js('location.origin + "/site-datatype/"');
+    await R.js(`probe.install(${J(httpPackage)}, ${J([{ type, id, name: "Collection" }])})`);
+    const create = dataUrl(`
+      import { getRegistry, createDocOfDatatype2 } from "@inkandswitch/patchwork-plugins";
+      export default async (_, ctx) => {
+        const type = await getRegistry("patchwork:datatype").load("collection");
+        if (!type) return null;
+        const handle = await createDocOfDatatype2(type, ctx.repo);
+        const doc = handle.doc();
+        return { entries: doc.entries, type: doc["@patchwork"].type, worker: typeof window === "undefined" };
+      }`);
+    const made = (await R.js(`probe.timeRun(${J(create)})`, 60_000)).result;
+    check(`49b a run worker creates a document with a site package's manifest datatype${offline}`, made?.type === id && made.worker === true && J(made.entries) === "[]", `the worker gave ${J(made)}`);
+    await R.js(`probe.uninstall(${J(httpPackage)})`);
 
     // a copy of this package installed as core's page installs one kept in automerge: its package.json and dist/, served at the service worker's paths
     const copy = stringifyAutomergeUrl({ documentId: parseAutomergeUrl(generateAutomergeUrl()).documentId, heads: encodeHeads(["b".repeat(64)]) });

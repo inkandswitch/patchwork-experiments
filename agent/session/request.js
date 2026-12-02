@@ -28,8 +28,8 @@ export const MAX_IMAGES_IN_REQUEST = 2
  *     each one a few turns after reading it, recalls it, loses the recall,
  *     and reads the same files over and over.
  *   - A line between kept and shortened that moves on every turn changes the
- *     request in the middle on every turn, and prompt caching — which bills a
- *     repeated prefix at a tenth of the price — never gets past it.
+ *     request in the middle on every turn. A provider reusing the previous
+ *     prefix can only reuse the part before the first change.
  *
  * So results are now shortened in batches. Large results stay whole until they
  * pass HIGH characters in all; then the oldest are shortened, in one go, until
@@ -155,6 +155,17 @@ export function rejectSentImages(doc, { maxImages = MAX_IMAGES_IN_REQUEST } = {}
   for (const block of sent.slice(-maxImages)) block.imageRejected = true
 }
 
+/** The summary and transcript suffix still visible to the model. */
+export function summaryWindow(turns) {
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const summary = turns[i].blocks?.find((block) => block.type === "summary")
+    if (!summary) continue
+    const end = turns.findIndex((turn) => turn.id === summary.upToTurnId)
+    return { startIndex: end >= 0 ? end + 1 : i + 1, summaryText: summary.text }
+  }
+  return { startIndex: 0, summaryText: null }
+}
+
 /**
  * Build the provider-neutral request from the session.
  *
@@ -163,7 +174,9 @@ export function rejectSentImages(doc, { maxImages = MAX_IMAGES_IN_REQUEST } = {}
  *
  *   - reasoning blocks are dropped. Replaying another model's chain of thought
  *     back at it is not portable, and this transcript is model-agnostic by
- *     decision — a session can change models halfway through.
+ *     decision — a session can change models halfway through. What a model's
+ *     own provider kept of its thinking travels as the turn's `carry`, which
+ *     only that provider reads, and only for the model that thought it.
  *   - a reply still marked as streaming is left out: it is half a reply, a
  *     run's under way or one a run left (session/recovery.js).
  *   - calls and results go only in pairs: a call with no result, a result
@@ -206,20 +219,7 @@ export function toRequest(doc, { system = "", maxImages = MAX_IMAGES_IN_REQUEST 
   const keepFiles = new Set(withFiles.slice(-MAX_FILES_IN_REQUEST))
   const keepWhole = resultsToKeepWhole(results, doc.config ?? {})
 
-  // A summary supersedes everything up to the turn it names. Only the most
-  // recent one matters — an older summary is itself inside the range a newer
-  // one covers.
-  let startIndex = 0
-  let summaryText = null
-  for (let i = turns.length - 1; i >= 0 && summaryText === null; i--) {
-    for (const block of turns[i].blocks ?? []) {
-      if (block.type !== "summary") continue
-      summaryText = block.text
-      const supersededUpTo = turns.findIndex((t) => t.id === block.upToTurnId)
-      startIndex = supersededUpTo >= 0 ? supersededUpTo + 1 : i + 1
-      break
-    }
-  }
+  const { startIndex, summaryText } = summaryWindow(turns)
 
   if (summaryText) {
     messages.push({
@@ -358,13 +358,46 @@ function isPdfAttachment(block) {
 }
 
 /**
- * Rough size of what would be sent, in tokens.
- *
- * Four characters per token is crude, but it is provider-neutral and free,
- * which a real tokenizer is neither. It only has to be good enough to decide
- * *when* to compact.
+ * Estimate model input rather than transport bytes. Media costs are provisional
+ * until the provider reports usage. Encrypted replay is opaque on the wire.
  */
-export function estimateTokens(doc, system = "") {
-  const request = toRequest(doc, { system })
-  return Math.ceil((system.length + JSON.stringify(request.messages).length) / 4)
+export function estimateInput({ system = "", messages, tools = [] }) {
+  let tokens = Math.ceil((system.length + JSON.stringify(tools).length) / 4)
+  for (const { content } of messages) {
+    tokens += 4
+    for (const part of content) {
+      const { image, file, data, ...text } = part
+      tokens += Math.ceil(JSON.stringify(text).length / 4)
+      if (image) tokens += 1024
+      if (file || part.type === "file") tokens += 8192
+    }
+  }
+  return tokens
+}
+
+export function estimateTokens(doc, system = "", tools = []) {
+  return estimateInput({ ...toRequest(doc, { system }), tools })
+}
+
+/** Leave complete tool exchanges on one side of the summary boundary. */
+export function compactionWindow(turns, keep) {
+  const summary = turns.findLast((turn) => turn.blocks?.some((block) => block.type === "summary"))
+  const prior = summary?.blocks.find((block) => block.type === "summary")
+  const priorEnd = prior ? turns.findIndex((turn) => turn.id === prior.upToTurnId) : -1
+  const first = prior && priorEnd < 0 ? turns.indexOf(summary) + 1 : priorEnd + 1
+  let cut = turns.length - keep
+  const resultTurns = new Map()
+  for (const [index, turn] of turns.entries()) {
+    for (const block of turn.blocks ?? []) {
+      if (block.type === "result") resultTurns.set(block.callId, index)
+    }
+  }
+  for (let index = cut - 1; index >= first; index--) {
+    if (turns[index].blocks?.some((block) => block.type === "call" && resultTurns.get(block.id) >= cut)) cut = index
+  }
+  if (cut <= first) return null
+
+  const prefix = turns.slice(0, cut)
+  if (summary && !prefix.includes(summary)) prefix.push(summary)
+  return { turns: prefix, upTo: turns[cut - 1] }
 }

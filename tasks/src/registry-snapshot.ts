@@ -7,8 +7,8 @@
 // itself, node/host.ts).
 //
 // What crosses is a snapshot: every plugin of every registry type, as its
-// plain description, with `importUrl`, the url (pinned to heads) of the
-// package it is imported from. It is sent whole, at a worker's start and again
+// plain description, with `importUrl`, the source URL of the
+// package it is imported from (pinned to heads for Automerge). It is sent whole, at a worker's start and again
 // whenever it changes, never as a list of edits. A worker makes its own
 // registry agree with the latest it has (`mirror`) and gives each plugin a
 // load() that imports its package in that worker, as core's page does with
@@ -20,7 +20,7 @@
 
 import type { PluginRegistry } from '@inkandswitch/patchwork-plugins';
 
-/** A plugin as it crosses between realms: its description, and the url, pinned to heads, its package is imported from. */
+/** A plugin as it crosses between realms: its description, and its package's source URL. */
 export type Description = { type: string; id: string; importUrl: string } & Record<string, unknown>;
 
 /** Every plugin of a realm's registry that another realm can load. */
@@ -31,12 +31,12 @@ interface Registries {
   getAllRegistries(): Map<string, PluginRegistry<any>>;
 }
 
-/** The plugins of `plugins`' registries that came from a package kept in automerge, as plain descriptions. */
+/** Installed packages' plugins as plain descriptions. Realm-local registrations have no importable source. */
 export function snapshotOf(plugins: Registries): Snapshot {
   const snapshot: Snapshot = [];
   for (const [type, registry] of plugins.getAllRegistries()) {
     for (const plugin of registry.all()) {
-      if (typeof plugin.importUrl !== 'string' || !plugin.importUrl.startsWith('automerge:')) {
+      if (typeof plugin.importUrl !== 'string' || !/^(?:automerge:|https?:\/\/)/i.test(plugin.importUrl)) {
         continue;
       }
       const { load: _load, import: _import, module: _module, ...description } = plugin;

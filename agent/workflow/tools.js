@@ -50,7 +50,7 @@ import { answerQuestion } from "../kernel/loop.js"
 import { handleStore } from "../kernel/store.js"
 import { waitingIn } from "./waiting.js"
 import { sessionDoc } from "../tools/sources.js"
-import { STOP, stopOf } from "../session/status.js"
+import { isMoneyStop, stopOf } from "../session/status.js"
 
 const STEP_SCHEMA = {
   type: "object",
@@ -210,7 +210,7 @@ export const workflowStart = {
     required: ["title", "goal", "steps"],
     properties: {
       title: { type: "string", description: "Short name for the workflow." },
-      goal: { type: "string", description: "What the whole workflow is for. Every step is told this." },
+      goal: { type: "string", description: "What should the person be able to do, decide or rely on when this succeeds? Every step receives this goal." },
       steps: { type: "array", items: STEP_SCHEMA, description: "The steps. Order matters only as a tiebreak: anything whose `after` is satisfied may start." },
     },
   },
@@ -441,7 +441,7 @@ export const workflowBudget = {
     let resumed = false
     if (step.sessionUrl) {
       const session = await repo.find(step.sessionUrl)
-      resumed = stopOf(session.doc())?.kind === STOP.budget
+      resumed = isMoneyStop(stopOf(session.doc()))
       // More than it has already spent, whatever its budget said; a step
       // stopped for its budget carries on (session/usage.js liftBudget).
       session.change((d) => {
