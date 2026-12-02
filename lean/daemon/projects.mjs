@@ -128,7 +128,15 @@ export class Project {
     const paths = await walkFolder(this.repo, this.folder, "", new Map(), new Set(), (url, h) => {
       folders.add(url);
       if (this.folders.has(url)) return;
-      const on = () => this.changed();
+      // only a change to what the folder holds (names, files) is a change to the project
+      const entries = () => JSON.stringify((h.doc()?.docs ?? []).map((e) => [e?.name, e?.url, e?.type]));
+      let seen = entries();
+      const on = () => {
+        const now = entries();
+        if (now === seen) return;
+        seen = now;
+        this.changed();
+      };
       h.on("change", on);
       this.folders.set(url, () => h.off("change", on));
     });
@@ -150,15 +158,15 @@ export class Project {
       let entry = this.files.get(path);
       if (!entry) {
         const handle = await within(60_000, this.repo.find(url), `loading ${path}`);
+        // a change event isn't always an edit (sync, a tool's link): build again only if the bytes moved
         const onChange = () => {
-          this.#writeFile(path, handle);
-          this.changed();
+          if (this.#writeFile(path, handle).changed) this.changed();
         };
         handle.on("change", onChange);
         entry = { url, handle, off: () => handle.off("change", onChange) };
         this.files.set(path, entry);
       }
-      const bytes = this.#writeFile(path, entry.handle);
+      const { bytes } = this.#writeFile(path, entry.handle);
       hash.update(path).update("\0").update(bytes).update("\0");
     }
     writeFileSync(manifest, JSON.stringify([...paths.keys()]));
@@ -182,7 +190,7 @@ export class Project {
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, bytes);
     }
-    return bytes;
+    return { bytes, changed: !same };
   }
 
   pathOf(fileId) {
