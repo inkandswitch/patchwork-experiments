@@ -36,7 +36,13 @@ export type ExternalIndexerRef = { id: string; importUrl: string };
 export type IndexerInfo = { id: string; version: number };
 
 export type ServiceRequest =
-  | { op: "init"; optional: string[]; external: ExternalIndexerRef[] }
+  | {
+      op: "init";
+      optional: string[];
+      external: ExternalIndexerRef[];
+      /** when given, only these run (built-in or external) */
+      only?: string[];
+    }
   | { op: "reset"; indexerId: string }
   | { op: "load"; indexerId: string; snapshots: Uint8Array[] }
   | { op: "extract"; doc: Uint8Array; meta: DocMeta; indexerIds: string[] }
@@ -89,11 +95,15 @@ export function createIndexerService(runTask: RunTask = noTasks) {
 
   async function init(
     optional: string[],
-    external: ExternalIndexerRef[]
+    external: ExternalIndexerRef[],
+    only?: string[]
   ): Promise<IndexerInfo[]> {
-    const wanted = Object.keys(BUILTIN_INDEXERS).filter(
-      (id) => !OPTIONAL_INDEXERS.has(id) || optional.includes(id)
+    const wanted = Object.keys(BUILTIN_INDEXERS).filter((id) =>
+      only
+        ? only.includes(id)
+        : !OPTIONAL_INDEXERS.has(id) || optional.includes(id)
     );
+    if (only) external = external.filter((ref) => only.includes(ref.id));
     const loaded = await Promise.all([
       ...wanted.map(async (id) => {
         try {
@@ -196,7 +206,7 @@ export function createIndexerService(runTask: RunTask = noTasks) {
     async handle(req: ServiceRequest): Promise<unknown> {
       switch (req.op) {
         case "init":
-          return init(req.optional, req.external);
+          return init(req.optional, req.external, req.only);
         case "reset": {
           const ix = find(req.indexerId);
           if (ix) ix.state = fresh(ix.impl);

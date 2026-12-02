@@ -1,7 +1,7 @@
 import { DBSCAN } from 'density-clustering';
-import type { AutomergeUrl } from '@automerge/automerge-repo';
-import type { Point2D } from './projection';
-import type { LeafDoc } from './tool';
+import type { AutomergeUrl } from '@automerge/automerge-repo/slim';
+import type { Point2D } from './projection.ts';
+import type { LeafDoc } from './source.ts';
 
 // ---------------------------------------------------------------------------
 // Types

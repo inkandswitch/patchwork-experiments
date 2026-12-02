@@ -1,6 +1,6 @@
 import { UMAP } from 'umap-js';
 import { PCA } from 'ml-pca';
-import type { AutomergeUrl } from '@automerge/automerge-repo';
+import type { AutomergeUrl } from '@automerge/automerge-repo/slim';
 
 export type Point2D = [number, number];
 

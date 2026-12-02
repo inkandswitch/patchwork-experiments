@@ -15,7 +15,7 @@ import {
   type ParsedQuery,
   type SearchResult,
 } from "../search/types.ts";
-import { extractText } from "../search/text-extraction.ts";
+import { TEXT_TYPES, extractText } from "../search/text-extraction.ts";
 import type { EmbedInput, EmbedOutput } from "../model/embed-task.ts";
 import type { Purpose } from "../model/nomic.ts";
 
@@ -28,15 +28,6 @@ export type VectorState = Map<AutomergeUrl, VectorEntry>;
 export type EmbedQuestion = { embed: string[]; purpose: Purpose };
 export type EmbedAnswer = { vectors: number[][] };
 
-/** The types whose text the index knows how to find (search/text-extraction.ts). */
-export const INDEXABLE_TYPES = new Set([
-  "essay",
-  "markdown",
-  "tldraw",
-  "file",
-  "todo",
-  "chat",
-]);
 
 /** The task's code, beside this worker's bundle in dist/ (esbuild/options.ts). */
 const TASK_URL = () => new URL("../task/embed-task.js", import.meta.url).href;
@@ -129,7 +120,8 @@ export const vectorIndexer: Indexer<VectorData, VectorState> = {
   version: 4,
 
   async extract(doc, meta, ctx): Promise<VectorData | null> {
-    if (!INDEXABLE_TYPES.has(meta.type)) return null;
+    // only the types whose text the extraction knows where to find
+    if (!TEXT_TYPES.has(meta.type)) return null;
     const text = extractText(doc, meta.type);
     if (!text.trim()) return null;
     const textHash = hashText(text);

@@ -198,6 +198,32 @@ Text extraction (`text-extraction.ts`) uses typed JSONPath rules for known docum
 | `datatype` | 3       | `ImmutableString`        | `{ typeToUrls: Map<string, Set<url>>, docToType: Map<url, string> }` | `{ type }`  | `type:X` | —             |
 | `title`    | 3       | `ImmutableString`        | `Map<url, TitleEntry>`                                               | `{ title }` | —        | —             |
 | `fulltext` | 6       | `Record<string, number>` | Inverted index + reverse index + BM25 stats                          | —           | —        | surgical diff |
+| `nomic-embed-1.5` (opt-in) | 4 | `{ vector: Uint8Array, textHash }` | `Map<url, { vector: Float32Array, textHash }>` | — | — | — |
+
+## Heavy Work Runs as Tasks
+
+Indexers run in the search worker, which takes one request at a time. Work too heavy for it (the embedding model) is handed to the Tasks package through the context every indexer gets:
+
+```typescript
+type IndexerContext<S> = {
+  runTask(ask: { importUrl: string; input: unknown; key: string; needs?: string[] }): Promise<unknown>;
+  state: S | null; // the indexer's own query state, as it is now
+};
+```
+
+The worker can't reach the plugin registry, so it posts the ask to the tab (`indexer-client.ts`), which asks the Tasks client library `tasks-next` (`search/tasks.ts`) with one ask out at a time per page. The task's code is named by the package's automerge url, so any of the person's pools can run it. Where Tasks isn't installed, `runTask` rejects with `NO_TASKS` and the indexer does the work itself.
+
+`nomic-embed-1.5` (`indexers/vector.ts`) works this way:
+
+- **Extract**: it reads the doc's text in the worker. If the text's hash equals the stored entry's, it keeps that vector. Otherwise it asks `model/embed-task.ts` (built as `dist/task/embed-task.js`) to embed the doc as of the heads the engine is indexing. The task reads the doc itself, after `containsHeads`, so no text is copied into the person's queue. The key is the doc's url and text hash.
+- **Query**: it embeds the query the same way, with the search prefix.
+- **`ask`**: it embeds texts for tools (`engine.ask("nomic-embed-1.5", { embed, purpose })`).
+
+The model code is `model/nomic.ts`. A pool keeps an idle worker for its next task, so the model stays loaded there.
+
+## The Embedding Maps
+
+`map/` holds two folder tools, **Embeddings Map** (2D: clusters, search, live re-embedding of watched docs) and **Embeddings 3D**. They're React, marked `@jsxImportSource react`, which the Solid plugin leaves to esbuild. A map opens its own engine with `onlyIndexers: ["nomic-embed-1.5"]` over its folder (`map/source.ts`). "Index and map" indexes the folder recursively, writing the same index docs the searchboard reads, and a folder already indexed opens straight onto its map. Cluster labels are embedded through `engine.ask`.
 
 ## Automerge Scaling Characteristics
 

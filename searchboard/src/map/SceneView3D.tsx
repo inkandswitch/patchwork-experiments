@@ -1,11 +1,12 @@
-import { useState, useRef, useMemo, useCallback } from 'react';
+/** @jsxImportSource react */
+import { useState, useRef, useMemo } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls, Text } from '@react-three/drei';
+import { OrbitControls } from '@react-three/drei';
 import { Html } from '@react-three/drei/web/Html';
 import * as THREE from 'three';
-import type { AutomergeUrl } from '@automerge/automerge-repo';
-import type { Point3D } from './projection';
-import type { LeafDoc } from './tool';
+import type { AutomergeUrl } from '@automerge/automerge-repo/slim';
+import type { Point3D } from './projection.ts';
+import type { LeafDoc } from './source.ts';
 
 // ---------------------------------------------------------------------------
 // Types

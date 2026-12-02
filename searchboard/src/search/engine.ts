@@ -193,14 +193,19 @@ export class IndexEngine extends EventEmitter<EngineEvents> {
 
   readonly versionWarning: string | null = null;
 
-  private options: { optionalIndexers?: string[] };
+  private options: { optionalIndexers?: string[]; onlyIndexers?: string[] };
 
   /**
    * `optionalIndexers`: opt-in built-ins to run too (the embedding model).
+   * `onlyIndexers`: run these and no others (a tool that reads one index).
    * `client`: where the indexers run; the search worker unless given.
    */
   constructor(
-    options: { optionalIndexers?: string[]; client?: IndexerClient } = {}
+    options: {
+      optionalIndexers?: string[];
+      onlyIndexers?: string[];
+      client?: IndexerClient;
+    } = {}
   ) {
     super();
     this.options = options;
@@ -514,6 +519,7 @@ export class IndexEngine extends EventEmitter<EngineEvents> {
       op: "init",
       optional: this.options.optionalIndexers ?? [],
       external,
+      only: this.options.onlyIndexers,
     });
   }
 

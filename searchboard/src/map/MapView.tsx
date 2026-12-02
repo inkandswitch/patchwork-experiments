@@ -1,20 +1,13 @@
+/** @jsxImportSource react */
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
-import {
-  DeckGL,
-  OrthographicView,
-  ScatterplotLayer,
-  TextLayer,
-  BitmapLayer,
-  COORDINATE_SYSTEM,
-} from 'deck.gl';
-import type { PickingInfo } from 'deck.gl';
-import type { Cluster } from './clustering';
-import type { Point2D, Projector } from './projection';
-import type { LeafDoc } from './tool';
-import type { AutomergeUrl, Repo } from '@automerge/automerge-repo';
-import type { ExtractionRules } from './embeddings';
-import { hashString, serializeDoc } from './embeddings';
-import { embedderFor } from './task-embedder';
+// deck.gl's parts, not its all-in-one package, which brings ArcGIS along
+import DeckGL from '@deck.gl/react';
+import { OrthographicView, COORDINATE_SYSTEM, type PickingInfo } from '@deck.gl/core';
+import { ScatterplotLayer, TextLayer, BitmapLayer } from '@deck.gl/layers';
+import type { Cluster } from './clustering.ts';
+import type { Point2D, Projector } from './projection.ts';
+import type { AutomergeUrl, Repo } from '@automerge/automerge-repo/slim';
+import type { Embed, LeafDoc } from './source.ts';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -33,7 +26,10 @@ type Props = {
   vectors: Map<AutomergeUrl, number[]>;
   projector: Projector;
   repo: Repo;
-  extractionRules: ExtractionRules;
+  /** texts embedded by the index's model */
+  embed: Embed;
+  /** the document's vector once the index has looked at it again */
+  reembed: (url: AutomergeUrl) => Promise<number[] | null>;
   onBack: () => void;
   hostElement: HTMLElement;
 };
@@ -237,7 +233,7 @@ function useSize(ref: React.RefObject<HTMLDivElement | null>) {
 // ---------------------------------------------------------------------------
 
 export function MapView({
-  points, clusters, vectors, projector, repo, extractionRules, onBack, hostElement,
+  points, clusters, vectors, projector, repo, embed, reembed, onBack, hostElement,
 }: Props) {
   const mapRef = useRef<HTMLDivElement>(null);
   const mapSize = useSize(mapRef);
@@ -342,7 +338,7 @@ export function MapView({
     setSearchLoading(true);
     searchTimerRef.current = setTimeout(async () => {
       try {
-        const [vec] = await (await embedderFor(repo)).embedTexts([searchText.trim()], 'search');
+        const [vec] = await embed([searchText.trim()], 'search');
         const pos = projector.transformPoint(vec);
         setSearchPin({ pos, vec });
         setSearchSimilar(rankBySimilarity(vec, liveVectorsRef.current, points, SIMILAR_COUNT));
@@ -406,17 +402,8 @@ export function MapView({
             const pt = pointsByUrl.get(url);
             if (!pt) return;
 
-            const result = await serializeDoc(repo, pt.leaf, extractionRules);
-            if (!result) return;
-
-            const embedder = await embedderFor(repo);
-            const embedded = await embedder.embedDoc(
-              pt.leaf,
-              extractionRules.get(pt.leaf.doc.type),
-              hashString(result.text),
-            );
-            if (!embedded) return;
-            const newVec = embedded.vector;
+            const newVec = await reembed(url);
+            if (!newVec) return;
             liveVectorsRef.current.set(url, newVec);
 
             const newPos = projector.transformPoint(newVec);
@@ -439,7 +426,7 @@ export function MapView({
     })();
 
     return () => { cancelled = true; for (const fn of cleanups) fn(); };
-  }, [watchedSet, repo, pointsByUrl, extractionRules, projector, clusters, startAnimLoop]);
+  }, [watchedSet, repo, pointsByUrl, reembed, projector, clusters, startAnimLoop]);
 
   // ---- Toggle watch ----
 

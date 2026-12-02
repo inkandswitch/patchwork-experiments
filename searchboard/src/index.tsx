@@ -41,6 +41,42 @@ export const plugins = [
       };
     },
   },
+  // The embedding maps: the folder's embedding index laid out by meaning
+  // (src/map/, React). The ids are the ones the embeddings-map package had.
+  {
+    id: "embeddings-map",
+    type: "patchwork:tool" as const,
+    name: "Embeddings Map",
+    supportedDatatypes: ["folder"],
+    icon: "Map",
+    async load(): Promise<ToolImplementation<FolderDoc>> {
+      const [{ renderEmbeddingsMap }, styles] = await Promise.all([
+        import("./map/tool.tsx"),
+        loadStyles(),
+      ]);
+      return (handle, element) => {
+        addStyles(styles);
+        return renderEmbeddingsMap(handle, element);
+      };
+    },
+  },
+  {
+    id: "embeddings-3d",
+    type: "patchwork:tool" as const,
+    name: "Embeddings 3D",
+    supportedDatatypes: ["folder"],
+    icon: "Box",
+    async load(): Promise<ToolImplementation<FolderDoc>> {
+      const [{ renderEmbeddings3D }, styles] = await Promise.all([
+        import("./map/tool.tsx"),
+        loadStyles(),
+      ]);
+      return (handle, element) => {
+        addStyles(styles);
+        return renderEmbeddings3D(handle, element);
+      };
+    },
+  },
   {
     id: "graph-vis",
     type: "patchwork:tool" as const,
