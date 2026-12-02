@@ -29,7 +29,6 @@ export const plugins = [
     name: "Searchboard",
     supportedDatatypes: ["account", "folder"],
     icon: "Search",
-    unlisted: true,
     async load(): Promise<ToolImplementation<SideboardAccountDoc | FolderDoc>> {
       const [{ renderSearchboard }, styles] = await Promise.all([
         import("./searchboard/searchboard.tsx"),
