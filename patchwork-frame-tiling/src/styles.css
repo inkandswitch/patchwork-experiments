@@ -572,12 +572,34 @@ patchwork-view {
   cursor: pointer;
 }
 
-/* Inside a stack's showing tab, the label is part of its name. */
+/* A long tool name gives way before the document's: it shrinks first and ends
+   in an ellipsis (its tooltip has it whole). The document's name stops short
+   of the whole width, so a little of the tool's always shows. */
+.tile-panel__tool-label {
+  flex-shrink: 100;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+
+.tile-panel__title:has(+ .tile-panel__tool-label),
+.tile-panel__tab:has(> .tile-panel__tool-label) .tile-panel__tab-label {
+  flex-shrink: 0;
+  max-width: 65%;
+}
+
+/* Inside a stack's showing tab, the label is part of its name; the tab gets
+   a little more room to hold both. */
 .tile-panel__tab .tile-panel__tool-label {
   height: 18px;
   padding: 0 0.15rem;
   font-weight: 400;
-  white-space: nowrap;
+}
+
+.tile-panel__tab:has(> .tile-panel__tool-label) {
+  max-width: 18rem;
 }
 
 .tile-panel__tool-label::before {
