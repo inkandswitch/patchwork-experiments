@@ -1,14 +1,14 @@
 // The embedding indexer: each document's text as a nomic-embed vector, for
-// search by meaning and for the embedding maps (map/). The model runs as a
-// task of the Tasks package (model/embed-task.ts) where that's installed, so
-// it loads in one of the person's pools and not in this worker; without Tasks
-// it loads here, as before.
+// search by meaning and for the embedding maps (map/). The model only ever
+// runs as a task of the Tasks package (model/embed-task.ts), in one of the
+// person's pools: never in this worker or the tab. Where Tasks isn't
+// installed (or hasn't arrived yet), a document waits unembedded, and the
+// engine tries it again on a later pass.
 //
 // A document is embedded again only when its text changes: the stored entry
 // keeps a hash of the text the vector came from.
 import type { AutomergeUrl } from "@automerge/automerge-repo/slim";
 import {
-  NO_TASKS,
   type DocMeta,
   type Indexer,
   type IndexerContext,
@@ -42,62 +42,46 @@ export function hashText(text: string): string {
   return (h >>> 0).toString(16).padStart(8, "0") + text.length.toString(36);
 }
 
-const isNoTasks = (e: unknown) => e instanceof Error && e.message === NO_TASKS;
-
-/** Embeds `texts` here, in this worker: where there are no Tasks. */
-async function embedHere(texts: string[], purpose: Purpose): Promise<Float32Array[]> {
-  const { embedTexts } = await import("../model/nomic.ts");
-  return (await embedTexts(texts, purpose)).vectors;
-}
-
-/** Embeds `texts` as a task where Tasks is installed, here otherwise. */
+/** Embeds `texts` as a task; rejects with NO_TASKS where there are no Tasks. */
 async function embedTexts(
   texts: string[],
   purpose: Purpose,
   ctx: IndexerContext<VectorState>
 ): Promise<Float32Array[]> {
   const input: EmbedInput = { kind: "texts", texts, purpose };
-  try {
-    const out = (await ctx.runTask({
-      importUrl: TASK_URL(),
-      input,
-      key: `searchboard:texts:${purpose}:${hashText(texts.join("\u0000"))}:${texts.length}`,
-      needs: ["browser"],
-    })) as EmbedOutput;
-    if (out.kind !== "texts") throw new Error("The embedding task answered for something else.");
-    return out.vectors.map((v) => new Float32Array(v));
-  } catch (e) {
-    if (isNoTasks(e)) return embedHere(texts, purpose);
-    throw e;
-  }
+  const out = (await ctx.runTask({
+    importUrl: TASK_URL(),
+    input,
+    key: `searchboard:texts:${purpose}:${hashText(texts.join("\u0000"))}:${texts.length}`,
+    needs: ["browser"],
+  })) as EmbedOutput;
+  if (out.kind !== "texts") throw new Error("The embedding task answered for something else.");
+  return out.vectors.map((v) => new Float32Array(v));
 }
 
-/** The vector for a document whose text is `text`, as of `meta.heads`. */
+/**
+ * The vector for a document as of `meta.heads`, whose text there hashes to
+ * `textHash`; rejects with NO_TASKS where there are no Tasks.
+ */
 async function embedDoc(
   meta: DocMeta,
-  text: string,
   textHash: string,
   ctx: IndexerContext<VectorState>
 ): Promise<Float32Array | null> {
-  if (!meta.heads?.length) return (await embedHere([text], "clustering"))[0];
+  if (!meta.heads?.length) throw new Error(`No heads to embed ${meta.url} at.`);
   // The task reads the document itself, at the same heads, rather than being
   // handed its text: a task is a document in the person's queue, and the text
   // has no business being copied there.
   const input: EmbedInput = { kind: "doc", url: meta.url, heads: meta.heads, type: meta.type };
-  try {
-    const out = (await ctx.runTask({
-      importUrl: TASK_URL(),
-      input,
-      // the same text is one vector, whatever version it came from
-      key: `searchboard:doc:${meta.url}:${textHash}`,
-      needs: ["browser"],
-    })) as EmbedOutput;
-    if (out.kind !== "doc") throw new Error("The embedding task answered for something else.");
-    return out.vector && new Float32Array(out.vector);
-  } catch (e) {
-    if (isNoTasks(e)) return (await embedHere([text], "clustering"))[0];
-    throw e;
-  }
+  const out = (await ctx.runTask({
+    importUrl: TASK_URL(),
+    input,
+    // the same text is one vector, whatever version it came from
+    key: `searchboard:doc:${meta.url}:${textHash}`,
+    needs: ["browser"],
+  })) as EmbedOutput;
+  if (out.kind !== "doc") throw new Error("The embedding task answered for something else.");
+  return out.vector && new Float32Array(out.vector);
 }
 
 function cosineSim(a: Float32Array, b: Float32Array): number {
@@ -128,7 +112,7 @@ export const vectorIndexer: Indexer<VectorData, VectorState> = {
     const known = ctx.state?.get(meta.url);
     if (known?.textHash === textHash)
       return { vector: asBytes(known.vector), textHash };
-    const vector = await embedDoc(meta, text, textHash, ctx);
+    const vector = await embedDoc(meta, textHash, ctx);
     return vector && { vector: asBytes(vector), textHash };
   },
 

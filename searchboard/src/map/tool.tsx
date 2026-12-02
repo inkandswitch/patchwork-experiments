@@ -11,7 +11,9 @@ import { createRoot } from 'react-dom/client';
 import type { AutomergeUrl, Repo } from '@automerge/automerge-repo/slim';
 import type { ToolImplementation } from '@inkandswitch/patchwork-plugins';
 import type { FolderDoc, DocLink } from '@inkandswitch/patchwork-filesystem';
+import { getRegistry } from '@inkandswitch/patchwork-plugins';
 import type { IndexEngine } from '../search/engine.ts';
+import { TASKS_LIBRARY } from '../search/tasks.ts';
 import { projectToUMAP, projectToUMAP3D, type Projector } from './projection.ts';
 import { clusterAndLabel, type Cluster } from './clustering.ts';
 import type { MapPoint } from './MapView.tsx';
@@ -298,7 +300,11 @@ const EmbeddingsMap = ({ repo, docUrl, hostElement, mode }: {
       const vectors = await vectorsOf(e, includedLeaves);
       const shown = await show(vectors, e);
       if (!shown) {
-        setError(`The index has vectors for ${vectors.size} of these document(s); a map needs at least 2.`);
+        setError(
+          getRegistry('patchwork:library').has(TASKS_LIBRARY)
+            ? `The index has vectors for ${vectors.size} of these document(s); a map needs at least 2.`
+            : 'The maps need the Tasks package installed: the embedding model only runs there.',
+        );
         setView({ kind: 'table' });
         return;
       }

@@ -31,8 +31,9 @@ export const NO_TASKS = "The Tasks package is not installed here.";
 /**
  * What an indexer is handed besides its arguments: `runTask`, to have heavy
  * work (a model, a long computation) done as Tasks work instead of in the
- * search worker, rejecting with NO_TASKS where there are no Tasks, so the
- * indexer can do it itself; and its own query state as it is now.
+ * search worker, rejecting with NO_TASKS where there are no Tasks (the engine
+ * then leaves the doc for a later pass, quietly); and its own query state as
+ * it is now.
  */
 export type IndexerContext<S = unknown> = {
   runTask(ask: TaskAsk): Promise<unknown>;

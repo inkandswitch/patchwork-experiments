@@ -185,7 +185,7 @@ The searchboard indexes what the person looks at, one level deep, in the backgro
 
 Nothing is indexed recursively unless someone asks. All of these take turns, so one `indexFolder` runs at a time; opened folders wait in a queue, in the order opened. The background reindex loop refreshes folders already indexed. While a job runs, a line under the search box says how far it has got ("Indexing 40/120…", and "with embeddings" when the model is on); it shows nothing when idle.
 
-Embeddings (`nomic-embed-1.5`) are on by default where the Tasks package is installed (`tasks-next` in the `patchwork:library` registry, re-checked as the registry changes, since the library may register after the sidebar mounts), because the model then runs in the person's pool. Without Tasks they are off by default, and the toggle says the model would run in this tab. A choice made with the toggle (`searchboard:embeddings` in localStorage) wins over the default.
+Embeddings (`nomic-embed-1.5`) run where the Tasks package is installed (`tasks-next` in the `patchwork:library` registry, re-checked as the registry changes, since the library may register after the sidebar mounts), unless the person turns them off with the toggle (`searchboard:embeddings` in localStorage). The model only ever runs in the person's pool, so without Tasks there are no embeddings: the toggle is disabled and says they need the Tasks package.
 
 ## Performance Architecture
 
@@ -224,7 +224,7 @@ type IndexerContext<S> = {
 };
 ```
 
-The worker can't reach the plugin registry, so it posts the ask to the tab (`indexer-client.ts`), which asks the Tasks client library `tasks-next` (`search/tasks.ts`) with one ask out at a time per page. The task's code is named by the package's automerge url, so any of the person's pools can run it. Where Tasks isn't installed, `runTask` rejects with `NO_TASKS` and the indexer does the work itself.
+The worker can't reach the plugin registry, so it posts the ask to the tab (`indexer-client.ts`), which asks the Tasks client library `tasks-next` (`search/tasks.ts`) with one ask out at a time per page. The task's code is named by the package's automerge url, so any of the person's pools can run it. Where Tasks isn't installed (or its library hasn't registered yet), `runTask` rejects with `NO_TASKS`. An indexer that gets it from `extract` lets it through, and the engine leaves the doc unrecorded, without a warning, for a later pass.
 
 `nomic-embed-1.5` (`indexers/vector.ts`) works this way:
 
@@ -232,7 +232,7 @@ The worker can't reach the plugin registry, so it posts the ask to the tab (`ind
 - **Query**: it embeds the query the same way, with the search prefix.
 - **`ask`**: it embeds texts for tools (`engine.ask("nomic-embed-1.5", { embed, purpose })`).
 
-The model code is `model/nomic.ts`. A pool keeps an idle worker for its next task, so the model stays loaded there.
+The model only ever runs as Tasks work: without Tasks there are no embeddings (the searchboard's toggle says so), query embedding finds nothing, and `ask` rejects. The model code is `model/nomic.ts`, bundled only into the task. A pool keeps an idle worker for its next task, so the model stays loaded there.
 
 ## The Embedding Maps
 

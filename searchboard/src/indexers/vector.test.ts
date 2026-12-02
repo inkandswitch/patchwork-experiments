@@ -76,13 +76,16 @@ describe("vectorIndexer.extract", () => {
     expect(floats(data!.vector)).toEqual(fakeVector("new"));
   });
 
-  it("embeds in the worker where Tasks isn't installed", async () => {
+  it("never runs the model itself: without Tasks the doc waits", async () => {
     const { ctx } = context(() => {
       throw new Error(NO_TASKS);
     });
-    const data = await vectorIndexer.extract(essay("No pool here"), meta(), ctx);
-    expect(embedTexts).toHaveBeenCalledWith(["No pool here"], "clustering");
-    expect(floats(data!.vector)).toEqual(fakeVector("No pool here"));
+    await expect(vectorIndexer.extract(essay("No pool here"), meta(), ctx)).rejects.toThrow(NO_TASKS);
+    expect(await vectorIndexer.query!({ terms: ["pool"], filters: {} }, new Map([
+      ["automerge:x" as AutomergeUrl, { vector: fakeVector("pool"), textHash: "h" }],
+    ]), null, ctx)).toEqual([]);
+    await expect(vectorIndexer.ask!({ embed: ["a"], purpose: "clustering" }, new Map(), ctx)).rejects.toThrow(NO_TASKS);
+    expect(embedTexts).not.toHaveBeenCalled();
   });
 
   it("does not fall back to the worker when a task fails: the engine tries again later", async () => {

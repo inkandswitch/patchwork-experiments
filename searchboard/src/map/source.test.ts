@@ -4,6 +4,8 @@
 import { beforeAll, expect, it, vi } from "vitest";
 import "../test/init-wasm.ts";
 import { Repo } from "@automerge/automerge-repo";
+import { registerPlugins, unregisterPlugins } from "@inkandswitch/patchwork-plugins";
+import embedTask, { type EmbedInput } from "../model/embed-task.ts";
 import type { AutomergeUrl } from "@automerge/automerge-repo/slim";
 import type { DocLink } from "@inkandswitch/patchwork-filesystem";
 import { setDefaultIndexerClient } from "../search/indexer-client.ts";
@@ -11,13 +13,49 @@ import { createInProcessClient } from "../search/indexer-client-in-process.ts";
 import { fakeVector } from "../test/fake-model.ts";
 import { embedderOf, openIndex, reindexed, textsOf, vectorsOf } from "./source.ts";
 
-// no Tasks installed here: the index embeds in its own (in-process) worker
 vi.mock("../model/nomic.ts", () => import("../test/fake-model.ts"));
 
 beforeAll(() => setDefaultIndexerClient(createInProcessClient));
 
+/** The Tasks package stood in for: runs the task's real code here, against `repo`. */
+const TASKS = "test://tasks";
+function installTasks(repo: Repo) {
+  registerPlugins(
+    [
+      {
+        type: "patchwork:library",
+        id: "tasks-next",
+        name: "Tasks (stand-in)",
+        load: async () => ({
+          inSamePackage: () => null,
+          doWork: async (_repo: Repo, request: { input: EmbedInput }) =>
+            embedTask(request.input, { repo: repo as any, progress: () => {} }),
+        }),
+      },
+    ] as any,
+    TASKS
+  );
+}
+
+it("has no vectors without Tasks: the model never runs in the tab", async () => {
+  const repo = new Repo();
+  const a = repo.create({ "@patchwork": { type: "essay" }, content: "wind and sails" });
+  const folder = repo.create({
+    "@patchwork": { type: "folder" },
+    title: "Root",
+    docs: [{ name: "Sails", type: "essay", url: a.url }],
+  });
+  const leaves = [{ doc: { name: "Sails", type: "essay", url: a.url } as DocLink, path: [] }];
+  const engine = await openIndex(folder.url as AutomergeUrl, repo);
+  await engine.indexFolder(folder.url as AutomergeUrl, { recursive: true });
+  expect((await vectorsOf(engine, leaves)).size).toBe(0);
+  await expect(embedderOf(engine)(["x"], "clustering")).rejects.toThrow("Tasks");
+  engine.destroy();
+});
+
 it("maps a folder from its embedding index", async () => {
   const repo = new Repo();
+  installTasks(repo);
   const a = repo.create({ "@patchwork": { type: "essay" }, content: "wind and sails" });
   const b = repo.create({ "@patchwork": { type: "markdown" }, content: "engines and fuel" });
   const pic = repo.create({ "@patchwork": { type: "image" }, content: "" });
@@ -53,4 +91,5 @@ it("maps a folder from its embedding index", async () => {
     fakeVector("wind, sails and rigging")
   );
   engine.destroy();
+  unregisterPlugins(TASKS);
 });

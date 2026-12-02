@@ -160,7 +160,7 @@ export function createIndexerService(runTask: RunTask = noTasks) {
           ix.state = ix.impl.apply(ix.state, meta.url, data);
         out[id] = { data: encode(data) };
       } catch (e) {
-        out[id] = { error: String(e) };
+        out[id] = { error: e instanceof Error ? e.message : String(e) };
       }
     }
     return out;

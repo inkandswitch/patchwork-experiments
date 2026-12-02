@@ -50,10 +50,9 @@ type SearchboardDoc = SideboardAccountDoc | FolderDoc;
 const EMBEDDING_INDEXER = "nomic-embed-1.5";
 
 // Per-device preferences: whether the background reindex loop runs (on unless
-// turned off) and whether to run the embedding model. Unless the person has
-// chosen, the model runs where the Tasks package is installed (it runs in
-// their pool then) and not otherwise (it would download hundreds of MB into
-// this tab and run here).
+// turned off) and whether to run the embedding model (on unless turned off).
+// The model only ever runs as Tasks work, in the person's pool, so without
+// the Tasks package there are no embeddings, whatever the preference.
 function pref(key: string): string | null {
   try {
     return localStorage.getItem(`searchboard:${key}`);
@@ -165,10 +164,9 @@ export function Searchboard(props: PatchworkToolProps<SearchboardDoc>) {
       setTasksInstalled(libraries.has(TASKS_LIBRARY));
     })
   );
-  const embeddings = createMemo(() => {
-    const chosen = embeddingsPref();
-    return chosen === null ? tasksInstalled() : chosen === "on";
-  });
+  const embeddings = createMemo(
+    () => tasksInstalled() && embeddingsPref() !== "off"
+  );
   const [initProgress, setInitProgress] = createSignal<InitProgress | null>(
     null
   );
@@ -588,7 +586,7 @@ export function Searchboard(props: PatchworkToolProps<SearchboardDoc>) {
               <input
                 type="checkbox"
                 checked={embeddings()}
-                disabled={manualBusy()}
+                disabled={manualBusy() || !tasksInstalled()}
                 onChange={(e) => {
                   const choice = e.currentTarget.checked ? "on" : "off";
                   setPref("embeddings", choice);
@@ -597,7 +595,7 @@ export function Searchboard(props: PatchworkToolProps<SearchboardDoc>) {
               />
               <Show
                 when={tasksInstalled()}
-                fallback="Embeddings (the model would download and run in this tab)"
+                fallback="Embeddings (need the Tasks package, which runs the model)"
               >
                 Embeddings
               </Show>

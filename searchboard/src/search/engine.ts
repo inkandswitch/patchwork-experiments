@@ -12,6 +12,7 @@ import { createDefaultClient, type IndexerClient } from "./indexer-client.ts";
 import type { IndexerInfo } from "./indexer-service.ts";
 import { decodeValue, isPlainObject } from "./codec.ts";
 import { taskRunner } from "./tasks.ts";
+import { NO_TASKS } from "./types.ts";
 import type {
   IndexDescription,
   IndexedFolderDoc,
@@ -855,8 +856,11 @@ export class IndexEngine extends EventEmitter<EngineEvents> {
       for (const ix of toExtract) {
         const r = results[ix.id];
         if (!r) continue;
-        if ("error" in r)
-          warn(`Indexer ${ix.id} failed on ${meta.name}`, r.error);
+        // no Tasks (yet): left unindexed, quietly, for a later pass
+        if ("error" in r) {
+          if (r.error !== NO_TASKS)
+            warn(`Indexer ${ix.id} failed on ${meta.name}`, r.error);
+        }
         else memo.set(cacheKey(ix), r.data);
       }
     }

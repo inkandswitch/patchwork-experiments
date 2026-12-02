@@ -233,12 +233,13 @@ it("shows indexing progress under the search box, and nothing when idle", async 
   await waitFor(idle);
 });
 
-it("leaves embeddings off where Tasks isn't installed, and says where they'd run", async () => {
+it("has no embeddings where Tasks isn't installed, and says they need it", async () => {
   const { root } = makeTree();
   const element = mount(root);
   const label = await embeddingsToggle(element);
   expect(label.querySelector("input")!.checked).toBe(false);
-  expect(label.textContent).toContain("in this tab");
+  expect(label.querySelector("input")!.disabled).toBe(true);
+  expect(label.textContent).toContain("need the Tasks package");
   await waitFor(() => engineIndexers().length > 0);
   expect(engineIndexers()).not.toContain(VECTOR);
 });
@@ -252,7 +253,7 @@ it("turns embeddings on where Tasks is installed, even if it arrives late", asyn
 
   installTasks();
   await waitFor(() => label.querySelector("input")!.checked);
-  expect(label.textContent).not.toContain("in this tab");
+  expect(label.textContent).not.toContain("need the Tasks package");
   await waitFor(() => engineIndexers().includes(VECTOR));
 });
 
@@ -271,7 +272,7 @@ it("turns embeddings on at mount where Tasks is installed", async () => {
   );
 });
 
-it("keeps the person's own choice over the default", async () => {
+it("lets the person turn embeddings off, but not on without Tasks", async () => {
   installTasks();
   localStorage.setItem("searchboard:embeddings", "off");
   const { root } = makeTree();
@@ -284,9 +285,11 @@ it("keeps the person's own choice over the default", async () => {
   dispose!();
   document.body.innerHTML = "";
   unregisterPlugins(TASKS_IMPORT);
+  // "on" doesn't bring the model into the tab: without Tasks there is none
   localStorage.setItem("searchboard:embeddings", "on");
   const again = mount(root);
   const label2 = await embeddingsToggle(again);
-  expect(label2.querySelector("input")!.checked).toBe(true);
-  await waitFor(() => engineIndexers().includes(VECTOR));
+  expect(label2.querySelector("input")!.checked).toBe(false);
+  await waitFor(() => engineIndexers().length > 0);
+  expect(engineIndexers()).not.toContain(VECTOR);
 });
