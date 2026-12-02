@@ -6,7 +6,15 @@
 import * as Automerge from "@automerge/automerge/slim";
 import { ImmutableString } from "@automerge/automerge/slim";
 import type { AutomergeUrl } from "@automerge/automerge-repo/slim";
-import type { DocMeta, Indexer, ParsedQuery, SearchResult } from "./types.ts";
+import {
+  NO_TASKS,
+  type DocMeta,
+  type Indexer,
+  type IndexerContext,
+  type ParsedQuery,
+  type SearchResult,
+  type TaskAsk,
+} from "./types.ts";
 import { decodeValue, encodeValue } from "./codec.ts";
 
 const BUILTIN_INDEXERS: Record<string, () => Promise<Indexer<any, any>>> = {
@@ -34,7 +42,8 @@ export type ServiceRequest =
   | { op: "extract"; doc: Uint8Array; meta: DocMeta; indexerIds: string[] }
   | { op: "apply"; indexerId: string; url: AutomergeUrl; data: unknown }
   | { op: "search"; query: ParsedQuery }
-  | { op: "state"; indexerId: string };
+  | { op: "state"; indexerId: string }
+  | { op: "ask"; indexerId: string; question: unknown };
 
 export type ExtractResult = Record<
   string,
@@ -47,7 +56,7 @@ export type ServiceResponse<R extends ServiceRequest> = R extends { op: "init" }
     ? ExtractResult
     : R extends { op: "search" }
       ? SearchResult[]
-      : R extends { op: "state" }
+      : R extends { op: "state" | "ask" }
         ? unknown
         : void;
 
@@ -63,11 +72,20 @@ type Entry = { id: string; impl: Indexer<any, any>; state: any };
 const warn = (...args: unknown[]) =>
   console.warn("[searchboard:indexers]", ...args);
 
-export function createIndexerService() {
+/** Where the service has Tasks work done: the tab, which can reach the Tasks package. */
+export type RunTask = (ask: TaskAsk) => Promise<unknown>;
+
+const noTasks: RunTask = () => Promise.reject(new Error(NO_TASKS));
+
+export function createIndexerService(runTask: RunTask = noTasks) {
   let indexers: Entry[] = [];
 
   const find = (id: string) => indexers.find((ix) => ix.id === id);
   const fresh = (impl: Indexer<any, any>) => (impl.init ? impl.init() : null);
+  const contextFor = (ix: Entry): IndexerContext<any> => ({
+    runTask,
+    state: ix.state,
+  });
 
   async function init(
     optional: string[],
@@ -127,7 +145,7 @@ export function createIndexerService() {
       const ix = find(id);
       if (!ix) continue;
       try {
-        const data = await ix.impl.extract(doc, meta);
+        const data = await ix.impl.extract(doc, meta, contextFor(ix));
         if (ix.impl.apply && ix.state !== null)
           ix.state = ix.impl.apply(ix.state, meta.url, data);
         out[id] = { data: encode(data) };
@@ -156,7 +174,7 @@ export function createIndexerService() {
       indexers
         .filter((ix) => ix.impl.query && ix.state)
         .map((ix) =>
-          ix.impl.query!(parsed, ix.state, urlSet).catch((e) => {
+          ix.impl.query!(parsed, ix.state, urlSet, contextFor(ix)).catch((e) => {
             warn(`query failed: ${ix.id}`, e);
             return [] as SearchResult[];
           })
@@ -198,6 +216,12 @@ export function createIndexerService() {
           return search(req.query);
         case "state":
           return find(req.indexerId)?.state ?? null;
+        case "ask": {
+          const ix = find(req.indexerId);
+          if (!ix?.impl.ask)
+            throw new Error(`No indexer ${req.indexerId} that answers questions.`);
+          return ix.impl.ask(req.question, ix.state, contextFor(ix));
+        }
       }
     },
   };

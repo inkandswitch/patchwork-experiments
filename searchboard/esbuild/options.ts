@@ -43,10 +43,13 @@ export const main = {
   entryPoints: ["src/index.tsx"],
   outdir: "dist",
   external: externals,
-  plugins: [solid(), emptyOutdir(["worker"]) as Plugin].concat(
+  plugins: [solid(), emptyOutdir(["worker", "task"]) as Plugin].concat(
     pushworking ? pushworkSync() : []
   ),
   loader: { ".ttf": "dataurl" },
+  // Solid files are compiled by the solid plugin; the maps (src/map/) are
+  // React, marked `@jsxImportSource react`, which the plugin leaves to this.
+  jsx: "automatic",
 } satisfies BuildOptions;
 
 /**
@@ -59,5 +62,17 @@ export const worker = {
   outdir: "dist/worker",
   loader: { ".wasm": "file" },
   assetNames: "[name]-[hash]",
+  plugins: [emptyOutdir() as Plugin].concat(pushworking ? pushworkSync() : []),
+} satisfies BuildOptions;
+
+/**
+ * The embedding model's Tasks work (src/model/embed-task.ts), which a pool's
+ * worker imports by the package's url. Everything is bundled, transformers.js
+ * included; documents come through the pool's Repo (ctx.repo).
+ */
+export const task = {
+  ...shared,
+  entryPoints: { "embed-task": "src/model/embed-task.ts" },
+  outdir: "dist/task",
   plugins: [emptyOutdir() as Plugin].concat(pushworking ? pushworkSync() : []),
 } satisfies BuildOptions;

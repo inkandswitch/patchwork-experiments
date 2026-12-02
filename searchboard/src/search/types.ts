@@ -4,12 +4,45 @@ import type { PluginDescription } from "@inkandswitch/patchwork-plugins";
 
 // ── Public types ──
 
-export type DocMeta = { url: AutomergeUrl; name: string; type: string };
+/** A document to index. `heads` are the heads `extract` sees it at. */
+export type DocMeta = {
+  url: AutomergeUrl;
+  name: string;
+  type: string;
+  heads?: string[];
+};
+
+/**
+ * Work an indexer has done as a task of the Tasks package: the module at
+ * `importUrl` (default export `(input, ctx)`) run on `input` in one of the
+ * person's pools. Asking twice under one `key` while the first is out is
+ * asking once. `needs` as the Tasks package reads them (`browser`, ...).
+ */
+export type TaskAsk = {
+  importUrl: string;
+  input: unknown;
+  key: string;
+  needs?: string[];
+};
+
+/** What `runTask` rejects with where the Tasks package is not installed. */
+export const NO_TASKS = "The Tasks package is not installed here.";
+
+/**
+ * What an indexer is handed besides its arguments: `runTask`, to have heavy
+ * work (a model, a long computation) done as Tasks work instead of in the
+ * search worker, rejecting with NO_TASKS where there are no Tasks, so the
+ * indexer can do it itself; and its own query state as it is now.
+ */
+export type IndexerContext<S = unknown> = {
+  runTask(ask: TaskAsk): Promise<unknown>;
+  state: S | null;
+};
 
 export type Indexer<T, S = unknown> = {
   version: number;
 
-  extract(doc: unknown, meta: DocMeta): Promise<T | null>;
+  extract(doc: unknown, meta: DocMeta, ctx: IndexerContext<S>): Promise<T | null>;
 
   /** Override engine's generic surgical write. Called inside Automerge change(). */
   persist?(stored: any, fresh: T): void;
@@ -19,8 +52,14 @@ export type Indexer<T, S = unknown> = {
   query?(
     query: ParsedQuery,
     state: S,
-    urlSet?: Set<AutomergeUrl> | null
+    urlSet: Set<AutomergeUrl> | null | undefined,
+    ctx: IndexerContext<S>
   ): Promise<SearchResult[]>;
+  /**
+   * Answers a tool's question about what this indexer knows, beyond search
+   * (the embedding indexer embeds texts for the maps). Through `engine.ask`.
+   */
+  ask?(question: unknown, state: S, ctx: IndexerContext<S>): Promise<unknown>;
   filter?(query: ParsedQuery, state: S): Set<AutomergeUrl> | null;
 };
 

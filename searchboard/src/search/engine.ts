@@ -11,6 +11,7 @@ import { parseQuery } from "./query-parser.ts";
 import { createDefaultClient, type IndexerClient } from "./indexer-client.ts";
 import type { IndexerInfo } from "./indexer-service.ts";
 import { decodeValue, isPlainObject } from "./codec.ts";
+import { taskRunner } from "./tasks.ts";
 import type {
   IndexDescription,
   IndexedFolderDoc,
@@ -214,6 +215,7 @@ export class IndexEngine extends EventEmitter<EngineEvents> {
     onProgress?: (p: InitProgress) => void
   ): Promise<void> {
     this.repo = repo;
+    this.client.setTaskRunner(taskRunner(repo));
     const t0 = performance.now();
 
     try {
@@ -280,6 +282,15 @@ export class IndexEngine extends EventEmitter<EngineEvents> {
   // ── State access (for graph tool etc) ──
 
   /** A copy of an indexer's in-memory state (it lives in the search worker). */
+  /**
+   * Asks an indexer something beyond search (see Indexer.ask): the embedding
+   * indexer embeds texts this way, so tools that need the model use the same
+   * one, wherever it runs.
+   */
+  async ask(indexerId: string, question: unknown): Promise<unknown> {
+    return this.client.call({ op: "ask", indexerId, question });
+  }
+
   async getState<S>(indexerId: string): Promise<S | null> {
     if (!this.indexers.some((ix) => ix.id === indexerId)) return null;
     return (await this.client.call({ op: "state", indexerId })) as S | null;
@@ -804,6 +815,9 @@ export class IndexEngine extends EventEmitter<EngineEvents> {
         url: String(meta.url) as AutomergeUrl,
         name: String(meta.name ?? ""),
         type: String(meta.type ?? ""),
+        // the same version as rawDoc, as the repo names it, so work done
+        // elsewhere (Tasks) can read the doc where the worker reads it
+        heads: [...docHandle.heads()],
       };
       let results;
       try {
