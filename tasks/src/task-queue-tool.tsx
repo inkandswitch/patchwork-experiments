@@ -16,6 +16,7 @@ import { JobsSection } from './jobs-view';
 import { readBrowserPoolId } from './browser/pool-id';
 import { NOT_STARTED, watchPoolHost, type PoolHostStatus } from './browser/pool-host';
 import { poolWords } from './pool-words';
+import { HostManners } from './availability-view';
 
 // A queue, as a person sees it: what it lists, how each task stands, which
 // pools are heard serving it (this browser's marked) and what each has, what
@@ -165,6 +166,8 @@ const TaskQueueBrowser = (props: { handle: DocHandle<Queue>; hostRepo: Repo; ele
             {poolWords(here()).long}
           </p>
         </section>
+
+        <HostManners />
 
         <Show when={membership.problem()}>
           <p class="tq-error">{membership.problem()}</p>

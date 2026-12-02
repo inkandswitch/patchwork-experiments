@@ -67,6 +67,11 @@
 // stand down (they then run nothing until a page is loaded again). That
 // denies service; it runs no code.
 //
+// Being a good guest. Every page with a pool host says what it can see of
+// its person (typing here, focus, away) on a channel the pool's worker
+// listens to (host-activity.ts, availability-watch.ts): the pool takes new
+// tasks only while this browser's mode says it may (../availability.ts).
+//
 // The pool's registry. Core fills this page's plugin registry; the page that
 // runs the pool sends its pool's worker that registry's snapshot as the pool
 // starts and whenever any registry changes, registry types made later
@@ -80,6 +85,8 @@ import { storageUrlOf } from '../task-client.js';
 import { pipe } from '../pipe';
 import { BEAT_MS, LAPSE_MS } from '../task-rules.js';
 import { browserPoolId, browserPoolName, forgetPoolLeft, notePoolLeft, poolWasLeft } from './pool-id';
+import { AVAILABILITY_CHANNEL } from '../availability';
+import { watchHostActivity } from './host-activity';
 import { followRegistries } from '../registry-snapshot';
 import type { FromPoolWorker, ServedQueues, ToPoolWorker } from './pool-worker';
 
@@ -331,6 +338,10 @@ class BrowserPoolHost implements PoolHost {
         this.decide();
       }
     };
+    // What this tab can see of its host (is its person using it?), told to
+    // this browser's pool, in whichever tab that runs (host-activity.ts).
+    const guest = new BroadcastChannel(AVAILABILITY_CHANNEL);
+    watchHostActivity((message) => guest.postMessage(message));
     window.addEventListener('pagehide', away);
     document.addEventListener('freeze', away);
     window.addEventListener('pageshow', back);

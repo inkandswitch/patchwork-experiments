@@ -1195,6 +1195,24 @@ try {
     );
   }
 
+  // 51. being a good guest: in "polite" mode, a person typing in any tab of the browser pauses its pool
+  {
+    const setMode = (mode) => `localStorage.setItem('tasksAvailabilityMode', ${J(mode)}); window.dispatchEvent(new Event('patchwork-tasks-availability-mode'))`;
+    await E.js(`${setMode("polite")}; window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))`);
+    const paused = await E.js("probe.served(3000)");
+    const key = await E.js(`probe.ask(${J(NOOP)})`);
+    await sleep(3000);
+    const waited = await E.js(`probe.last(${J(key)})?.state`);
+    await E.js(setMode("always"));
+    const ran = await E.waitFor(`probe.last(${J(key)})?.state === 'succeeded'`, 15_000);
+    const back = await E.js("probe.served(3000)");
+    check(
+      "51 polite mode: a key pressed in a tab that does not hold the pool pauses this browser's pool (it says no slots, and a task asked then waits); back to always, it takes the task",
+      !paused.some((p) => p.pool === poolId) && waited === "waiting" && !!ran && back.some((p) => p.pool === poolId),
+      `while typing, served() heard ${J(paused.map((p) => p.name))} and the task read ${J(waited)}; in always mode again it ${ran ? "succeeded" : "did not run in 15 s"}, served() heard ${J(back.map((p) => p.name))}`,
+    );
+  }
+
   // 11. the queue browser: the pools heard (this browser's marked), each task's runs, and a Stop that stops
   {
     const key = await E.js(`probe.ask(${J(SLEEP)}, { ms: 20000, value: 'eleven' })`);

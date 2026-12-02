@@ -21,6 +21,10 @@
 // this worker hands the latest to every run worker (executor.ts) and
 // discovers nothing itself.
 //
+// It also decides whether the pool takes new tasks just now, from what this
+// browser's tabs say of their person (availability-watch.ts), here because a
+// worker's timers keep time.
+//
 // Its Pool starts only once this worker holds WORKER_LOCK, which it keeps
 // for as long as it lives. The page lets go of the pool's lock as soon as it
 // has called `terminate()` on this worker, but a worker busy in synchronous
@@ -35,6 +39,7 @@ import type { Snapshot } from '../registry-snapshot';
 import { getRepo, setUpImportMap } from '../webworker-lib';
 import { WORKER_PEER } from '../ids';
 import { BrowserExecutor, type RunWorkerLink } from './executor';
+import { watchAvailability } from './availability-watch';
 
 export type ServedQueues = AutomergeUrl[];
 
@@ -154,7 +159,7 @@ async function start(settings: Extract<ToPoolWorker, { type: 'start' }>): Promis
     taskBytes: (taskUrl) => repo.export(taskUrl),
   });
   executor.plugins.set({ snapshot: plugins });
-  return new Pool({
+  const made = new Pool({
     repo: repo as unknown as Docs,
     id: settings.id,
     name: settings.name,
@@ -166,6 +171,9 @@ async function start(settings: Extract<ToPoolWorker, { type: 'start' }>): Promis
     queues: stopping ? [] : queues,
     leftOnPurpose: settings.leftOnPurpose,
   });
+  // Being a good guest: the pool takes tasks only while this browser's person would not mind (see ../availability.ts).
+  watchAvailability((status) => made.taking(status.available));
+  return made;
 }
 
 /**

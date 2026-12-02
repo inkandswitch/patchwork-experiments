@@ -1196,6 +1196,39 @@ describe('the pool', () => {
     expect(runsOf(task).map((run) => run.start)).toEqual([startedAt + LISTEN_MS]);
   });
 
+  it('told not to take: says it has no slots, takes nothing listed, and lets the run it has go on; told to take again, says its slots and takes what waits', async () => {
+    const first = w.ask('first');
+    const { pool, executor } = await w.started('A', { slots: 2 });
+    await settle();
+    expect(statuses(first)).toEqual(['open']);
+    const serving = () => w.net.sent.filter((it) => it.message.type === 'serving').at(-1)!.message;
+    expect(serving()).toMatchObject({ slots: 2, busy: 1 });
+
+    pool.taking(false);
+    expect(serving()).toMatchObject({ slots: 0, busy: 1 });
+    const second = w.ask('second');
+    await settle();
+    await w.clock.advance(LAPSE_MS);
+    expect(statuses(second)).toEqual([]);
+    // the run it has goes on, and ends as it would have
+    expect(executor.of(lastRun(first).id).aborts).toEqual([]);
+    executor.of(lastRun(first).id).events.done('finished');
+    await settle();
+    expect(statuses(first)).toEqual(['succeeded']);
+    expect(statuses(second)).toEqual([]);
+    expect(serving()).toMatchObject({ slots: 0, busy: 0 });
+
+    pool.taking(true);
+    expect(serving()).toMatchObject({ slots: 2 });
+    await w.clock.advance(HOLD_MS);
+    expect(statuses(second)).toEqual(['open']);
+    expect(serving()).toMatchObject({ slots: 2, busy: 1 });
+    // said again and again, nothing changes
+    const sent = w.net.sent.length;
+    pool.taking(true);
+    expect(w.net.sent.length).toBe(sent);
+  });
+
   it('says it serves, on every queue it serves, the moment how many of its slots are busy changes; stopping, it says once that it has no slots, and nothing after', async () => {
     const other = w.repo.create<Queue>({ title: 'other', jobs: {} });
     const { pool, executor } = await w.started('A', { slots: 2, queues: [w.queue.url, other.url] });

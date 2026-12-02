@@ -304,6 +304,21 @@ changes made at once on devices that have not synced all keep: two joins both st
 `ownQueueOf`, `setServed` and `ownQueue` in `src/task-client.js` are the only code that knows this.
 To serve a queue, open it in the Task Queue Browser and press Join queue; there you can also Leave.
 
+**Being a good guest.** A browser that serves a queue is lending someone's computer, and whoever
+is sitting at it comes first. Each browser has a mode, chosen in the queue browser and kept in
+that browser alone (localStorage; a computer's manners are its own, not the account's): *always*
+takes tasks whenever there are any, and is what a browser does until told otherwise; *when I'm not
+busy* pauses for 30 seconds after any typing, clicking or scrolling in a Patchwork tab and, in
+Chrome and Edge, while the CPU is under serious load (read only while a Patchwork tab has focus);
+*only when I'm away* waits until the browser says the person has left the computer alone for a
+minute or locked the screen (Idle Detection: Chrome and Edge, with the person's permission). Every
+tab that takes part in the pool says what it sees (`src/browser/host-activity.ts`), and the
+pool's worker decides once a second (`src/browser/availability-watch.ts`, by
+`src/availability.ts`). A pool that is paused says it has no slots, as one still listening does,
+so no other pool holds back for it and work goes to machines that are taking; the runs it has go
+on to their end. It cannot tell that its person is busy in another app: only the last mode covers
+that. A Node host has no modes.
+
 **One's own queue.** A person always has one: whatever first needs it makes it (a page asking for
 work, the background component as it mounts, the badge as it mounts), and nobody presses
 anything. When the storage document names no `own`, `ownQueue` makes the queue and writes `own`
@@ -339,7 +354,8 @@ the queue's document, what is heard on the queue's channel), and never starting 
   (name, slots, busy, what each has; this browser's marked), a line saying what this browser's
   pool is doing in this page and why, whether this person's browsers serve the queue, whether it
   is their own ("your queue": made for them, served by their browsers), and each
-  listed task: its state (waiting, with what it needs when no pool heard has it; stalled, with
+  listed task (and when this browser takes tasks, with what its pool has decided just now and
+  why): its state (waiting, with what it needs when no pool heard has it; stalled, with
   since when this view has seen it so), its records (which pool took it, when, how it went; a
   stop as a stop), its log, its input (with `keys` hidden), and a Stop while it has not ended.
   Opened, a task also says where its code is (which file of which package, or that it is written
@@ -532,7 +548,8 @@ processes and say what they saw, one line per check or measurement:
   list (nothing registers the package itself there), and the titlebar tool. One pool per profile across tabs; a
   closed, navigated, frozen or hidden holder tab; a newer build taking over; cancel of spinning
   code, also code that read and wrote through `ctx.repo`; two run workers at once; a pool worker
-  that errors or dies; `served()` and the queue browser; (15, 19) what a task writes reaches the
+  that errors or dies; `served()` and the queue browser; (51) in polite mode a key pressed in a tab that does not
+  hold the pool pauses the pool, a task asked then waits, and back in always mode it runs; (15, 19) what a task writes reaches the
   page's Repo through the pipe; (18) on a fresh account, the badge and the background component make own as
   they mount, with nothing pressed, it is served, the pool starts, and a task asked of it runs,
   then Join; with only the badge mounted no pool runs and the badge and queue browser say why; the

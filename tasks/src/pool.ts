@@ -309,6 +309,8 @@ export class Pool {
   private readonly runs = new Map<string, Running>();
   private idle: Slot[] = [];
   private stopped = false;
+  /** Not taking new tasks for now (see `taking`). */
+  private paused = false;
   private reviewing = false;
   private again = false;
   private readonly tick: unknown;
@@ -359,6 +361,24 @@ export class Pool {
       if (!this.queues.has(url)) {
         this.queues.set(url, { heard: new Map() });
       }
+    }
+    this.review();
+  }
+
+  /**
+   * Whether it takes new tasks. Told not to (its machine's person is busy,
+   * see availability.ts), it says it has no slots on every queue, as it does
+   * while still listening, so that nobody holds back for it, and takes
+   * nothing; the runs it has go on. Told to again, it says its slots and
+   * looks at what is listed.
+   */
+  taking(on: boolean) {
+    if (this.stopped || this.paused === !on) {
+      return;
+    }
+    this.paused = !on;
+    for (const queue of this.queues.values()) {
+      this.sayServing(queue);
     }
     this.review();
   }
@@ -492,7 +512,7 @@ export class Pool {
       }
       attempt('looking at a task its queue lists', () => {
         // What it needs is asked of the entry first and of the task last (see `mayClaim`).
-        if (this.stopped || !satisfies(this.has, work.needs)) {
+        if (this.stopped || this.paused || !satisfies(this.has, work.needs)) {
           followed.firstSight = undefined;
           followed.unhold?.();
           return;
@@ -1045,14 +1065,14 @@ export class Pool {
 
   /**
    * Says it serves the queue, with its slots; with none while it is still
-   * listening to the queue, and none, `leaving`, as its last word there. What
-   * it says is what it ranks itself by.
+   * listening to the queue or is not taking (`taking`), and none, `leaving`,
+   * as its last word there. What it says is what it ranks itself by.
    */
   private sayServing(served: Served, leaving = false) {
     const handle = served.handle;
     if (handle) {
       const { id: pool, name } = this.options;
-      const slots = leaving || this.listening(served, this.clock.now()) ? 0 : this.options.slots;
+      const slots = leaving || this.paused || this.listening(served, this.clock.now()) ? 0 : this.options.slots;
       served.said = { slots, busy: this.busy };
       this.send(handle, { type: 'serving', pool, name, slots, busy: this.busy, has: this.has } satisfies Omit<ServingMessage, keyof Stamp>);
     }
