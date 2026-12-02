@@ -215,7 +215,21 @@ that one machine serves.
   tab crashed, the run reads `lost` and counts toward the three. A pool that sleeps (a laptop's
   lid) and wakes after another took its task still makes the later run give way, since the
   earlier run in the list has the task: a pool that sees its own beat arrive a lapse late could
-  give its runs up instead. Waits on a pool that outlives its tab, and on a case for the second.
+  give its runs up instead. Waits on the next item, and on a case for the second.
+- **A pool that outlives its tab.** Tried 2026-12-01 with `probes/worker-kinds.mjs` in Chrome 158
+  and Safari 27 (Firefox not tried). In both, a shared worker has no `Worker` to construct: it
+  can start no dedicated worker and so end none, and a pool that lived in a shared worker could
+  not own run workers it can end. What both allow: a shared worker talks directly to a dedicated
+  worker a page started, over a port the page hands both; the page ends that worker while it
+  spins; and the shared worker sees a worker gone, ended or its page gone, by a Web Lock the
+  worker held (0.1 s after its page went; 0.3 s in Safari and 2.1 s in Chrome after a spinning
+  one was ended). The port's `close` event was not seen in either. So a pool's bookkeeping (the
+  documents, the beat, the ranking) could live in a shared worker while pages own the run
+  workers: closing a tab would then cost the runs whose workers that tab owned, recorded at once
+  by a pool that is still there, and not every run and a new pool. It needs pages to offer their
+  run workers to the shared pool, a way to documents for a shared worker (it has no page's Repo
+  to pipe to), and one pool per profile kept by the shared worker's name and not by a lock.
+  Waits on which Patchwork this is built for.
 - **Code no pool can load.** A pool declines only what it knows it cannot load whatever the code
   is (a url of a kind it cannot import, a bare name a Node host does not share). Code that needs
   a browser's globals as it is imported, or as it runs, still fails for good on a Node host that
