@@ -67,6 +67,9 @@ function load(onProgress?: (p: ModelProgress) => void) {
           device,
           dtype,
           progress_callback,
+          // errors only: on WebGPU it warns, as it loads, that it runs the
+          // shape arithmetic on the CPU, which it does on purpose
+          session_options: { logSeverityLevel: 3 },
         });
         console.log(`[searchboard:model] loaded on ${device} (${dtype})`);
         return { tokenizer, model, device };
