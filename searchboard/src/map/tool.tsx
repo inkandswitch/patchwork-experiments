@@ -18,7 +18,6 @@ import type { MapPoint } from './MapView.tsx';
 import { loadMapView } from './deck.ts';
 import type { ScenePoint } from './SceneView3D.tsx';
 import {
-  INDEXABLE_TYPES,
   embedderOf,
   openIndex,
   reindexed,
@@ -60,7 +59,6 @@ type Mode = '2d' | '3d';
 
 const LS_TYPE_FILTERS = 'embeddings-map:type-filters';
 const LS_OVERRIDES = 'embeddings-map:overrides';
-const DEFAULT_INCLUDED_TYPES = new Set(['essay']);
 
 function loadMap<K, V>(key: string): Map<K, V> {
   try {
@@ -247,18 +245,14 @@ const EmbeddingsMap = ({ repo, docUrl, hostElement, mode }: {
     return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
   }, [leafDocs]);
 
-  const typeEnabled = useCallback(
-    (type: string) => INDEXABLE_TYPES.has(type) && (typeFilters.get(type) ?? DEFAULT_INCLUDED_TYPES.has(type)),
-    [typeFilters],
-  );
+  // every type is on the map until it's switched off
+  const typeEnabled = useCallback((type: string) => typeFilters.get(type) ?? true, [typeFilters]);
 
   const rows = useMemo(
     () =>
       leafDocs.map((leaf) => {
-        const indexable = INDEXABLE_TYPES.has(leaf.doc.type);
-        const override = overrides.get(leaf.doc.url);
-        const included = indexable && (override ?? typeEnabled(leaf.doc.type));
-        return { leaf, included, indexable };
+        const included = overrides.get(leaf.doc.url) ?? typeEnabled(leaf.doc.type);
+        return { leaf, included };
       }),
     [leafDocs, overrides, typeEnabled],
   );
@@ -327,7 +321,7 @@ const EmbeddingsMap = ({ repo, docUrl, hostElement, mode }: {
   const toggleTypeFilter = useCallback((type: string) => {
     setTypeFilters((prev) => {
       const next = new Map(prev);
-      next.set(type, !(next.get(type) ?? DEFAULT_INCLUDED_TYPES.has(type)));
+      next.set(type, !(next.get(type) ?? true));
       saveMap(LS_TYPE_FILTERS, next);
       return next;
     });
@@ -416,8 +410,7 @@ const EmbeddingsMap = ({ repo, docUrl, hostElement, mode }: {
               key={type}
               className="button button--xs"
               data-active={typeEnabled(type) || undefined}
-              disabled={!!working || !INDEXABLE_TYPES.has(type)}
-              title={INDEXABLE_TYPES.has(type) ? undefined : 'The index doesn’t read text from this type'}
+              disabled={!!working}
               onClick={() => toggleTypeFilter(type)}
             >
               {type}<span className="badge badge--count">{count}</span>
@@ -461,7 +454,7 @@ const EmbeddingsMap = ({ repo, docUrl, hostElement, mode }: {
                       type="checkbox"
                       className="checkbox"
                       checked={row.included}
-                      disabled={!!working || !row.indexable}
+                      disabled={!!working}
                       onChange={() => toggleOverride(row.leaf.doc.url, row.included)}
                     />
                   </td>

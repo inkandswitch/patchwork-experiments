@@ -211,7 +211,7 @@ Text extraction (`text-extraction.ts`) uses typed JSONPath rules for known docum
 | `datatype` | 3       | `ImmutableString`        | `{ typeToUrls: Map<string, Set<url>>, docToType: Map<url, string> }` | `{ type }`  | `type:X` | —             |
 | `title`    | 3       | `ImmutableString`        | `Map<url, TitleEntry>`                                               | `{ title }` | —        | —             |
 | `fulltext` | 6       | `Record<string, number>` | Inverted index + reverse index + BM25 stats                          | —           | —        | surgical diff |
-| `nomic-embed-1.5` (on with Tasks) | 4 | `{ vector: Uint8Array, textHash }` | `Map<url, { vector: Float32Array, textHash }>` | — | — | — |
+| `nomic-embed-1.5` (on with Tasks; every type with text) | 5 | `{ vector: Uint8Array, textHash }` | `Map<url, { vector: Float32Array, textHash }>` | — | — | — |
 
 ## Heavy Work Runs as Tasks
 

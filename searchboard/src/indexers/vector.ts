@@ -15,7 +15,7 @@ import {
   type ParsedQuery,
   type SearchResult,
 } from "../search/types.ts";
-import { TEXT_TYPES, extractText } from "../search/text-extraction.ts";
+import { extractText } from "../search/text-extraction.ts";
 import type { EmbedInput, EmbedOutput } from "../model/embed-task.ts";
 import type { Purpose } from "../model/nomic.ts";
 
@@ -117,11 +117,11 @@ const asBytes = (v: Float32Array) =>
   new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice();
 
 export const vectorIndexer: Indexer<VectorData, VectorState> = {
-  version: 4,
+  version: 5,
 
   async extract(doc, meta, ctx): Promise<VectorData | null> {
-    // only the types whose text the extraction knows where to find
-    if (!TEXT_TYPES.has(meta.type)) return null;
+    // any type: where the extraction has no rule for it, every string the
+    // doc holds (code, a notebook's cells, a grid's cells) is its text
     const text = extractText(doc, meta.type);
     if (!text.trim()) return null;
     const textHash = hashText(text);

@@ -6,13 +6,11 @@
 import type { AutomergeUrl, Repo } from "@automerge/automerge-repo/slim";
 import type { DocLink } from "@inkandswitch/patchwork-filesystem";
 import { IndexEngine } from "../search/engine.ts";
-import { TEXT_TYPES, extractText } from "../search/text-extraction.ts";
+import { extractText } from "../search/text-extraction.ts";
 import type { EmbedAnswer, VectorState } from "../indexers/vector.ts";
 import type { Purpose } from "../model/nomic.ts";
 
 export const VECTOR_INDEXER = "nomic-embed-1.5";
-/** The types the embedding index embeds. */
-export const INDEXABLE_TYPES = TEXT_TYPES;
 
 export type LeafDoc = {
   doc: DocLink;

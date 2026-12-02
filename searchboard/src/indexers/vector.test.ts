@@ -93,10 +93,18 @@ describe("vectorIndexer.extract", () => {
     expect(embedTexts).not.toHaveBeenCalled();
   });
 
-  it("skips types it can't read text from, and documents with no text", async () => {
+  it("embeds a type with no text rule by every string it holds", async () => {
+    const { asked, ctx } = context(answerDoc(fakeVector("cube")));
+    const scad = { source: "cube(10);", "@patchwork": { type: "openscad" } };
+    const data = await vectorIndexer.extract(scad, { ...meta(), type: "openscad" }, ctx);
+    expect(asked).toHaveLength(1);
+    expect(data!.textHash).toBe(hashText(["cube(10);", "openscad"].join("\n")));
+  });
+
+  it("skips documents with no text", async () => {
     const { asked, ctx } = context(answerDoc(fakeVector("x")));
-    expect(await vectorIndexer.extract({ content: "x" }, { ...meta(), type: "image" }, ctx)).toBeNull();
     expect(await vectorIndexer.extract(essay("   "), meta(), ctx)).toBeNull();
+    expect(await vectorIndexer.extract({ bytes: new Uint8Array(4) }, { ...meta(), type: "image" }, ctx)).toBeNull();
     expect(asked).toHaveLength(0);
   });
 });

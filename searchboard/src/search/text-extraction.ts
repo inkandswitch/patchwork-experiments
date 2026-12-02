@@ -7,9 +7,6 @@ const DEFAULT_RULES: Record<string, string> = {
   chat: "$.title, $.messages[*].content.text",
 };
 
-/** The types whose text this knows where to find; others get every string they hold. */
-export const TEXT_TYPES: ReadonlySet<string> = new Set(Object.keys(DEFAULT_RULES));
-
 export function extractText(doc: unknown, docType: string): string {
   const rule = DEFAULT_RULES[docType];
   if (rule) {
