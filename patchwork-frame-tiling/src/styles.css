@@ -961,9 +961,10 @@ patchwork-view {
 
 /* --- Drag & drop to rearrange panels --- */
 
-/* The header is the panel's handle (see TilePanel); the datatype icon drags
-   the document. */
-.tile-panel__header {
+/* The header is the panel's handle (see TilePanel), its datatype icon
+   included. */
+.tile-panel__header,
+.tile-panel__doc-icon {
   cursor: grab;
 }
 
@@ -972,26 +973,49 @@ patchwork-view {
   cursor: grabbing;
 }
 
-.tile-panel__doc-icon {
-  cursor: grab;
-}
-
 /* The panel being dragged recedes. */
 .tile-panel--dragging {
   opacity: 0.4;
 }
 
-/* Drop surface over a candidate target panel's body during a drag. */
+/* Covers a panel's body during a drag when its view mustn't see it. */
 .tile-dropzone {
   position: absolute;
   inset: 0;
   z-index: 2;
 }
 
+/* The bands along a target panel's edges that always split it, whatever its
+   view takes (the width matches EDGE_BAND_* in dropTarget.ts). Faintly
+   washed, so a split is findable over a view that takes the drop. */
+.tile-dropzone__band {
+  position: absolute;
+  z-index: 2;
+  background: var(--tile-accent-wash);
+  opacity: 0.35;
+}
+.tile-dropzone__band--left,
+.tile-dropzone__band--right {
+  top: 0;
+  bottom: 0;
+  width: min(36px, 15%);
+}
+.tile-dropzone__band--top,
+.tile-dropzone__band--bottom {
+  left: 0;
+  right: 0;
+  height: min(36px, 15%);
+}
+.tile-dropzone__band--left { left: 0; }
+.tile-dropzone__band--right { right: 0; }
+.tile-dropzone__band--top { top: 0; }
+.tile-dropzone__band--bottom { bottom: 0; }
+
 /* Edge preview: a wash over the half the drop will land in, ruled on the
    edge that will become the new seam. */
 .tile-dropzone__preview {
   position: absolute;
+  z-index: 2;
   background: var(--tile-accent-wash);
   pointer-events: none;
   transition: inset 0.08s ease;

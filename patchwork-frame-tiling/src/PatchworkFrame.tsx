@@ -83,6 +83,7 @@ import {
 import { CommentsOpener, DocScope, type ScopedProvider } from "./docScope";
 import { DocIcon } from "./DocIcon";
 import { setPatchworkDragData } from "./dnd";
+import { routeDrop, viewTakesDrag } from "./dropTarget";
 import "./styles.css";
 import type {
   Drawer,
@@ -657,82 +658,114 @@ const ToolMenu = ({
 };
 
 /**
- * Where over `el` the cursor is: the middle (stacking, when `canStack`), or
- * else the nearest edge (the 4 triangular drop zones). The middle is the
- * central 40% each way, so the edges stay easy targets.
- */
-const computeDropSide = (
-  event: { clientX: number; clientY: number },
-  el: HTMLElement,
-  canStack: boolean,
-): DropSide => {
-  const r = el.getBoundingClientRect();
-  const x = r.width ? (event.clientX - r.left) / r.width : 0.5;
-  const y = r.height ? (event.clientY - r.top) / r.height : 0.5;
-  if (canStack && Math.abs(x - 0.5) < 0.2 && Math.abs(y - 0.5) < 0.2)
-    return "center";
-  const dist = { left: x, right: 1 - x, top: y, bottom: 1 - y };
-  let side: DropSide = "right";
-  let min = Infinity;
-  (Object.keys(dist) as (keyof typeof dist)[]).forEach((k) => {
-    if (dist[k] < min) {
-      min = dist[k];
-      side = k;
-    }
-  });
-  return side;
-};
-
-/**
- * Drop surface laid over a panel's body while a drag is active (every panel
- * but a dragged one; a panel whose *tab* is dragged is a target too). It sits
- * above the embedded view so drag events land here rather than inside an
- * iframe/tool, previews the target edge (or the middle, to stack), and
- * commits the move on drop.
+ * A panel body's part in a drag (every panel but a dragged one; a panel whose
+ * *tab* is dragged is a target too). The view gets first say (see
+ * {@link routeDrop}): a drop it takes is its own, and the frame only clears
+ * up. Anything it doesn't take is the frame's, previewed and committed here.
+ * Bands along the edges sit above the view so a split is always possible,
+ * even over a view that takes everything or an iframe that swallows events.
+ * When the view is showing the very document being dragged, `frameOwnsBody`
+ * covers it entirely, so nothing is dropped into itself.
+ *
+ * Listeners are native and on the body itself: the view's container isn't
+ * React's, and the capture/bubble pair is how we learn whether the view took
+ * the event — if it stops it, the bubble never comes back and we assume so.
  */
 const DropZones = ({
   leaf,
   ops,
   canStack,
+  frameOwnsBody,
+  bodyRef,
 }: {
   leaf: LeafNode;
   ops: LayoutOps;
   canStack: boolean;
+  frameOwnsBody: boolean;
+  bodyRef: RefObject<HTMLDivElement>;
 }) => {
   const [side, setSide] = useState<DropSide | null>(null);
-  const ref = useRef<HTMLDivElement>(null);
+  const { drop, endDrag } = ops;
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    // Until the event bubbles back un-taken, the view has it.
+    let viewHasIt = true;
+    const assumeView = () => {
+      viewHasIt = true;
+      setSide(null);
+    };
+    const route = (event: DragEvent) =>
+      routeDrop({
+        x: event.clientX,
+        y: event.clientY,
+        rect: body.getBoundingClientRect(),
+        canStack,
+        frameOwnsBody,
+        viewTakes:
+          viewTakesDrag(event) || (event.type === "drop" && viewHasIt),
+      });
+    const onOver = (event: DragEvent) => {
+      const next = route(event);
+      viewHasIt = next === null;
+      setSide(next);
+      if (next === null) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    };
+    const onLeave = (event: DragEvent) => {
+      if (!body.contains(event.relatedTarget as Node | null)) setSide(null);
+    };
+    const onDrop = (event: DragEvent) => {
+      const next = route(event);
+      setSide(null);
+      if (next === null) {
+        endDrag();
+        return;
+      }
+      event.preventDefault();
+      drop(leaf.id, next);
+    };
+    body.addEventListener("dragover", assumeView, true);
+    body.addEventListener("dragover", onOver);
+    body.addEventListener("dragleave", onLeave);
+    body.addEventListener("drop", onDrop);
+    return () => {
+      body.removeEventListener("dragover", assumeView, true);
+      body.removeEventListener("dragover", onOver);
+      body.removeEventListener("dragleave", onLeave);
+      body.removeEventListener("drop", onDrop);
+    };
+  }, [bodyRef, canStack, frameOwnsBody, drop, endDrag, leaf.id]);
   return (
-    <div
-      ref={ref}
-      className="tile-dropzone"
-      onDragOver={(event) => {
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "move";
-        if (ref.current) setSide(computeDropSide(event, ref.current, canStack));
-      }}
-      onDragLeave={(event) => {
-        // Ignore leaves into child nodes of the overlay.
-        if (event.currentTarget.contains(event.relatedTarget as Node | null))
-          return;
-        setSide(null);
-      }}
-      onDrop={(event) => {
-        event.preventDefault();
-        const dropSide = ref.current
-          ? computeDropSide(event, ref.current, canStack)
-          : (side ?? "right");
-        setSide(null);
-        ops.drop(leaf.id, dropSide);
-      }}
-    >
+    <>
+      {frameOwnsBody ? (
+        <div className="tile-dropzone" />
+      ) : (
+        (["left", "right", "top", "bottom"] as const).map((edge) => (
+          <div
+            key={edge}
+            className={`tile-dropzone__band tile-dropzone__band--${edge}`}
+          />
+        ))
+      )}
       {side && (
         <div
           className={`tile-dropzone__preview tile-dropzone__preview--${side}`}
         />
       )}
-    </div>
+    </>
   );
 };
+
+/** The drag data of a panel with no document, which no view will read. */
+const PANEL_DRAG_TYPE = "application/x-patchwork-tiling-panel";
+
+/**
+ * A panel being dragged whole: covered, so its own view can't take it (a
+ * document dropped into itself). Nothing here accepts, so it reads as no-drop.
+ */
+const DragGhost = () => <div className="tile-dropzone" />;
 
 /**
  * A document's name, renamable in place: double-click it (a lone document's
@@ -826,6 +859,7 @@ const StackTab = ({
   preview,
   ops,
   icon,
+  toolId,
   onEditing,
   children,
 }: {
@@ -843,13 +877,16 @@ const StackTab = ({
    * document, click for "View as…"). Other tabs draw their datatype's icon.
    */
   icon?: ReactNode;
+  /** The tool it's showing in, if it's the showing tab (carried on a drag). */
+  toolId?: string;
   /** Told when this tab's name starts and stops being edited. */
   onEditing?: (editing: boolean) => void;
   /** Shown after the title: the showing tab's tool label, if any. */
   children?: ReactNode;
 }) => {
   const title = useDocTitle(url);
-  const datatypeIcon = useDatatypeIcon(useDocType(url));
+  const type = useDocType(url);
+  const datatypeIcon = useDatatypeIcon(type);
   const [editing, setEditingState] = useState(false);
   const setEditing = useCallback(
     (value: boolean) => {
@@ -893,7 +930,7 @@ const StackTab = ({
         event.stopPropagation();
         setPatchworkDragData(
           event.dataTransfer,
-          { url, name: title },
+          { url, name: title, type, toolId },
           "patchwork-frame-tiling",
         );
         ops.beginDrag(leafId, index);
@@ -1067,9 +1104,9 @@ const TilePanel = ({
     };
   }, [leaf.id, getContainer, parkContainer]);
 
-  // The datatype's icon doubles as a drag handle for the *document* (as
-  // opposed to the header, which drags the panel): drop it into a folder, a
-  // canvas, another doc, or out of the app as a link.
+  // Every drag carries the document it moves (the header's, or a tab's), so
+  // a view that takes documents can take it: a folder, a canvas, another doc,
+  // or out of the app as a link. What no view takes, the frame lays out.
   const datatypeIcon = useDatatypeIcon(type);
   const dragDocUrl = !isEmpty ? resolvedUrl : undefined;
 
@@ -1117,6 +1154,10 @@ const TilePanel = ({
 
   const { tabs: stackTabs, active: activeTab } = leafTabs(leaf);
   const stacked = !isRootFolder && stackTabs.length > 1;
+  // This panel's showing tab is what's being dragged: its view mustn't take
+  // it (a document dropped into itself), so the frame has the whole body.
+  const draggingOwnDoc =
+    ops.draggingId === leaf.id && ops.draggingTab === activeTab;
 
   // Many tabs: the strip scrolls sideways (a mouse wheel scrolls it too),
   // fades at an edge with more beyond it, keeps the showing tab in view, and
@@ -1233,26 +1274,13 @@ const TilePanel = ({
     <button
       type="button"
       className="tile-panel__doc-icon"
-      title={hasToolChoice ? "View as… (drag to move the document)" : "Drag document"}
+      title={hasToolChoice ? "View as…" : undefined}
       aria-haspopup={hasToolChoice ? "menu" : undefined}
       aria-expanded={hasToolChoice ? toolMenuOpen : undefined}
       data-tool-menu-toggle={hasToolChoice || undefined}
       onClick={(event) => hasToolChoice && toggleToolMenu(event)}
-      draggable
-      onDragStart={(event) => {
-        // Not a panel move: keep the frame's own drag handling out of it.
-        event.stopPropagation();
-        setPatchworkDragData(
-          event.dataTransfer,
-          {
-            url: dragDocUrl,
-            name: title,
-            type,
-            toolId: effectiveToolId,
-          },
-          "patchwork-frame-tiling",
-        );
-      }}
+      // No drag of its own: grabbing it drags whatever it sits in (the header,
+      // or the showing tab), like any other part of it.
     >
       <DocIcon name={datatypeIcon} />
     </button>
@@ -1273,12 +1301,22 @@ const TilePanel = ({
       className="tile-panel__header"
       ref={headerRef}
       // The header is the panel's handle: drag it (its title, or any bare part
-      // of it) to move the whole panel. Tabs and the datatype icon start their
-      // own drags instead, and nothing drags while a name is being edited.
+      // of it) to move the whole panel, or drop its document into a view that
+      // takes it. Tabs start their own drags instead, and nothing drags while a
+      // name is being edited.
       draggable={!editingTitle}
       onDragStart={(event) => {
-        event.dataTransfer.effectAllowed = "move";
-        event.dataTransfer.setData("text/plain", leaf.id);
+        if (dragDocUrl) {
+          setPatchworkDragData(
+            event.dataTransfer,
+            { url: dragDocUrl, name: title, type, toolId: effectiveToolId },
+            "patchwork-frame-tiling",
+          );
+        } else {
+          // An empty panel: only the frame can do anything with it.
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData(PANEL_DRAG_TYPE, leaf.id);
+        }
         if (panelRef.current) {
           event.dataTransfer.setDragImage(panelRef.current, 24, 16);
         }
@@ -1334,6 +1372,7 @@ const TilePanel = ({
                 preview={!!tab.preview}
                 ops={ops}
                 icon={index === activeTab ? docIconButton : undefined}
+                toolId={index === activeTab ? effectiveToolId : undefined}
                 onEditing={onEditingTitle}
               >
                 {index === activeTab && toolLabel}
@@ -1424,7 +1463,16 @@ const TilePanel = ({
       </div>
     </div>
     <div className="tile-panel__body" ref={slotRef}>
-      {isDropTarget && <DropZones leaf={leaf} ops={ops} canStack={canStack} />}
+      {isDragging && <DragGhost />}
+      {isDropTarget && (
+        <DropZones
+          leaf={leaf}
+          ops={ops}
+          canStack={canStack}
+          frameOwnsBody={draggingOwnDoc}
+          bodyRef={slotRef}
+        />
+      )}
     </div>
   </div>
 );
