@@ -46,7 +46,7 @@ export function waitingIn(doc) {
   const stop = stopOf(doc)
   const tokens = stop?.data?.unit === "tokens"
   if (stop?.kind === STOP.budget && (tokens || !doc.workflow?.orchestratorUrl)) {
-    return [{ kind: "budget", scope: "session", callId: `budget:${stop.at}`, ...(tokens ? { unit: "tokens" } : {}), spent: stop.data?.spent ?? null, limit: stop.data?.limit ?? null }]
+    return [{ kind: "budget", scope: "session", callId: `budget:${stop.at}`, ...(tokens ? { unit: "tokens" } : {}), ...(stop.data?.listPrice ? { listPrice: true } : {}), spent: stop.data?.spent ?? null, limit: stop.data?.limit ?? null }]
   }
   const approvals = callsAwaitingApproval(doc).map((call) => ({
     kind: "approval",

@@ -246,9 +246,12 @@ export function renderLiftItem(item, { onOpen = null, showStep = true, splice = 
 }
 
 /** One line on a spent budget: a session's, or a whole workflow's. */
-export function describeBudget({ spent, limit, notStarted, stopped = 0, ask: askFor = null, scope, unit }) {
+export function describeBudget({ spent, limit, notStarted, stopped = 0, ask: askFor = null, scope, unit, listPrice = false }) {
   if (scope === "session" && unit === "tokens") {
     return `Used ${spent.toLocaleString("en")} of ${budgetAmount(limit, unit)} in this Patchwork session. Give more to resume. Tokens include cached input. Your ChatGPT plan has its own allowance.`
+  }
+  if (scope === "session" && listPrice) {
+    return `Used ${dollars(spent)} of its ${dollars(limit)} budget, at list prices: what this use would cost by the token. Your ChatGPT plan pays and has its own allowance. Give more to resume.`
   }
   if (scope === "session") return `Spent its ${dollars(limit)} budget (${dollars(spent)}) and stopped part-way. It carries on from there if it is given more.`
 

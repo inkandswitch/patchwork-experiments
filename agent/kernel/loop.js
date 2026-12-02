@@ -19,7 +19,7 @@
 import { CALL, WHERE } from "../session/schema.js"
 import { STOP, stopOf, stoppedFromOutside } from "../session/status.js"
 import { askOf, covered, needsApproval, ownGrant } from "../session/grants.js"
-import { addUsage, compareRequestText, costOf, dollars } from "../session/usage.js"
+import { addUsage, compareRequestText, costOf, dollars, isPriced } from "../session/usage.js"
 import { resultsToKeepWhole, pinResult, rejectSentImages, toRequest, estimateInput, compactionWindow, DENIED_RESULT } from "../session/request.js"
 import { makeTurn, textBlock, contextBlock, reasoningBlock, callBlock, resultBlock, summaryBlock, attachmentBlock, noticeBlock, carryOf } from "../session/blocks.js"
 import { unansweredCalls, callsAwaitingApproval, questionsAwaitingAnswer, runnableCalls, findCall, findResult, move, results as landed } from "../session/calls.js"
@@ -1087,8 +1087,22 @@ export function quieterReasoning(current, capabilities, maxTokens) {
   return { max_tokens: Math.max(512, cap) }
 }
 
-function checkBudget({ store, provider, emit }) {
+/**
+ * Has this session reached its checkpoint? A provider that sets one (a plan,
+ * which bills nothing per request) is checked in dollars at list prices when
+ * the model's are known, so a large model with nothing cached counts for far
+ * more than a small one reading from the cache, and in raw tokens only when
+ * they are not. Otherwise only a budget the session's config gives is checked.
+ */
+function checkBudget({ store, provider, emit, prices }) {
   const doc = store.doc()
+  if (provider.limits?.sessionDollars != null && isPriced(prices)) {
+    const configured = doc.config?.budget
+    const limit = Number.isFinite(configured) && configured >= 0 ? configured : provider.limits.sessionDollars
+    const spent = doc.usage?.cost ?? 0
+    if (spent < limit) return null
+    return stopForBudget(store, { spent, limit, unit: "dollars", listPrice: true }, emit)
+  }
   if (provider.limits?.sessionTokens != null) {
     const configured = doc.config?.tokenBudget
     const limit = Number.isFinite(configured) && configured >= 0 ? configured : provider.limits.sessionTokens
@@ -1119,11 +1133,13 @@ export function spentBudget(doc) {
  * someone speaks to it.
  */
 function stopForBudget(store, budget, emit) {
-  const { spent, limit, unit } = budget
+  const { spent, limit, unit, listPrice } = budget
   const tokens = unit === "tokens"
   const text = tokens
     ? `Paused at this session’s ${limit.toLocaleString("en")}-token budget after using ${spent.toLocaleString("en")} input and output tokens.`
-    : `Stopped: this session has spent its ${dollars(limit)} budget (${dollars(spent)}). It carries on only if it is given more.`
+    : listPrice
+      ? `Paused at this session’s ${dollars(limit)} budget after using ${dollars(spent)} at list prices. The plan pays; that is what the same use costs by the token.`
+      : `Stopped: this session has spent its ${dollars(limit)} budget (${dollars(spent)}). It carries on only if it is given more.`
   store.change((d) => {
     d.turns.push(makeTurn("assistant", [noticeBlock(STOP.budget, text, budget)]))
     if (d.reconnecting != null) d.reconnecting = null

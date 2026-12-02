@@ -40,7 +40,7 @@
  * limits move, and a refused request costs nothing.
  */
 
-import { DEFAULT_TOKEN_BUDGET } from "../session/usage.js"
+import { DEFAULT_TOKEN_BUDGET, DEFAULT_LIST_BUDGET } from "../session/usage.js"
 import { Interruption } from "../net/network.js"
 import { sseEvents, readBody, providerSays, watchdog, sleep, isRetryable, retryDelay, QUIET_MS } from "./http.js"
 
@@ -647,7 +647,9 @@ export async function models({ key, fetchImpl = fetch } = {}) {
         id: m.slug ?? m.id,
         label: m.display_name ?? m.name ?? m.slug ?? m.id,
         context: m.context_window ?? m.context_length ?? null,
-        // The plan pays: no price per token.
+        // The plan pays, so the route lists no price per token. What a
+        // request is worth is still told from the API's list prices
+        // (`listPricedAs` below; providers/catalogue.js modelInfo).
         promptPerM: null,
         completionPerM: null,
         tools: m.supports_tools !== false,
@@ -671,6 +673,16 @@ function effortsOf(m) {
   return { efforts, defaultEffort: typeof defaultEffort === "string" ? defaultEffort : null }
 }
 
+/**
+ * The OpenRouter catalogue entry that holds a plan model's list prices: the
+ * same model, sold by the token. The plan pays for the session, but a large
+ * model with nothing cached uses far more of it than a small one reading from
+ * the cache, and only prices tell those apart (session/usage.js costOf).
+ */
+export function listPricedAs(modelId) {
+  return typeof modelId === "string" && modelId ? `openai/${modelId}` : null
+}
+
 /** One line for a picker. */
 export function describeModel(model) {
   const parts = [model.label]
@@ -689,7 +701,10 @@ export default {
   id,
   name,
   signIn,
-  limits: { outputCap: false, sessionTokens: DEFAULT_TOKEN_BUDGET },
+  // A session checkpoint, in dollars at list prices when the model's are
+  // known, else in raw tokens (kernel/loop.js checkBudget).
+  limits: { outputCap: false, sessionDollars: DEFAULT_LIST_BUDGET, sessionTokens: DEFAULT_TOKEN_BUDGET },
+  listPricedAs,
   stream,
   models,
   describeModel,

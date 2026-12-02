@@ -64,8 +64,38 @@ export async function modelInfo(providerId, modelId, { key = null, fetchImpl = u
   } catch {
     info = null
   }
-  if (info) infoMemo.set(memoKey, info)
+  let settled = true
+  if (info) ({ info, settled } = await withListPrices(providerId, info))
+  // Prices that could not be fetched are asked for again next time.
+  if (info && settled) infoMemo.set(memoKey, info)
   return info
+}
+
+/**
+ * A model whose provider lists no prices — a plan that pays by the month —
+ * priced from the OpenRouter catalogue entry its provider names for it
+ * (`listPricedAs`), so a session can still be told what it is worth. The
+ * catalogue is public, and fetched directly (not through the provider's own
+ * lane). Unreachable, or not listed: the model stays unpriced.
+ */
+async function withListPrices(providerId, info) {
+  if (info.promptPerM != null || providerId === "openrouter") return { info, settled: true }
+  let pricedAs = null
+  try {
+    pricedAs = getProvider(providerId).listPricedAs?.(info.id) ?? null
+  } catch {
+    /* an unknown provider names nothing */
+  }
+  if (!pricedAs) return { info, settled: true }
+  try {
+    const { models } = await loadCatalogue("openrouter")
+    const listed = models.find((m) => m.id === pricedAs)
+    if (!listed || listed.promptPerM == null) return { info, settled: true }
+    const { promptPerM, completionPerM, cacheReadPerM, cacheWritePerM, longContext } = listed
+    return { info: { ...info, promptPerM, completionPerM, cacheReadPerM, cacheWritePerM, longContext: longContext ?? null, listPricedAs: pricedAs }, settled: true }
+  } catch {
+    return { info, settled: false }
+  }
 }
 
 /** Tests only: forget what was memoized. */
