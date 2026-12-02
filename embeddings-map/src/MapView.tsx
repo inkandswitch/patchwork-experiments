@@ -13,7 +13,8 @@ import type { Point2D, Projector } from './projection';
 import type { LeafDoc } from './tool';
 import type { AutomergeUrl, Repo } from '@automerge/automerge-repo';
 import type { ExtractionRules } from './embeddings';
-import { embedQuery, embedText, serializeDoc } from './embeddings';
+import { hashString, serializeDoc } from './embeddings';
+import { embedderFor } from './task-embedder';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -341,7 +342,7 @@ export function MapView({
     setSearchLoading(true);
     searchTimerRef.current = setTimeout(async () => {
       try {
-        const vec = await embedQuery(searchText.trim());
+        const [vec] = await (await embedderFor(repo)).embedTexts([searchText.trim()], 'search');
         const pos = projector.transformPoint(vec);
         setSearchPin({ pos, vec });
         setSearchSimilar(rankBySimilarity(vec, liveVectorsRef.current, points, SIMILAR_COUNT));
@@ -408,7 +409,14 @@ export function MapView({
             const result = await serializeDoc(repo, pt.leaf, extractionRules);
             if (!result) return;
 
-            const newVec = await embedText(result.text);
+            const embedder = await embedderFor(repo);
+            const embedded = await embedder.embedDoc(
+              pt.leaf,
+              extractionRules.get(pt.leaf.doc.type),
+              hashString(result.text),
+            );
+            if (!embedded) return;
+            const newVec = embedded.vector;
             liveVectorsRef.current.set(url, newVec);
 
             const newPos = projector.transformPoint(newVec);

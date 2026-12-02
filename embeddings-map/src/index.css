@@ -368,3 +368,62 @@
   border-radius: 50%;
   animation: emap-spin 0.7s linear infinite;
 }
+
+/* The 3D view (Embeddings 3D) */
+
+.eview {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  font-family: var(--emap-family);
+}
+
+.eview__controls {
+  position: absolute;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: var(--studio-space-sm, 0.5rem);
+}
+
+.eview__button {
+  padding: 0.25rem 0.7rem;
+  font: inherit;
+  font-size: 0.8125rem;
+  color: var(--emap-fg);
+  background: color-mix(in oklch, var(--emap-fill), transparent 20%);
+  border: 0;
+  border-radius: var(--studio-radius-md, 6px);
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+}
+
+.eview__badge {
+  padding: 0.15rem 0.5rem;
+  font-size: 0.75rem;
+  color: var(--emap-muted);
+  background: color-mix(in oklch, var(--emap-fill), transparent 20%);
+  border-radius: var(--studio-radius-round, 9999px);
+  backdrop-filter: blur(8px);
+}
+
+.eview-tip {
+  padding: 0.25rem 0.5rem;
+  font-family: var(--emap-family);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  color: var(--emap-fg);
+  background: var(--emap-sunk);
+  border-radius: var(--studio-radius-sm, 4px);
+  box-shadow: var(--studio-shadow-md, 0 4px 12px color-mix(in oklch, black, transparent 85%));
+}
+
+.eview-tip__name {
+  font-weight: 600;
+}
+
+.eview-tip__path {
+  color: var(--emap-muted);
+}

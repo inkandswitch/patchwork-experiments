@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
 import type { AutomergeUrl, Repo } from '@automerge/automerge-repo';
 import { useDocument, useRepo } from '@automerge/automerge-repo-react-hooks';
 import { RepoContext } from '@automerge/automerge-repo-react-hooks';
@@ -8,7 +8,7 @@ import type { FolderDoc, DocLink } from '@inkandswitch/patchwork-filesystem';
 import {
   computeEmbeddings,
   getCachedEmbeddings,
-  embedText,
+  type Embedder,
   loadExtractionRules,
   saveExtractionRules,
   previewExtraction,
@@ -16,9 +16,14 @@ import {
   type EmbedProgress,
   type ExtractionRules,
 } from './embeddings';
-import { projectToUMAP, type Projector } from './projection';
+import { projectToUMAP, projectToUMAP3D, type Projector } from './projection';
 import { clusterAndLabel, type Cluster } from './clustering';
+import { embedderFor } from './task-embedder';
 import { MapView, type MapPoint } from './MapView';
+import type { ScenePoint } from './SceneView3D';
+
+// three.js comes only with the 3D view, so the 2D map does not load it.
+const SceneView = lazy(() => import('./SceneView3D').then((m) => ({ default: m.SceneView })));
 import './index.css';
 
 // ---------------------------------------------------------------------------
@@ -39,7 +44,11 @@ type ViewState =
       clusters: Cluster[];
       vectors: Map<AutomergeUrl, number[]>;
       projector: Projector;
-    };
+    }
+  | { kind: 'scene3d'; points: ScenePoint[] };
+
+/** The 2D map (clusters, search, live re-embedding) or the 3D scene (coloured by folder). */
+type Mode = '2d' | '3d';
 
 // ---------------------------------------------------------------------------
 // localStorage persistence for filters
@@ -141,7 +150,19 @@ export const EmbeddingsMapTool: ToolRender = (handle, element) => {
   const root = createRoot(element);
   root.render(
     <RepoContext.Provider value={repo}>
-      <EmbeddingsMap docUrl={handle.url} hostElement={element} />
+      <EmbeddingsMap docUrl={handle.url} hostElement={element} mode="2d" />
+    </RepoContext.Provider>,
+  );
+  return () => root.unmount();
+};
+
+/** The same folder, embeddings and cache as the map, shown as points in 3D. */
+export const Embeddings3DTool: ToolRender = (handle, element) => {
+  const repo = element.repo;
+  const root = createRoot(element);
+  root.render(
+    <RepoContext.Provider value={repo}>
+      <EmbeddingsMap docUrl={handle.url} hostElement={element} mode="3d" />
     </RepoContext.Provider>,
   );
   return () => root.unmount();
@@ -163,7 +184,7 @@ function progressLabel(p: EmbedProgress): string {
       return `Loading model${detail}${skippedNote}`;
     }
     case 'embedding': {
-      const device = getActiveDevice();
+      const device = p.device ?? getActiveDevice();
       const tag = device === 'webgpu' ? ' [GPU]' : ' [CPU]';
       return `Embedding ${p.current}/${p.total}${p.detail ? ` — ${p.detail}` : ''}${tag}${skippedNote}`;
     }
@@ -204,12 +225,15 @@ async function buildScene(
   leaves: LeafDoc[],
   vectors: Map<AutomergeUrl, number[]>,
   docTexts: Map<AutomergeUrl, string>,
+  embedder: Embedder,
 ): Promise<{ points: MapPoint[]; clusters: Cluster[]; projector: Projector } | null> {
   const embeddedLeaves = leaves.filter((l) => vectors.has(l.doc.url));
   if (embeddedLeaves.length < 2) return null;
 
   const { positions, projector } = await projectToUMAP(vectors);
-  const clusters = await clusterAndLabel(embeddedLeaves, positions, vectors, docTexts, embedText);
+  const clusters = await clusterAndLabel(embeddedLeaves, positions, vectors, docTexts, (texts) =>
+    embedder.embedTexts(texts, 'clustering'),
+  );
   const clusterLookup = buildClusterLookup(clusters, embeddedLeaves);
 
   const points: MapPoint[] = embeddedLeaves.map((leaf) => {
@@ -225,11 +249,33 @@ async function buildScene(
   return { points, clusters, projector };
 }
 
+/** The scene for `mode` from the folder's vectors, or null with fewer than two. */
+async function buildView(
+  mode: Mode,
+  leaves: LeafDoc[],
+  vectors: Map<AutomergeUrl, number[]>,
+  docTexts: Map<AutomergeUrl, string>,
+  embedder: Embedder,
+): Promise<ViewState | null> {
+  if (mode === '3d') {
+    const embedded = leaves.filter((l) => vectors.has(l.doc.url));
+    if (embedded.length < 2) return null;
+    const positions = await projectToUMAP3D(vectors);
+    const points: ScenePoint[] = embedded.map((leaf) => ({
+      leaf,
+      position: positions.get(leaf.doc.url) ?? [0, 0, 0],
+    }));
+    return { kind: 'scene3d', points };
+  }
+  const scene = await buildScene(leaves, vectors, docTexts, embedder);
+  return scene && { kind: 'scene', vectors, ...scene };
+}
+
 // ---------------------------------------------------------------------------
 // Main component
 // ---------------------------------------------------------------------------
 
-const EmbeddingsMap = ({ docUrl, hostElement }: { docUrl: AutomergeUrl; hostElement: HTMLElement }) => {
+const EmbeddingsMap = ({ docUrl, hostElement, mode }: { docUrl: AutomergeUrl; hostElement: HTMLElement; mode: Mode }) => {
   const repo = useRepo();
   const [folder] = useDocument<FolderDoc>(docUrl);
   const [leafDocs, setLeafDocs] = useState<LeafDoc[]>([]);
@@ -346,15 +392,13 @@ const EmbeddingsMap = ({ docUrl, hostElement }: { docUrl: AutomergeUrl; hostElem
         const cached = await getCachedEmbeddings(repo, includedLeaves, extractionRules);
         if (!cached || cached.vectors.size < 2) return;
 
-        const scene = await buildScene(includedLeaves, cached.vectors, cached.docTexts);
-        if (scene) {
-          setView({ kind: 'scene', vectors: cached.vectors, ...scene });
-        }
+        const shown = await buildView(mode, includedLeaves, cached.vectors, cached.docTexts, await embedderFor(repo));
+        if (shown) setView(shown);
       } catch (e) {
         console.warn('Cache check failed:', e);
       }
     })();
-  }, [loadingDocs, includedLeaves, repo, extractionRules]);
+  }, [loadingDocs, includedLeaves, repo, extractionRules, mode]);
 
   // ---- Start embedding pipeline ----
 
@@ -364,7 +408,8 @@ const EmbeddingsMap = ({ docUrl, hostElement }: { docUrl: AutomergeUrl; hostElem
     setView({ kind: 'embedding', progress: { phase: 'serializing', current: 0, total: includedCount } });
 
     try {
-      const result = await computeEmbeddings(repo, includedLeaves, extractionRules, (p) => {
+      const embedder = await embedderFor(repo);
+      const result = await computeEmbeddings(repo, includedLeaves, extractionRules, embedder, (p) => {
         setView({ kind: 'embedding', progress: p });
         if (p.longDocs?.length) setLongDocs(p.longDocs);
       });
@@ -372,15 +417,15 @@ const EmbeddingsMap = ({ docUrl, hostElement }: { docUrl: AutomergeUrl; hostElem
       const { vectors, docTexts } = result;
 
       setView({ kind: 'embedding', progress: { phase: 'projecting', current: vectors.size, total: vectors.size } });
-      const scene = await buildScene(includedLeaves, vectors, docTexts);
+      const shown = await buildView(mode, includedLeaves, vectors, docTexts, embedder);
 
-      if (!scene) {
+      if (!shown) {
         setError(`Only ${vectors.size} document(s) could be embedded — need at least 2.`);
         setView({ kind: 'table' });
         return;
       }
 
-      setView({ kind: 'scene', vectors, ...scene });
+      setView(shown);
     } catch (e) {
       setError(`Embedding failed: ${e instanceof Error ? e.message : String(e)}`);
       setView({ kind: 'table' });
@@ -436,6 +481,14 @@ const EmbeddingsMap = ({ docUrl, hostElement }: { docUrl: AutomergeUrl; hostElem
     );
   }
 
+  if (view.kind === 'scene3d') {
+    return (
+      <Suspense fallback={<div className="emap emap--loading"><span className="spinner"></span></div>}>
+        <SceneView points={view.points} onBack={goBackToTable} />
+      </Suspense>
+    );
+  }
+
   if (view.kind === 'scene') {
     return (
       <MapView
@@ -476,7 +529,7 @@ const EmbeddingsMap = ({ docUrl, hostElement }: { docUrl: AutomergeUrl; hostElem
 
       {/* Header */}
       <div className="header">
-        <h2>Embeddings Map</h2>
+        <h2>{mode === '3d' ? 'Embeddings 3D' : 'Embeddings Map'}</h2>
         <div className="header__actions">
           <span className="badge">{includedCount}/{rows.length} included</span>
           <button

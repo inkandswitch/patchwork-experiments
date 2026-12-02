@@ -11,4 +11,14 @@ export const plugins: Plugin<any>[] = [
       return EmbeddingsMapTool;
     },
   } satisfies Tool,
+  {
+    type: 'patchwork:tool',
+    id: 'embeddings-3d',
+    name: 'Embeddings 3D',
+    supportedDatatypes: ['folder'],
+    async load() {
+      const { Embeddings3DTool } = await import('./tool.tsx');
+      return Embeddings3DTool;
+    },
+  } satisfies Tool,
 ];

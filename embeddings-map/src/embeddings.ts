@@ -185,7 +185,7 @@ export async function previewExtraction(
 // Simple string hash (FNV-1a)
 // ---------------------------------------------------------------------------
 
-function hashString(str: string): string {
+export function hashString(str: string): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < str.length; i++) {
     hash ^= str.charCodeAt(i);
@@ -287,6 +287,8 @@ export async function getCachedEmbeddings(
 // Public: compute embeddings (with caching + progress)
 // ---------------------------------------------------------------------------
 
+export type Device = 'webgpu' | 'wasm';
+
 export type EmbedProgress = {
   phase: 'serializing' | 'checking-cache' | 'loading-model' | 'embedding' | 'projecting' | 'clustering' | 'done';
   current: number;
@@ -294,13 +296,15 @@ export type EmbedProgress = {
   detail?: string;
   skipped?: number;
   longDocs?: string[];
+  /** Where the model last ran, once it has. */
+  device?: Device;
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let tokenizerInstance: any = null;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let modelInstance: any = null;
-let activeDevice: 'webgpu' | 'wasm' = 'wasm';
+let activeDevice: Device = 'wasm';
 
 function makeProgressCallback(onProgress?: (p: EmbedProgress) => void) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -359,24 +363,6 @@ async function loadModel(onProgress?: (p: EmbedProgress) => void) {
   return { tokenizer: tokenizerInstance, model: modelInstance };
 }
 
-/**
- * Embed a single text string with the clustering task prefix.
- */
-export async function embedText(text: string): Promise<number[]> {
-  const { tokenizer, model } = await loadModel();
-  const prefixed = text.startsWith(TASK_PREFIX) ? text : TASK_PREFIX + text;
-  return runEmbedding(tokenizer, model, prefixed);
-}
-
-/**
- * Embed a search query using the search_query task prefix.
- * Compatible with corpus vectors embedded via embedText (clustering prefix).
- */
-export async function embedQuery(text: string): Promise<number[]> {
-  const { tokenizer, model } = await loadModel();
-  return runEmbedding(tokenizer, model, SEARCH_PREFIX + text);
-}
-
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function runEmbedding(tokenizer: any, model: any, text: string): Promise<number[]> {
   // Cap sequence length based on device — WASM/CPU will OOM on very long sequences
@@ -391,8 +377,78 @@ async function runEmbedding(tokenizer: any, model: any, text: string): Promise<n
 }
 
 /** Exported for display in the UI */
-export function getActiveDevice(): 'webgpu' | 'wasm' {
+export function getActiveDevice(): Device {
   return activeDevice;
+}
+
+// ---------------------------------------------------------------------------
+// Embedders: where the model runs
+// ---------------------------------------------------------------------------
+
+/** What a text is embedded for: nomic's task prefix differs. */
+export type Purpose = 'clustering' | 'search';
+
+export type DocEmbedding = { vector: number[]; textHash: string; device: Device };
+
+/**
+ * Runs the model. `inPageEmbedder` runs it in this page; `taskEmbedder`
+ * (task-embedder.ts) asks the Tasks package to run it in a pool's worker.
+ */
+export interface Embedder {
+  /**
+   * Embeds a doc as `serializeDoc` reads it with `rule` for its type.
+   * `textHash` is the hash of that text as the asker read it; the answer
+   * carries the hash of the text actually embedded. Null if the doc is
+   * unavailable.
+   */
+  embedDoc(
+    leaf: LeafDoc,
+    rule: string | undefined,
+    textHash: string,
+    onProgress?: (p: EmbedProgress) => void,
+  ): Promise<DocEmbedding | null>;
+  /** Embeds short texts (a search query, label candidates), in order. */
+  embedTexts(texts: string[], purpose: Purpose): Promise<number[][]>;
+}
+
+export function rulesFor(type: string, rule: string | undefined): ExtractionRules {
+  return new Map(rule ? [[type, rule]] : []);
+}
+
+/** The model, in whatever realm this module is loaded in. */
+export async function embedLoaded(
+  texts: string[],
+  purpose: Purpose,
+  onProgress?: (p: EmbedProgress) => void,
+): Promise<number[][]> {
+  const { tokenizer, model } = await loadModel(onProgress);
+  const prefix = purpose === 'search' ? SEARCH_PREFIX : TASK_PREFIX;
+  const out: number[][] = [];
+  for (const text of texts) {
+    out.push(await runEmbedding(tokenizer, model, text.startsWith(prefix) ? text : prefix + text));
+  }
+  return out;
+}
+
+/** Serializes and embeds a doc with the model in this realm. */
+export async function embedDocLoaded(
+  repo: Repo,
+  leaf: LeafDoc,
+  rule: string | undefined,
+  onProgress?: (p: EmbedProgress) => void,
+): Promise<DocEmbedding | null> {
+  const result = await serializeDoc(repo, leaf, rulesFor(leaf.doc.type, rule));
+  if (result === null) return null;
+  // serializeDoc's text already starts with the clustering prefix
+  const [vector] = await embedLoaded([result.text], 'clustering', onProgress);
+  return { vector, textHash: hashString(result.text), device: activeDevice };
+}
+
+export function inPageEmbedder(repo: Repo): Embedder {
+  return {
+    embedDoc: (leaf, rule, _textHash, onProgress) => embedDocLoaded(repo, leaf, rule, onProgress),
+    embedTexts: (texts, purpose) => embedLoaded(texts, purpose),
+  };
 }
 
 export type EmbedResult = {
@@ -404,6 +460,7 @@ export async function computeEmbeddings(
   repo: Repo,
   leaves: LeafDoc[],
   rules: ExtractionRules,
+  embedder: Embedder,
   onProgress: (p: EmbedProgress) => void,
 ): Promise<EmbedResult> {
   const db = await openDB();
@@ -476,10 +533,9 @@ export async function computeEmbeddings(
         longDocs,
       });
 
-      const { tokenizer, model } = await loadModel(onProgress);
-
+      let device: Device | undefined;
       for (let i = 0; i < toEmbed.length; i++) {
-        const { leaf, text, hash } = toEmbed[i];
+        const { leaf, hash } = toEmbed[i];
 
         onProgress({
           phase: 'embedding',
@@ -488,16 +544,24 @@ export async function computeEmbeddings(
           detail: leaf.doc.name,
           skipped,
           longDocs,
+          device,
         });
 
-        const vector = await runEmbedding(tokenizer, model, text);
+        // The model's own progress (its first download) passes through as is.
+        const embedded = await embedder.embedDoc(leaf, rules.get(leaf.doc.type), hash, onProgress);
+        if (embedded === null) {
+          skipped++;
+          docTexts.delete(leaf.doc.url);
+          continue;
+        }
+        device = embedded.device;
 
-        vectors.set(leaf.doc.url, vector);
-        await putCached(db, { url: leaf.doc.url, vector, textHash: hash });
+        vectors.set(leaf.doc.url, embedded.vector);
+        await putCached(db, { url: leaf.doc.url, vector: embedded.vector, textHash: embedded.textHash });
       }
     }
 
-    onProgress({ phase: 'done', current: embeddableTotal, total: embeddableTotal, skipped, longDocs });
+    onProgress({ phase: 'done', current: vectors.size, total: vectors.size, skipped, longDocs });
     return { vectors, docTexts };
   } finally {
     db.close();

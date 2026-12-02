@@ -13,6 +13,23 @@ Patchwork folder
                                 └─ c-TF-IDF + embedding similarity → cluster labels
 ```
 
+## Tools
+
+The package registers two tools on folders, sharing everything up to the picture (doc collection,
+extraction rules, model, cache):
+
+- **Embeddings Map** (`embeddings-map`): 2D, with clusters and labels, search, similar docs and
+  live re-embedding.
+- **Embeddings 3D** (`embeddings-3d`): the same vectors projected to 3D with UMAP, coloured by
+  folder. three.js loads only with this view. (It was the separate `embeddings-viewer` package.)
+
+## Where the model runs
+
+With the Tasks package installed, embedding is work on your own queue: one task per document (keyed
+by its url and a hash of its text), one per batch of search or label texts, run in a browser pool's
+worker (`src/embed-task.ts`, built as `dist/embed-task.js`). A page asks one task at a time, so the
+pool keeps the model loaded in one worker. Without Tasks, the model runs in the page.
+
 ## Model
 
 **`nomic-ai/nomic-embed-text-v1.5`**

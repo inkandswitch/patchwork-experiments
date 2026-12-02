@@ -201,7 +201,8 @@ export async function clusterAndLabel(
   positions: Map<AutomergeUrl, Point2D>,
   vectors: Map<AutomergeUrl, number[]>,
   docTexts: Map<AutomergeUrl, string>,
-  embedFn: (text: string) => Promise<number[]>,
+  /** Embeds texts in order; one call per cluster's candidate phrases. */
+  embedMany: (texts: string[]) => Promise<number[][]>,
 ): Promise<Cluster[]> {
   const urls = leaves.map((l) => l.doc.url);
   const points2D = urls.map((u) => positions.get(u)!);
@@ -246,14 +247,13 @@ export async function clusterAndLabel(
     if (candidates.length > 0) {
       // Embed candidates and rank by similarity to HD centroid
       const scored: { phrase: string; score: number }[] = [];
-      for (const phrase of candidates) {
-        try {
-          const vec = await embedFn(phrase);
-          const score = cosineSimilarity(vec, centroidHD);
-          scored.push({ phrase, score });
-        } catch {
-          // skip failed embeddings
-        }
+      try {
+        const vecs = await embedMany(candidates);
+        candidates.forEach((phrase, i) => {
+          scored.push({ phrase, score: cosineSimilarity(vecs[i], centroidHD) });
+        });
+      } catch {
+        // no embeddings for this cluster's phrases: it keeps its numbered label
       }
       scored.sort((a, b) => b.score - a.score);
 

@@ -15,7 +15,8 @@ export default defineConfig({
     cssCodeSplit: true,
     rollupOptions: {
       external,
-      input: './src/index.ts',
+      // embed-task.js is what a Tasks pool imports (src/task-embedder.ts)
+      input: { index: './src/index.ts', 'embed-task': './src/embed-task.ts' },
       output: {
         format: 'es',
         entryFileNames: '[name].js',
