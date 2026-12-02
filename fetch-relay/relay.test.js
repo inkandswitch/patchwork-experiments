@@ -185,13 +185,13 @@ describe("lanes to model APIs", () => {
     const { fetch, sent } = web({ [RESPONSES]: () => new Response("data: {}\n\n", { headers: { "content-type": "text/event-stream", "x-request-id": "req_1", "set-cookie": "x=1" } }) })
     const body = JSON.stringify({ model: "m", input: [], stream: true })
     const response = await handle(
-      onLane("/openai/v1/responses?url=https://elsewhere.test/", { key: "k", body, headers: { authorization: "Bearer tok", "content-type": "application/json", cookie: "s=1", "x-subscription-token": "brave" } }),
+      onLane("/openai/v1/responses?url=https://elsewhere.test/", { key: "k", body, headers: { authorization: "Bearer tok", "content-type": "application/json", "session-id": "sess-1", cookie: "s=1", "x-subscription-token": "brave" } }),
       { fetch, key: "k" }
     )
     expect(sent.map((s) => s.url)).toEqual([RESPONSES])
     expect(sent[0].init.method).toBe("POST")
     expect(sent[0].init.redirect).toBe("manual")
-    expect(sent[0].init.headers).toEqual({ "user-agent": "PatchworkFetchRelay/1.0 (+https://www.inkandswitch.com/)", authorization: "Bearer tok", "content-type": "application/json" })
+    expect(sent[0].init.headers).toEqual({ "user-agent": "PatchworkFetchRelay/1.0 (+https://www.inkandswitch.com/)", authorization: "Bearer tok", "content-type": "application/json", "session-id": "sess-1" })
     expect(new TextDecoder().decode(sent[0].init.body)).toBe(body)
     expect(response.status).toBe(200)
     expect(await response.text()).toBe("data: {}\n\n")
@@ -251,6 +251,8 @@ describe("lanes to model APIs", () => {
     expect(response.headers.get("access-control-allow-methods")).toBe("POST")
     expect(response.headers.get("access-control-allow-headers")).toMatch(/authorization/)
     expect(response.headers.get("access-control-allow-headers")).toMatch(/x-relay-key/)
+    // The prompt cache's session: without it the plan route caches nothing.
+    expect(response.headers.get("access-control-allow-headers")).toMatch(/session-id/)
   })
 
   it("goes only to OpenAI's API, over https", () => {
