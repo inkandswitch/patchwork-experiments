@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8">
+<script type="module">
+// The export task, built, in a module worker as a browser pool runs it.
+//   pnpm build && node probes/probe-server.mjs . 4456  →  open /probes/export-task-probe.html
+const report = (x) => fetch("/report", { method: "POST", body: JSON.stringify(x, null, 2) });
+const worker = new Worker(new URL("./export-task-worker.js", import.meta.url), { type: "module" });
+worker.onmessage = (e) => report(e.data);
+worker.onerror = (e) => report({ ok: false, error: e.message || "worker failed to start" });
+worker.postMessage("go");
+</script>

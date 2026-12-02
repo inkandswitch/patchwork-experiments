@@ -1,6 +1,6 @@
 // OpenSCAD plugin for Patchwork
-// A .scad source editor + 3D preview, compiling entirely client-side via
-// openscad-wasm (loaded from a CDN on first use).
+// A .scad source editor + 3D preview, compiling entirely client-side with
+// the OpenSCAD engine vendored in this package; exports run as tasks.
 
 export type {OpenscadDoc} from "./types"
 
@@ -63,6 +63,29 @@ export const plugins = [
 		],
 		async load() {
 			return (await import("./scene/source")).default
+		},
+	},
+	{
+		// The agent's way to export, beside a person's Download buttons: both
+		// ask the person's pool for the same task (src/export/), by the same key.
+		type: "agent:tool",
+		id: "openscad_export",
+		name: "Export an OpenSCAD model",
+		description:
+			"Render an OpenSCAD document to STL (geometry only) or 3MF (with its colours) and keep the file as a file document; returns that document's url. It runs as a task in the person's pool, the same export the editor's Download buttons make, of the document as it is now (and its imports). Use it to hand a model to a slicer, a printer or a person. The file is in no folder: link it where it belongs.",
+		where: "host",
+		risk: "write",
+		supportedDatatypes: ["openscad"],
+		input_schema: {
+			type: "object",
+			required: ["url", "format"],
+			properties: {
+				url: {type: "string", description: "automerge: url of the OpenSCAD document."},
+				format: {type: "string", enum: ["stl", "3mf"], description: "stl: triangles only. 3mf: one closed mesh with its colours, as the editor's Download 3MF."},
+			},
+		},
+		async load() {
+			return (await import("./export/agent-tool")).default
 		},
 	},
 	{

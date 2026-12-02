@@ -13,6 +13,9 @@ import {hasPatchworkDrop, parsePatchworkDrop, type PatchworkDropItem} from "../d
 import {sanitizeIdentifier, uniqueIdentifier} from "../imports"
 import {createImportResolver} from "../importResolver"
 import {lastRunFrom, saveLastRun} from "../lastRun"
+import {exportInputFor, exportViaTask, taskClient} from "../export/client"
+import {exportName} from "../export/types"
+import type {ExportFormat} from "../export/types"
 
 const AUTO_RENDER_DELAY_MS = 700
 /** Longest the editor holds a render for imports that are still loading (as the scene host does). */
@@ -231,23 +234,80 @@ export function OpenscadEditor(props: {
 		})
 	})
 
-	function download(bytes: Uint8Array, type: string, extension: string) {
+	function download(bytes: Uint8Array, type: string, name: string) {
 		const blob = new Blob([bytes as BlobPart], {type})
 		const a = document.createElement("a")
 		a.href = URL.createObjectURL(blob)
-		a.download = `${props.handle.doc()?.title || "model"}.${extension}`
+		a.download = name
 		a.click()
 		setTimeout(() => URL.revokeObjectURL(a.href), 30_000)
 	}
 
-	function download3mf() {
-		const m = model()
-		if (m) download(to3MF(m, props.handle.doc()?.title || undefined), "model/3mf", "3mf")
+	// Downloads are exports (src/export/): a task in the person's pool renders
+	// the document as it is now and keeps the file as a file document, the same
+	// work, under the same key, as the agent's openscad_export. Without the
+	// Tasks package, the model already shown is written out here instead.
+	const [exporting, setExporting] = createSignal<ExportFormat | null>(null)
+	/** the export task's state while it is out (waiting, running, stalled, …) */
+	const [exportState, setExportState] = createSignal<string | null>(null)
+	const [exportNote, setExportNote] = createSignal<{text: string; error?: boolean} | null>(null)
+	let exportAbort: AbortController | undefined
+	// Closing the editor only stops waiting: the task may be another page's or
+	// an agent's too (the same key). Stop is the person's own say.
+	let open = true
+	onCleanup(() => (open = false))
+
+	async function exportFile(format: ExportFormat) {
+		if (exporting()) return
+		setExportNote(null)
+		const tasks = await taskClient()
+		if (!tasks) {
+			const m = model()
+			const title = props.handle.doc()?.title || undefined
+			if (m) {
+				if (format === "3mf") download(to3MF(m, title), "model/3mf", exportName(title, format))
+				else download(toBinarySTL(m), "model/stl", exportName(title, format))
+			}
+			return
+		}
+		setExporting(format)
+		setExportState(null)
+		const abort = (exportAbort = new AbortController())
+		const repo = props.element.repo as any
+		try {
+			const input = await exportInputFor(repo, props.handle.url, format)
+			const result = await exportViaTask(repo, input, {
+				tasks,
+				signal: abort.signal,
+				onProgress: view => open && setExportState(String((view as {state?: unknown})?.state ?? "") || null),
+			})
+			const file = (await repo.find(result.url)).doc() as {content?: unknown; mimeType?: string} | undefined
+			if (!(file?.content instanceof Uint8Array)) throw new Error("The exported file did not arrive here.")
+			if (!open) return
+			download(file.content, file.mimeType || "application/octet-stream", result.name)
+			const n = result.warnings.length
+			setExportNote(n ? {text: `${n} warning${n === 1 ? "" : "s"} in the export`} : null)
+		} catch (err) {
+			if (!open) return
+			if (abort.signal.aborted) setExportNote({text: `${format.toUpperCase()} export stopped`})
+			else {
+				setExportNote({text: `${format.toUpperCase()} export failed: ${String((err as Error)?.message ?? err).split("\n")[0]}`, error: true})
+				console.warn("openscad: export failed", err)
+			}
+		} finally {
+			if (open) {
+				setExporting(null)
+				setExportState(null)
+			}
+		}
 	}
 
-	function downloadStl() {
-		const m = model()
-		if (m) download(toBinarySTL(m), "model/stl", "stl")
+	/** What an export out shows beside its button: only what the person can act on. */
+	function exportStateText(): string | null {
+		const state = exportState()
+		if (state === "waiting") return "waiting for a pool to take it"
+		if (state === "stalled") return "its pool went quiet; waiting for another"
+		return null
 	}
 
 	function statusText(): string {
@@ -356,12 +416,25 @@ export function OpenscadEditor(props: {
 					{statusText()}
 				</span>
 				<div class="openscad-toolbar-spacer" />
-				<button class="openscad-btn" disabled={!model()} onClick={download3mf} title="With colours">
-					Download 3MF
-				</button>
-				<button class="openscad-btn" disabled={!model()} onClick={downloadStl} title="Geometry only: STL has no colours">
-					Download STL
-				</button>
+				<Show when={(exporting() && exportStateText()) || exportNote()?.text}>
+					{text => (
+						<span class="openscad-status" classList={{error: !exporting() && !!exportNote()?.error}} title={text()}>
+							{text()}
+						</span>
+					)}
+				</Show>
+				<For each={[["3mf", "With colours"], ["stl", "Geometry only: STL has no colours"]] as const}>
+					{([format, title]) => (
+						<button
+							class="openscad-btn"
+							disabled={!model() || (!!exporting() && exporting() !== format)}
+							onClick={() => (exporting() === format ? exportAbort?.abort() : exportFile(format))}
+							title={exporting() === format ? "Stop this export" : title}
+						>
+							{exporting() === format ? `Exporting ${format.toUpperCase()}… (stop)` : `Download ${format.toUpperCase()}`}
+						</button>
+					)}
+				</For>
 			</div>
 
 			<div
