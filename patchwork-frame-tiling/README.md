@@ -123,7 +123,15 @@ and resize freely.
   documents there, so a single document moves in and out of stacks the way a
   tab does. Dropping onto a panel's **header** puts them in its strip at the
   position marked between tabs (before or after a lone document's title), and
-  dragging a tab along its own strip reorders it. Opening a document that's
+  dragging a tab along its own strip reorders it. Every one of these drags
+  carries its document too (the datatype icon drags whatever it sits in), so
+  the view under the pointer gets first say: a view that takes documents (a
+  folder, a canvas, a text editor) takes the drop, and the layout is left
+  alone. Where the view doesn't take it, the panel splits or stacks as above.
+  A band along each edge of a panel always splits it, whatever its view takes,
+  and is faintly washed during a drag so it can be found. A view never takes
+  its own document: a panel showing what's being dragged is all the frame's.
+  Opening a document that's
   stacked somewhere shows its tab. A stack too long for its header scrolls
   sideways (a mouse wheel scrolls it too), fades at an edge with more beyond
   it, and keeps the showing tab in view; a count at its end lists every tab.
