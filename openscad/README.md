@@ -355,6 +355,7 @@ pnpm install
 pnpm build            # build dist/
 pnpm test             # OFF -> model -> GLB/3MF/STL, fingerprint, dependencies, render cache, import retries, the export task on the real engine
 pnpm build && node probes/probe-server.mjs . 4456   # then open /probes/export-task-probe.html: the built task in a module worker
+node probes/real-export.mjs <openscad package url> <tasks package url>   # published packages in real Patchwork: agent + Download exports through a pool
 pnpm typecheck
 npx vite build -c probes/harness/vite.config.ts && node probes/source-map.mjs  # hover, click, trail, in Chrome
 ```
