@@ -1,6 +1,13 @@
 /// <reference path="../patchwork-view.d.ts" />
 import { makeDocumentProjection } from "solid-automerge";
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  onCleanup,
+  Show,
+} from "solid-js";
 import { render } from "solid-js/web";
 import type {
   AutomergeUrl,
@@ -12,6 +19,7 @@ import type {
   PatchworkViewElement,
 } from "@inkandswitch/patchwork-elements";
 import type { FolderDoc } from "@inkandswitch/patchwork-filesystem";
+import { getRegistry } from "@inkandswitch/patchwork-plugins";
 
 import type { PatchworkToolProps, SideboardAccountDoc } from "../types.ts";
 import { setFolderIndexActions } from "./state.ts";
@@ -21,6 +29,7 @@ import { DocumentListPanel } from "./document-list-panel.tsx";
 import { LoadingRows } from "./document-list/loading-row.tsx";
 import { AccountBar } from "./account-bar.tsx";
 import { IndexEngine } from "../search/engine.ts";
+import { TASKS_LIBRARY } from "../search/tasks.ts";
 import {
   releaseSharedEngine,
   setSharedEngine,
@@ -41,8 +50,10 @@ type SearchboardDoc = SideboardAccountDoc | FolderDoc;
 const EMBEDDING_INDEXER = "nomic-embed-1.5";
 
 // Per-device preferences: whether the background reindex loop runs (on unless
-// turned off) and whether to run the embedding model (off unless turned on —
-// it downloads hundreds of MB on first use).
+// turned off) and whether to run the embedding model. Unless the person has
+// chosen, the model runs where the Tasks package is installed (it runs in
+// their pool then) and not otherwise (it would download hundreds of MB into
+// this tab and run here).
 function pref(key: string): string | null {
   try {
     return localStorage.getItem(`searchboard:${key}`);
@@ -132,15 +143,32 @@ export function Searchboard(props: PatchworkToolProps<SearchboardDoc>) {
   const [searchQuery, setSearchQuery] = createSignal("");
   const [filter, setFilter] = createSignal("");
   const [searchResults, setSearchResults] = createSignal<SearchResult[]>([]);
+  // The indexing job running now, whoever asked for it; `manualBusy` while a
+  // job someone asked for from a button or menu is queued or running.
   const [indexingProgress, setIndexingProgress] = createSignal<{
     current: number;
     total: number;
   } | null>(null);
+  const [manualBusy, setManualBusy] = createSignal(false);
   const [indexingStatus, setIndexingStatus] = createSignal<string>("");
   const [engineReady, setEngineReady] = createSignal(false);
   const [versionWarning, setVersionWarning] = createSignal<string | null>(null);
   const [reindexLoopRunning, setReindexLoopRunning] = createSignal(false);
-  const [embeddings, setEmbeddings] = createSignal(pref("embeddings") === "on");
+  const [embeddingsPref, setEmbeddingsPref] = createSignal(pref("embeddings"));
+  // The Tasks library may be registered after the searchboard mounts.
+  const libraries = getRegistry("patchwork:library");
+  const [tasksInstalled, setTasksInstalled] = createSignal(
+    libraries.has(TASKS_LIBRARY)
+  );
+  onCleanup(
+    libraries.on("changed", () => {
+      setTasksInstalled(libraries.has(TASKS_LIBRARY));
+    })
+  );
+  const embeddings = createMemo(() => {
+    const chosen = embeddingsPref();
+    return chosen === null ? tasksInstalled() : chosen === "on";
+  });
   const [initProgress, setInitProgress] = createSignal<InitProgress | null>(
     null
   );
@@ -220,9 +248,13 @@ export function Searchboard(props: PatchworkToolProps<SearchboardDoc>) {
         setDebugStats(currentEngine.stats() ?? null);
         if (pref("reindex-loop") !== "off") currentEngine.reindexLoop.start();
         setReindexLoopRunning(currentEngine.reindexLoop.isRunning());
+        // the root's own docs are what's showing; its subfolders wait until
+        // they're opened
+        indexInBackground(url);
       });
 
     onCleanup(() => {
+      opened.length = 0;
       releaseSharedEngine(currentEngine);
       currentEngine.destroy();
       if (engine === currentEngine) engine = undefined;
@@ -276,60 +308,126 @@ export function Searchboard(props: PatchworkToolProps<SearchboardDoc>) {
     setTimeout(() => setIndexingStatus(""), ms);
   }
 
-  async function handleIndexFolder(
+  // ── Indexing ──
+  //
+  // One indexing job runs at a time, whatever asked for it: a button, a
+  // folder's menu, or a folder being opened. Jobs take turns on `turn`.
+
+  let turn: Promise<unknown> = Promise.resolve();
+
+  function runIndexing(
+    job: (
+      engine: IndexEngine,
+      onProgress: (current: number, total: number) => void
+    ) => Promise<void>
+  ): Promise<void> {
+    const run = async () => {
+      const current = engine;
+      if (!current) return;
+      setIndexingProgress({ current: 0, total: 0 });
+      try {
+        await job(current, (done, total) => {
+          if (engine === current) setIndexingProgress({ current: done, total });
+        });
+      } finally {
+        setIndexingProgress(null);
+        setDebugStats(engine?.stats() ?? null);
+      }
+    };
+    const next = turn.then(run, run);
+    turn = next.catch(() => undefined);
+    return next;
+  }
+
+  // Folders opened in the tree (and the root), waiting to be indexed one
+  // level deep, in the order they were opened.
+  const opened: AutomergeUrl[] = [];
+  let drainingOpened = false;
+
+  function indexInBackground(url: AutomergeUrl) {
+    if (!engine?.needsIndexing(url) || engine.versionWarning) return;
+    if (opened.includes(url)) return;
+    opened.push(url);
+    void drainOpened();
+  }
+
+  async function drainOpened() {
+    if (drainingOpened) return;
+    drainingOpened = true;
+    try {
+      while (opened.length) {
+        const url = opened[0];
+        await runIndexing(async (e, onProgress) => {
+          if (e.needsIndexing(url))
+            await e.indexFolder(url, { recursive: false, onProgress });
+        }).catch((e) => console.warn("[searchboard] indexing failed", e));
+        if (opened[0] === url) opened.shift();
+      }
+    } finally {
+      drainingOpened = false;
+    }
+  }
+
+  async function runManual(
+    job: Parameters<typeof runIndexing>[0],
+    status = ""
+  ) {
+    if (!engine || manualBusy()) return;
+    setManualBusy(true);
+    setIndexingStatus(status);
+    try {
+      await runIndexing(job);
+      flashStatus("Done!", 2000);
+    } catch (e) {
+      flashStatus(`Error: ${e}`, 5000);
+    } finally {
+      setManualBusy(false);
+    }
+  }
+
+  function handleIndexFolder(
     folderUrl?: AutomergeUrl,
     options?: { recursive?: boolean }
   ) {
     const url = folderUrl ?? rootUrl();
-    if (!engine || isIndexing() || !url) return;
-    setIndexingProgress({ current: 0, total: 0 });
-    setIndexingStatus("");
-    try {
-      await engine.indexFolder(url, {
+    if (!url) return;
+    return runManual((e, onProgress) =>
+      e.indexFolder(url, {
         recursive: options?.recursive ?? true,
-        onProgress: (current, total) => {
-          setIndexingProgress({ current, total });
-        },
-      });
-      setIndexingProgress(null);
-      setDebugStats(engine?.stats() ?? null);
-      flashStatus("Done!", 2000);
-    } catch (e) {
-      setIndexingProgress(null);
-      flashStatus(`Error: ${e}`, 5000);
-    }
+        onProgress,
+      })
+    );
   }
 
-  async function handleReindexAll() {
-    if (!engine || isIndexing()) return;
+  function handleReindexAll() {
     const target = reindexTarget() || undefined;
-    setIndexingProgress({ current: 0, total: 0 });
-    setIndexingStatus(target ? `Reindexing ${target}…` : "Reindexing all…");
-    try {
-      await engine.reindexAll({
-        indexerId: target,
-        onProgress: (current, total) => {
-          setIndexingProgress({ current, total });
-        },
-      });
-      setIndexingProgress(null);
-      setDebugStats(engine?.stats() ?? null);
-      flashStatus("Done!", 2000);
-    } catch (e) {
-      setIndexingProgress(null);
-      flashStatus(`Error: ${e}`, 5000);
-    }
+    return runManual(
+      (e, onProgress) => e.reindexAll({ indexerId: target, onProgress }),
+      target ? `Reindexing ${target}…` : "Reindexing all…"
+    );
   }
 
-  // Offer "Index" on folders in the item menu while the engine is up.
+  // Offer "Index" on folders in the item menu while the engine is up, and
+  // index folders as they're opened.
   createEffect(() => {
     if (!engineReady()) return;
     setFolderIndexActions({
-      busy: isIndexing,
+      busy: manualBusy,
       index: (url, { recursive }) => handleIndexFolder(url, { recursive }),
+      opened: indexInBackground,
     });
     onCleanup(() => setFolderIndexActions(null));
   });
+
+  // What the indexing job running now is up to, under the search box.
+  const progressLabel = () => {
+    const p = indexingProgress();
+    if (!p) return "";
+    const count = p.total ? ` ${p.current}/${p.total}` : "";
+    return embeddings()
+      ? `Indexing${count}, with embeddings…`
+      : `Indexing${count}…`;
+  };
 
   const searchInput = (
     <div class="document-list__filter-container searchboard__search">
@@ -373,6 +471,12 @@ export function Searchboard(props: PatchworkToolProps<SearchboardDoc>) {
         </div>
       </Show>
 
+      <Show when={progressLabel()}>
+        <div class="searchboard__progress" role="status">
+          {progressLabel()}
+        </div>
+      </Show>
+
       <Show when={versionWarning()}>
         <div class="searchboard__version-warning">{versionWarning()}</div>
       </Show>
@@ -399,7 +503,7 @@ export function Searchboard(props: PatchworkToolProps<SearchboardDoc>) {
                 class="searchboard__panel-select"
                 value={reindexTarget()}
                 onChange={(e) => setReindexTarget(e.target.value)}
-                disabled={isIndexing()}
+                disabled={manualBusy()}
               >
                 <option value="">All indexers</option>
                 <For each={debugStats()?.perIndexer ?? []}>
@@ -410,10 +514,10 @@ export function Searchboard(props: PatchworkToolProps<SearchboardDoc>) {
                 type="button"
                 class="searchboard__panel-button"
                 onClick={() => handleReindexAll()}
-                disabled={isIndexing() || !engineReady() || !!versionWarning()}
+                disabled={manualBusy() || !engineReady() || !!versionWarning()}
               >
                 <Show
-                  when={isIndexing()}
+                  when={manualBusy() && isIndexing()}
                   fallback={
                     reindexTarget()
                       ? `Reindex ${reindexTarget()}`
@@ -428,7 +532,7 @@ export function Searchboard(props: PatchworkToolProps<SearchboardDoc>) {
               type="button"
               class="searchboard__panel-button"
               onClick={() => handleIndexFolder(undefined, { recursive: true })}
-              disabled={isIndexing() || !engineReady() || !!versionWarning()}
+              disabled={manualBusy() || !engineReady() || !!versionWarning()}
             >
               Index everything
             </button>
@@ -440,7 +544,7 @@ export function Searchboard(props: PatchworkToolProps<SearchboardDoc>) {
                 flashStatus(`Compacted ${n} index doc(s)`, 4000);
                 setDebugStats(engine?.stats() ?? null);
               }}
-              disabled={isIndexing() || !engineReady()}
+              disabled={manualBusy() || !engineReady()}
             >
               Compact all
             </button>
@@ -453,7 +557,7 @@ export function Searchboard(props: PatchworkToolProps<SearchboardDoc>) {
                 await engine?.clearAll();
                 setDebugStats(engine?.stats() ?? null);
               }}
-              disabled={isIndexing() || !engineReady()}
+              disabled={manualBusy() || !engineReady()}
             >
               Clear all indexes
             </button>
@@ -484,14 +588,19 @@ export function Searchboard(props: PatchworkToolProps<SearchboardDoc>) {
               <input
                 type="checkbox"
                 checked={embeddings()}
-                disabled={isIndexing()}
+                disabled={manualBusy()}
                 onChange={(e) => {
-                  const on = e.currentTarget.checked;
-                  setPref("embeddings", on ? "on" : "off");
-                  setEmbeddings(on);
+                  const choice = e.currentTarget.checked ? "on" : "off";
+                  setPref("embeddings", choice);
+                  setEmbeddingsPref(choice);
                 }}
               />
-              Embeddings (downloads a large model on first use)
+              <Show
+                when={tasksInstalled()}
+                fallback="Embeddings (the model would download and run in this tab)"
+              >
+                Embeddings
+              </Show>
             </label>
           </div>
         </div>

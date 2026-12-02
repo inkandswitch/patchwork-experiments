@@ -858,6 +858,17 @@
   background: color-mix(in oklch, var(--document-list-primary), transparent 70%);
 }
 
+/* What indexing is doing now, under the search box; nothing when idle. */
+.searchboard__progress {
+  padding: 0.125rem 0.75rem 0.25rem;
+  font-size: 0.7rem;
+  color: var(--document-list-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .searchboard__version-warning {
   padding: 0.4rem 0.75rem;
   font-size: 0.75rem;
