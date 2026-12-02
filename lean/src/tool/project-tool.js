@@ -85,7 +85,7 @@ export default function ProjectTool(handle, element) {
              ${remembered() ? `<div class="row"><button data-use="${esc(remembered())}">Use the server you used last</button></div>` : ""}</div>`
           : `<table class="figures">
               <tr><td>Status</td><td>${verdict}</td></tr>
-              <tr><td>Build</td><td>${prog?.total ? `${prog.done} of ${prog.total} jobs${p?.status === "building" ? "" : ""}, ${c.failed ?? 0} failed, ${c.warnings ?? 0} with warnings` : "–"}</td></tr>
+              <tr><td>Build</td><td>${prog?.total ? `${p?.status === "building" ? `${prog.done} of ${prog.total}` : prog.total} jobs, ${c.failed ?? 0} failed, ${c.warnings ?? 0} with warnings` : "–"}</td></tr>
               <tr><td>Lean</td><td>${esc(p?.toolchain ?? "–")}</td></tr>
               ${deps.map(([n, d]) => `<tr><td>${esc(n)}</td><td><span class="hint">${esc(String(d.rev ?? "").slice(0, 12))}</span></td></tr>`).join("")}
               <tr><td>Server</td><td><span class="chip"><span class="dot" data-state="${online ? "online" : "idle"}"></span>${esc(s?.title ?? "Lean server")}${online ? "" : " · not running"}</span></td></tr>

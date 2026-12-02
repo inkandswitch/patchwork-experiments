@@ -176,11 +176,14 @@ export default function LeanTool(handle, element) {
     const { server: serverUrl } = linksOf(d);
     $(".name").textContent = d.name || d.title || "Untitled.lean";
     const cp = check?.doc();
-    $(".project").innerHTML = linksOf(d).project ? `<span class="hint">in a Lean project${cp?.daemon?.lean ? ` · Lean ${esc(cp.daemon.lean)}` : ""}</span>` : "";
+    $(".project").innerHTML = linksOf(d).project ? `<span class="hint">in a Lean project${cp?.daemon?.lean ? ` · Lean ${esc(cp.daemon.lean)}` : ""}${cp?.daemon?.mathlib ? ` · Mathlib ${esc(cp.daemon.mathlib)}` : ""}</span>` : "";
     const s = server?.doc();
     const online = s && daemonOnline(s, Date.now());
     $(".server").innerHTML = serverUrl
-      ? `<span class="chip"><span class="dot" data-state="${online ? "online" : "idle"}"></span>${esc(s?.title ?? "Lean server")}${s?.daemon?.lean ? ` · Lean ${esc(s.daemon.lean)}` : ""}${s?.daemon?.mathlib ? ` · Mathlib ${esc(s.daemon.mathlib.tag ?? String(s.daemon.mathlib.rev ?? "").slice(0, 8))}` : ""}${online ? "" : " · not running"}</span> <button class="link" data-change-server>change</button>`
+      ? `<span class="chip"><span class="dot" data-state="${online ? "online" : "idle"}"></span>${esc(s?.title ?? "Lean server")}${
+          // a project's file is checked with the project's Lean (shown beside the name), not the server's own
+          linksOf(d).project ? "" : `${s?.daemon?.lean ? ` · Lean ${esc(s.daemon.lean)}` : ""}${s?.daemon?.mathlib ? ` · Mathlib ${esc(s.daemon.mathlib.tag ?? String(s.daemon.mathlib.rev ?? "").slice(0, 8))}` : ""}`
+        }${online ? "" : " · not running"}</span> <button class="link" data-change-server>change</button>`
       : "";
     const c = check?.doc();
     const fresh = freshness(c, handle.heads?.());
