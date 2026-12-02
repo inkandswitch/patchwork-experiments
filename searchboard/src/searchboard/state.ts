@@ -30,7 +30,7 @@ export const [renaming, setRenaming] = createSignal("");
 // selected document. A folder reads this to auto-expand itself so the selected
 // doc is revealed, even when it sits in a deeply nested (and otherwise
 // unmounted) subtree. Computed by the panel whenever the selection changes; see
-// collectExpandedFolders in document-list/auto-expand.ts.
+// foldersToReveal in document-list/auto-expand.ts.
 export const [autoExpandedFolders, setAutoExpandedFolders] = createSignal<
   Set<AutomergeUrl>
 >(new Set());
@@ -56,6 +56,12 @@ export const [menuTarget, setMenuTarget] = createSignal<MenuTarget | null>(
   null
 );
 
+// Why the last drop didn't (fully) happen, shown in the panel of the view it
+// was dropped on (`element`) until it times out. See dnd/drop-into.ts.
+export const [dropError, setDropError] = createSignal<{
+  element: object;
+  message: string;
+} | null>(null);
 // Set by the searchboard while its index engine is up, so the shared item menu
 // can offer to index a folder.
 export interface FolderIndexActions {

@@ -10,6 +10,7 @@ import {
   type JSX,
 } from "solid-js";
 import { Portal } from "solid-js/web";
+import { Chevron } from "./icons.tsx";
 
 export type Anchor = DOMRect | { x: number; y: number };
 export type Placement = "bottom-start" | "right-start";
@@ -44,8 +45,16 @@ function position(el: HTMLElement, anchor: Anchor, placement: Placement) {
         : innerWidth - MARGIN - width;
   }
   if (top + height > innerHeight - MARGIN) top = innerHeight - MARGIN - height;
-  el.style.left = `${Math.max(MARGIN, left)}px`;
-  el.style.top = `${Math.max(MARGIN, top)}px`;
+  left = Math.max(MARGIN, left);
+  top = Math.max(MARGIN, top);
+  el.style.left = `${left}px`;
+  el.style.top = `${top}px`;
+  // Grow out of the point the menu hangs off: the click, or the trigger's
+  // corner (whichever side a submenu flipped to).
+  const x =
+    placement === "right-start" ? (left < a.left ? a.left : a.right) : a.left;
+  const y = placement === "right-start" ? a.top : a.bottom;
+  el.style.transformOrigin = `${x - left}px ${y - top}px`;
 }
 
 /**
@@ -222,6 +231,7 @@ export function SubMenu(props: { label: JSX.Element; children: JSX.Element }) {
         }}
       >
         {props.label}
+        <Chevron class="popmenu__sub-chevron" aria-hidden="true" />
       </div>
       <Show when={open()}>
         <Menu

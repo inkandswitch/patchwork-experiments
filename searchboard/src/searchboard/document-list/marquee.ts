@@ -7,6 +7,23 @@ import {
 } from "../dnd/dnd.ts";
 
 /**
+ * The drag item for a row the band covers, read off the row's attributes
+ * (document-list/item.tsx sets them): with the folder and index of the row's
+ * link, so a move takes that link and no other, as a dragged row's does.
+ */
+export function itemFromRow(el: Element, source: string): SideboardDragAndDropItem {
+  return {
+    id: el.getAttribute("data-dnd-item")!,
+    url: el.getAttribute("data-doc-url") as AutomergeUrl,
+    type: el.getAttribute("data-doc-type") ?? "",
+    name: (el.textContent ?? "").trim(),
+    source,
+    parentUrl: el.getAttribute("data-dnd-parent") as AutomergeUrl,
+    index: Number(el.getAttribute("data-dnd-index") ?? 0),
+  };
+}
+
+/**
  * A cmd/ctrl-drag rubber-band selection over the document list. Attach the
  * returned `onMouseDown` to the list container.
  *
@@ -26,16 +43,6 @@ export function createMarquee(opts: {
   let preexisting = new Set<string>();
   // Rows the band itself added, so it can release them as it shrinks.
   let owned = new Set<string>();
-
-  function itemFromEl(el: Element): SideboardDragAndDropItem {
-    return {
-      id: el.getAttribute("data-dnd-item")!,
-      url: el.getAttribute("data-doc-url") as AutomergeUrl,
-      type: el.getAttribute("data-doc-type") ?? "",
-      name: (el.textContent ?? "").trim(),
-      source: opts.source(),
-    };
-  }
 
   function onMouseMove(event: MouseEvent) {
     const dx = event.clientX - startX;
@@ -69,7 +76,7 @@ export function createMarquee(opts: {
       );
       if (!hit) continue;
       nextOwned.add(id);
-      if (!dragstack.has(id)) addToDragstack(id, itemFromEl(el));
+      if (!dragstack.has(id)) addToDragstack(id, itemFromRow(el, opts.source()));
     }
     for (const id of owned) {
       if (!nextOwned.has(id)) removeFromDragstack(id);

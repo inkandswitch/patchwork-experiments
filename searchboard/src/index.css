@@ -66,12 +66,14 @@
 }
 }
 
-button {
+/* sideboard's own buttons only: this file goes in the page's head unlayered,
+   so a bare `button` here would flatten every button on the page */
+:where(.sideboard, .document-list, .account-bar, .popmenu__content, .popmenu__sub-content) button {
   background: none;
   border: none;
   font: inherit;
   color: inherit;
-  cursor: pointer;
+  cursor: var(--studio-cursor-pointer, pointer);
   padding: 0;
 }
 
@@ -104,7 +106,7 @@ button {
     margin-left: -2px;
     background: transparent;
     border: none;
-    cursor: pointer;
+    cursor: var(--studio-cursor-pointer, pointer);
     opacity: 0.5;
     color: var(--document-list-line);
   }
@@ -144,12 +146,12 @@ button {
   height: 2rem;
   padding: 0;
   justify-content: center;
-  cursor: grab;
+  cursor: var(--studio-cursor-grab, grab);
   /* icon rides a little paler than the full ink at rest */
   color: color-mix(in oklch, var(--document-list-line), transparent 35%);
   transition:
-    color 0.12s ease,
-    box-shadow 0.12s ease;
+    color max(1ms, calc(0.12s * var(--studio-motion-scale, 1) * var(--studio-motion-preference, 1))) ease,
+    box-shadow max(1ms, calc(0.12s * var(--studio-motion-scale, 1) * var(--studio-motion-preference, 1))) ease;
 }
 
 /* darken and grow a little buttony shadow on hover */
@@ -159,7 +161,7 @@ button {
 }
 
 .create-new-button--square:active {
-  cursor: grabbing;
+  cursor: var(--studio-cursor-grabbing, grabbing);
 }
 
 /* the visible button handles click + drag; a 0-size aria-hidden Kobalte trigger
@@ -182,7 +184,7 @@ button {
   gap: 0.375rem;
   padding: 0.375rem;
   background: var(--document-list-widget-fill);
-  border-bottom: 1px solid var(--document-list-divider);
+  border-bottom: var(--studio-border-width, 1px) var(--studio-border-style, solid) var(--document-list-divider);
 }
 
 .document-list__toolbar .document-list__filter-container {
@@ -190,7 +192,7 @@ button {
   min-width: 0;
 }
 
-.icon {
+:where(.sideboard, .document-list, .account-bar, .popmenu__content, .popmenu__sub-content) .icon {
   height: 1em;
 }
 
@@ -232,7 +234,7 @@ button {
 
   &:focus-visible {
     outline-color: var(--sidebar-widget-line);
-    outline-offset: 1px;
+    outline-offset: var(--studio-focus-ring-offset, 1px);
     box-shadow: 0 0 0 4px #fff;
     border-radius: var(--document-list-radius);
   }
@@ -248,19 +250,35 @@ button {
   max-height: 100%;
   overflow: scroll;
   transition:
-    background-color 0.2s ease,
-    box-shadow 0.2s ease;
+    background-color max(1ms, calc(0.2s * var(--studio-motion-scale, 1) * var(--studio-motion-preference, 1))) ease,
+    box-shadow max(1ms, calc(0.2s * var(--studio-motion-scale, 1) * var(--studio-motion-preference, 1))) ease;
 
   &::-webkit-scrollbar {
     display: none;
   }
 }
 
-.document-list__doclist--drag-over {
-  background: color-mix(in oklch, var(--document-list-primary), transparent 95%);
-  box-shadow:
-    0 0 0 2px var(--document-list-primary) inset,
-    0 1px 2px rgba(0, 20, 50, 0.05);
+/* a drag past the last row: the line goes after it (see endSpot in dnd.ts) */
+.document-list__doclist[data-drop-state="end"]::after {
+  content: "";
+  flex: none;
+  height: 2px;
+  margin-inline: var(--doclist-padding-x);
+  background: var(--document-list-line);
+}
+
+/* why a drop didn't happen. sticks to the bottom of the list so it's seen
+   wherever the list is scrolled to. */
+.document-list__error {
+  position: sticky;
+  bottom: 0.5rem;
+  margin: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--document-list-radius);
+  background: var(--document-list-widget-fill);
+  color: var(--document-list-danger);
+  box-shadow: 0 0 0 1px currentColor inset, 0 2px 8px rgba(0, 0, 0, 0.1);
+  font-size: 0.875rem;
 }
 
 .document-list-item {
@@ -270,12 +288,12 @@ button {
   padding-block: 0.5rem;
   font-weight: 400;
   color: var(--sidebar-widget-line);
-  cursor: default;
+  cursor: var(--studio-cursor-default, default);
   position: relative;
 
   &:focus-visible {
     outline-color: #000;
-    outline-offset: -2px;
+    outline-offset: var(--studio-focus-ring-offset, -2px);
     box-shadow: 0 0 0 4px var(--document-list-widget-fill);
     border-radius: var(--document-list-radius);
   }
@@ -312,7 +330,7 @@ button {
      SPRING_LOAD_MS (see item.tsx). The highlight only fades in for the second
      half of the hold, so quick pass-overs never flash an animation. */
   &[data-dnd-springload] {
-    animation: doclist-springload 0.75s ease-out 0.75s both;
+    animation: doclist-springload max(1ms, calc(0.75s * var(--studio-motion-scale, 1) * var(--studio-motion-preference, 1))) ease-out 0.75s both;
   }
   &[data-dnd-droplist-state]::before {
     content: "";
@@ -328,6 +346,38 @@ button {
   }
   &[data-dnd-droplist-state="below"]::before {
     bottom: -1px;
+  }
+  /* the rows a drop just put here (see flashLanded in drop-into.ts) */
+  &[data-dnd-landed] {
+    animation: doclist-landed max(1ms, calc(600ms * var(--studio-motion-scale, 1) * var(--studio-motion-preference, 1))) ease-out both;
+  }
+}
+
+@keyframes doclist-landed {
+  0% {
+    background: transparent;
+  }
+  30% {
+    background: color-mix(in oklch, var(--document-list-primary), transparent 30%);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+/* no pulse: it's lit when it lands, then fades */
+@keyframes doclist-landed-still {
+  from {
+    background: color-mix(in oklch, var(--document-list-primary), transparent 40%);
+  }
+  to {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .document-list-item[data-dnd-landed] {
+    animation: doclist-landed-still max(1ms, calc(600ms * var(--studio-motion-scale, 1) * var(--studio-motion-preference, 1))) linear both;
   }
 }
 
@@ -405,6 +455,33 @@ button {
   }
 }
 
+/* the doc you're in a call on (call-room.ts) */
+.document-list-item__call {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--document-list-line-offset-20);
+}
+
+/* the document's datatype icon (type-icon.tsx); empty but sized while the
+   icon set loads, so names don't shift when it lands */
+.document-list-item__icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 1rem;
+  height: 1lh;
+  margin-inline-end: 0.5ch;
+  color: var(--document-list-line-offset-20);
+  & svg {
+    width: 15px;
+    height: 15px;
+  }
+  [aria-selected="true"] > & {
+    color: inherit;
+  }
+}
+
 .document-list-item__name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -419,6 +496,9 @@ button {
 }
 
 .document-list-folder__toggle {
+  display: inline-flex;
+  align-items: center;
+  cursor: var(--studio-cursor-pointer, pointer);
   margin-left: -0.75ch;
   padding-inline: 0.25ch;
   &:hover {
@@ -495,7 +575,7 @@ button {
 
 .popmenu__trigger,
 .popmenu__sub-trigger {
-  cursor: default;
+  cursor: var(--studio-cursor-default, default);
   user-select: none;
   width: 100%;
   text-align: left;
@@ -511,17 +591,26 @@ button {
   background-color: var(--document-list-widget-fill);
   font-size: 0.8rem;
   border-radius: 6px;
-  border: 1px solid var(--document-list-border);
+  border: var(--studio-border-width, 1px) var(--studio-border-style, solid) var(--document-list-border);
   box-shadow:
     0 4px 6px -1px rgb(0 0 0 / 0.1),
     0 2px 4px -2px rgb(0 0 0 / 0.1);
   outline: none;
-  transform-origin: var(--kb-menu-content-transform-origin);
-  animation: contentHide 250ms ease-in forwards;
 }
-.popmenu__content[data-expanded],
-.popmenu__sub-content[data-expanded] {
-  animation: contentShow 250ms ease-out;
+/* A menu grows out of the click or its trigger (transform-origin is set in
+   popmenu.tsx), quickly, since it's opened many times a day. Closing is
+   instant, and so are submenus: they open on hover, and anything slower than
+   the pointer reads as lag. */
+.popmenu__content {
+  transition:
+    opacity max(1ms, calc(150ms * var(--studio-motion-scale, 1) * var(--studio-motion-preference, 1))) var(--studio-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    scale max(1ms, calc(150ms * var(--studio-motion-scale, 1) * var(--studio-motion-preference, 1))) var(--studio-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+@starting-style {
+  .popmenu__content {
+    opacity: 0;
+    scale: 0.97;
+  }
 }
 .popmenu__item,
 .popmenu__checkbox-item,
@@ -539,7 +628,16 @@ button {
   position: relative;
   user-select: none;
   outline: none;
-  cursor: default;
+  cursor: var(--studio-cursor-default, default);
+}
+/* says "there's more this way" on rows that open a submenu */
+.popmenu__sub-chevron {
+  margin-inline-start: auto;
+  margin-inline-end: -4px;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  opacity: 0.6;
 }
 .popmenu__sub-trigger[data-expanded] {
   background-color: var(--document-list-fill-offset);
@@ -550,7 +648,7 @@ button {
 .popmenu__radio-item[data-disabled],
 .popmenu__sub-trigger[data-disabled] {
   color: var(--document-list-muted);
-  opacity: 0.5;
+  opacity: var(--studio-disabled-opacity, 0.5);
   pointer-events: none;
 }
 .popmenu__item[data-highlighted],
@@ -560,26 +658,6 @@ button {
   outline: none;
   background-color: var(--document-list-selection-fill);
   color: var(--document-list-selection-line);
-}
-@keyframes contentShow {
-  from {
-    opacity: 0;
-    transform: scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-@keyframes contentHide {
-  from {
-    opacity: 1;
-    transform: scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: scale(0.96);
-  }
 }
 
 .popmenu__item--highlighted {
@@ -621,7 +699,7 @@ button {
   box-sizing: border-box;
   padding: 6px 8px;
   font-size: 0.8rem;
-  border: 1px solid var(--document-list-border-strong);
+  border: var(--studio-border-width, 1px) var(--studio-border-style, solid) var(--document-list-border-strong);
   border-radius: 4px;
   background: var(--document-list-widget-fill);
   color: var(--document-list-widget-line);
@@ -662,7 +740,7 @@ button {
   min-height: 4rem;
   background: var(--account-bar-fill);
   color: var(--account-bar-line);
-  border-top: 1px solid var(--document-list-divider);
+  border-top: var(--studio-border-width, 1px) var(--studio-border-style, solid) var(--document-list-divider);
   padding-block: 0.25rem;
   padding-bottom: calc(0.25rem + env(safe-area-inset-bottom));
   padding-left: calc(env(safe-area-inset-left) + var(--document-list-padding-x));
@@ -673,7 +751,7 @@ button {
 .account-bar__button {
   display: flex;
   align-items: center;
-  border: 1px solid transparent;
+  border: var(--studio-border-width, 1px) var(--studio-border-style, solid) transparent;
   padding-inline: 0.25rem;
   padding-block: 0.125rem;
   border-radius: 3px;
@@ -681,7 +759,7 @@ button {
   color: inherit;
   font: inherit;
   white-space: nowrap;
-  cursor: pointer;
+  cursor: var(--studio-cursor-pointer, pointer);
 }
 
 .account-bar__button:hover {

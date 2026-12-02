@@ -34,7 +34,8 @@
     "cytoscape": "^3.33.1",
     "debug": "^4.4.3",
     "eventemitter3": "^5.0.1",
-    "solid-automerge": "^2.0.2",
+    "lucide": "^1.83.0",
+    "solid-automerge": "^2.1.1",
     "solid-js": "^1.9.9"
   },
   "devDependencies": {

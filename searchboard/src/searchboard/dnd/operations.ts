@@ -3,6 +3,7 @@ import type { FolderDoc, DocLink } from "@inkandswitch/patchwork-filesystem";
 import { deleteAt } from "@automerge/automerge-repo/slim";
 import { log } from "./debug.ts";
 import { docLinkFromUrl } from "../lib/doc-link.ts";
+import type { DropSpot } from "./dnd.ts";
 
 // Track loaded folders to prevent memory leaks
 const folderCache = new Map<AutomergeUrl, DocHandle<FolderDoc>>();
@@ -26,106 +27,87 @@ function extractPlainDocLink(docLink: DocLink): DocLink {
 export interface DropOperation {
   draggedIds: string[];
   draggedUrls: AutomergeUrl[];
-  // Full payload items, used to add links when the dragged docs
-  // aren't part of this sideboard's folder tree
-  draggedItems?: Array<{ url: AutomergeUrl; name?: string; type?: string }>;
-  targetId: string;
-  position: "above" | "below" | "inside";
+  // Full payload items: where each dragged docref sits (so a move takes
+  // that link and no other), and what to add when the dragged docs aren't
+  // part of this sideboard's folder tree
+  draggedItems?: Array<{
+    url: AutomergeUrl;
+    name?: string;
+    type?: string;
+    parentUrl?: AutomergeUrl;
+    index?: number;
+  }>;
   sourceToolId: string;
   copyMode: boolean;
 }
 
+/** A docref that a drop put somewhere: its folder, its index there, its url. */
+export type Landed = {
+  folderUrl: AutomergeUrl;
+  index: number;
+  url: AutomergeUrl;
+};
+
+/** A drop that can't happen. The message is said to the person, as is. */
+export class DropError extends Error {}
+
 interface ItemLocation {
   url: AutomergeUrl;
   folderUrl: AutomergeUrl;
-  folderPath: number[];
   index: number;
   item: DocLink;
 }
 
-interface ItemLocations {
-  sourceItems: ItemLocation[];
-  targetFolder: AutomergeUrl;
-  targetFolderPath: number[];
-  targetIndex: number;
-}
-
+/**
+ * Put the dragged docs at `spot`. Returns the docrefs where they landed, or
+ * null when the drop was a no-op (a row dropped back onto itself). Throws a
+ * DropError when the drop isn't allowed.
+ */
 export async function executeDrop(
   operation: DropOperation,
+  spot: DropSpot,
   repo: Repo,
   rootFolderHandle: DocHandle<FolderDoc>,
   // True when the drop lands in the same <patchwork-view> the drag started in.
-  // Only then can items be moved; see step 3.
+  // Only then can items be moved; see below.
   sameOriginView: boolean
-) {
+): Promise<Landed[] | null> {
   log("executeDrop called with:", {
     draggedIds: operation.draggedIds,
-    targetId: operation.targetId,
-    position: operation.position,
+    spot,
     copyMode: operation.copyMode,
     sourceToolId: operation.sourceToolId,
   });
 
-  // 1. Validate we have items to drop
   if (operation.draggedUrls.length === 0) {
-    log("No items to drop");
-    return;
+    throw new DropError("There was nothing in that drag to drop.");
   }
 
-  log("Starting location finding...");
-
-  // 2. Find source and target locations
-  const locations = await findItemLocations(
+  const sources = await findSources(
     rootFolderHandle,
-    operation.draggedUrls,
-    operation.targetId,
-    repo,
-    operation.position
+    operation.draggedItems ??
+      operation.draggedUrls.map((url) => ({ url })),
+    repo
   );
+  const target = await folderHandle(repo, rootFolderHandle, spot.folderUrl);
 
-  if (!locations) {
-    log("Could not find target location. Target:", operation.targetId);
-    return;
-  }
-
-  // 3. Move only when the drag started inside *this same* <patchwork-view> and
+  // Move only when the drag started inside *this same* <patchwork-view> and
   // the dragged docs are actually in this tree. A drag from another view, or an
   // external / bare-url drop (neither sets the origin view), is added to the
   // target folder as a link instead. Identity is the view element itself, not
   // the tool id, which is null for the fallback-mounted sideboard.
-  if (!sameOriginView || locations.sourceItems.length === 0) {
-    log(
-      "Cross-view/external drop, adding links. sameOriginView:",
-      sameOriginView
-    );
-    await performAdd(repo, rootFolderHandle, locations, operation);
-    return;
+  if (!sameOriginView || sources.length === 0) {
+    log("Cross-view/external drop, adding links. sameOriginView:", sameOriginView);
+    return performAdd(repo, target, spot, operation);
   }
 
-  log("Locations found:", {
-    sourceItemsCount: locations.sourceItems.length,
-    targetFolder: locations.targetFolder,
-    targetIndex: locations.targetIndex,
-  });
+  if (sources.some((source) => isOntoItself(source, spot))) return null;
+  const invalid = getDropValidationError(sources, spot, operation);
+  if (invalid) throw new DropError(invalid);
 
-  // 4. Validate drop is legal (no circular references, etc)
-  log("Validating drop...");
-  const validationError = getDropValidationError(locations, operation);
-  if (validationError) {
-    log("Invalid drop operation:", validationError);
-    return;
-  }
-
-  log("Validation passed, executing operation...");
-
-  // 5. Execute the move or copy
-  if (operation.copyMode) {
-    await performCopy(rootFolderHandle, locations, operation, repo);
-  } else {
-    await performMove(rootFolderHandle, locations, operation);
-  }
-
-  log("Operation complete!");
+  return operation.copyMode
+    ? performCopy(target, spot, sources, repo, rootFolderHandle)
+    : performMove(target, spot, sources, repo, rootFolderHandle);
 }
 
 // Remove every doc-link matching one of `urls` from the sideboard's folder
@@ -192,184 +174,143 @@ export async function removeItemsByUrl(
   }
 }
 
-async function findItemLocations(
+/**
+ * The docref each dragged item stands for: exactly one per item. A doc can be
+ * linked from several folders (and twice from one), so the url alone doesn't
+ * say which link was dragged; the row's parent and index do. If the tree has
+ * changed since the drag began and that index no longer holds the doc, take
+ * its link in the same folder, and failing that its first link anywhere.
+ *
+ * Every folder the walk loads is cached, so folderHandle() and
+ * isDescendantFolder() can read it without loading again.
+ */
+async function findSources(
   rootFolderHandle: DocHandle<FolderDoc>,
-  draggedUrls: AutomergeUrl[],
-  targetId: string,
-  repo: Repo,
-  position: "above" | "below" | "inside"
-): Promise<ItemLocations | null> {
-  const rootFolder = rootFolderHandle.doc();
-  if (!rootFolder) return null;
-
-  const sourceItems: ItemLocation[] = [];
-  let targetFolder: AutomergeUrl | null = null;
-  let targetFolderPath: number[] | null = null;
-  let targetIndex = 0;
-
-  // Track visited folders to prevent infinite recursion
+  dragged: Array<{ url: AutomergeUrl; parentUrl?: AutomergeUrl; index?: number }>,
+  repo: Repo
+): Promise<ItemLocation[]> {
+  const draggedUrls = new Set(dragged.map((item) => item.url));
+  const found = new Map<AutomergeUrl, ItemLocation[]>();
   const visitedFolders = new Set<AutomergeUrl>();
 
-  // Helper to traverse folder tree recursively
   async function traverse(
     folderUrl: AutomergeUrl,
     docs: DocLink[] | undefined,
-    path: number[],
-    depth: number = 0
+    depth: number
   ): Promise<void> {
     if (!docs) return;
-
-    // Prevent infinite recursion with depth limit
     if (depth >= MAX_FOLDER_DEPTH) {
       log(`Max folder depth (${MAX_FOLDER_DEPTH}) reached, stopping traversal`);
       return;
     }
-
-    // Mark this folder as visited
     visitedFolders.add(folderUrl);
 
     for (let i = 0; i < docs.length; i++) {
       const doc = docs[i];
-
-      // Check if this is a dragged item
-      if (draggedUrls.includes(doc.url)) {
-        sourceItems.push({
-          url: doc.url,
-          folderUrl,
-          folderPath: [...path],
-          index: i,
-          item: doc,
-        });
+      if (draggedUrls.has(doc.url)) {
+        const list = found.get(doc.url) ?? [];
+        list.push({ url: doc.url, folderUrl, index: i, item: doc });
+        found.set(doc.url, list);
       }
+      if (doc.type !== "folder" || !doc.url) continue;
+      if (doc.url === folderUrl || visitedFolders.has(doc.url)) continue;
 
-      // Check if this is the target
-      const itemId = folderUrl + "/" + i;
-      if (itemId === targetId) {
-        targetFolder = folderUrl;
-        targetFolderPath = [...path];
-        targetIndex = i;
-      }
-
-      // Check if folder URL matches targetId for above/below/inside positions
-      if (doc.type === "folder" && doc.url === targetId) {
-        if (position === "above" || position === "below") {
-          // Dropping above or below the folder - target is the parent folder
-          targetFolder = folderUrl;
-          targetFolderPath = [...path];
-          targetIndex = i;
-        } else if (position === "inside") {
-          // Dropping inside the folder - target is the folder itself
-          targetFolder = doc.url;
-          targetFolderPath = [...path, i];
-          targetIndex = 0; // Drop at start of folder
-        }
-      }
-
-      // Recurse into folders to find nested items
-      if (doc.type === "folder" && doc.url) {
-        // Skip if folder references itself (only skip recursion, not target matching above)
-        if (doc.url === folderUrl) {
-          log("Skipping self-referencing folder:", doc.url);
+      let nested = folderCache.get(doc.url);
+      if (!nested) {
+        try {
+          nested = await repo.find<FolderDoc>(doc.url);
+          folderCache.set(doc.url, nested);
+        } catch (error) {
+          log("Failed to load folder:", doc.url, error);
           continue;
         }
-
-        // Skip if we've already visited this folder (prevent circular refs)
-        if (visitedFolders.has(doc.url)) {
-          log("Skipping already visited folder:", doc.url);
-          continue;
-        }
-
-        const nestedPath = [...path, i];
-
-        // Load the nested folder if not cached
-        let nestedHandle = folderCache.get(doc.url);
-        if (!nestedHandle) {
-          try {
-            nestedHandle = await repo.find<FolderDoc>(doc.url);
-            folderCache.set(doc.url, nestedHandle);
-          } catch (error) {
-            log("Failed to load folder:", doc.url, error);
-            continue;
-          }
-        }
-
-        const nestedFolder = nestedHandle?.doc();
-        if (nestedFolder?.docs) {
-          await traverse(doc.url, nestedFolder.docs, nestedPath, depth + 1);
-        }
       }
+      await traverse(doc.url, nested.doc()?.docs, depth + 1);
     }
   }
 
-  // Start traversal from root
-  if (rootFolder.docs) {
-    await traverse(rootFolderHandle.url, rootFolder.docs, [], 0);
-  }
+  await traverse(rootFolderHandle.url, rootFolderHandle.doc()?.docs, 0);
 
-  // If target is the root folder URL (dropping inside root), set target to root
-  if (targetId === rootFolderHandle.url && position === "inside") {
-    targetFolder = rootFolderHandle.url;
-    targetFolderPath = [];
-    targetIndex = 0;
+  const sources: ItemLocation[] = [];
+  const taken = new Set<string>();
+  for (const item of dragged) {
+    const links = (found.get(item.url) ?? []).filter(
+      (link) => !taken.has(link.folderUrl + "/" + link.index)
+    );
+    const inParent = links.filter((link) => link.folderUrl === item.parentUrl);
+    const source =
+      inParent.find((link) => link.index === item.index) ??
+      inParent[0] ??
+      links[0];
+    if (!source) continue;
+    taken.add(source.folderUrl + "/" + source.index);
+    sources.push(source);
   }
+  return sources;
+}
 
-  if (!targetFolder || !targetFolderPath) {
-    return null;
+/**
+ * The links to put in `folder`, leaving out any doc it already links to (and
+ * any doc that appears twice among them): a folder holds one link per doc.
+ */
+function notAlreadyIn(folder: FolderDoc, links: DocLink[]): DocLink[] {
+  const present = new Set(folder.docs?.map((doc) => doc.url) ?? []);
+  return links.filter((link) => {
+    if (present.has(link.url)) return false;
+    present.add(link.url);
+    return true;
+  });
+}
+
+async function folderHandle(
+  repo: Repo,
+  rootFolderHandle: DocHandle<FolderDoc>,
+  url: AutomergeUrl
+): Promise<DocHandle<FolderDoc>> {
+  if (url === rootFolderHandle.url) return rootFolderHandle;
+  let handle = folderCache.get(url);
+  if (!handle) {
+    try {
+      handle = await repo.find<FolderDoc>(url);
+    } catch {
+      throw new DropError("Couldn't open the folder to drop into.");
+    }
+    folderCache.set(url, handle);
   }
+  return handle;
+}
 
-  return {
-    sourceItems,
-    targetFolder,
-    targetFolderPath,
-    targetIndex,
-  };
+function isOntoItself(source: ItemLocation, spot: DropSpot) {
+  return (
+    source.folderUrl + "/" + source.index === spot.id ||
+    (source.url === spot.id && spot.position !== "inside")
+  );
 }
 
 function getDropValidationError(
-  locations: ItemLocations,
+  sources: ItemLocation[],
+  spot: DropSpot,
   operation: DropOperation
 ): string | null {
-  // Check if dropping onto itself
-  for (const sourceItem of locations.sourceItems) {
-    const sourceId = sourceItem.folderUrl + "/" + sourceItem.index;
-
-    // Prevent dropping item onto itself
+  for (const source of sources) {
+    const name = source.item.name || "That";
     if (
-      sourceId === operation.targetId ||
-      sourceItem.url === operation.targetId
-    ) {
-      return `Cannot drop item onto itself (${sourceItem.item.name})`;
-    }
-
-    // Prevent dropping item into its current position
-    if (
-      sourceItem.folderUrl === locations.targetFolder &&
-      operation.position === "inside" &&
+      source.folderUrl === spot.folderUrl &&
+      spot.position === "inside" &&
       !operation.copyMode
     ) {
-      return `Item is already in this folder (${sourceItem.item.name})`;
+      return `“${name}” is already in this folder.`;
     }
-
-    // Check if trying to drop folder into itself
+    if (source.item.type === "folder" && source.url === spot.folderUrl) {
+      return `Can't put “${name}” inside itself.`;
+    }
     if (
-      sourceItem.item.type === "folder" &&
-      sourceItem.url === locations.targetFolder
+      source.item.type === "folder" &&
+      isDescendantFolder(source.url, spot.folderUrl)
     ) {
-      return `Cannot drop folder into itself (${sourceItem.item.name})`;
-    }
-
-    // Check if dropping folder into its descendants (circular reference prevention)
-    if (sourceItem.item.type === "folder") {
-      const isDescendant = isDescendantFolder(
-        sourceItem.url,
-        locations.targetFolder
-      );
-      if (isDescendant) {
-        return `Cannot drop folder into its own descendant (${sourceItem.item.name})`;
-      }
+      return `Can't put “${name}” inside one of its own folders.`;
     }
   }
-
   return null;
 }
 
@@ -404,225 +345,139 @@ function isDescendantFolder(
   return false;
 }
 
+function landedAt(
+  folderUrl: AutomergeUrl,
+  index: number,
+  links: DocLink[]
+): Landed[] {
+  return links.map((link, i) => ({ folderUrl, index: index + i, url: link.url }));
+}
+
 async function performMove(
-  rootFolderHandle: DocHandle<FolderDoc>,
-  locations: ItemLocations,
-  operation: DropOperation
-) {
-  log(
-    `Moving ${locations.sourceItems.length} item(s) to position:`,
-    operation.position
-  );
+  target: DocHandle<FolderDoc>,
+  spot: DropSpot,
+  sources: ItemLocation[],
+  repo: Repo,
+  rootFolderHandle: DocHandle<FolderDoc>
+): Promise<Landed[]> {
+  log(`Moving ${sources.length} item(s) to`, spot);
 
-  // Group sources by folder for efficient removal
+  // Group sources by folder so each folder is changed once
   const sourcesByFolder = new Map<AutomergeUrl, ItemLocation[]>();
-  for (const source of locations.sourceItems) {
-    const sources = sourcesByFolder.get(source.folderUrl) || [];
-    sources.push(source);
-    sourcesByFolder.set(source.folderUrl, sources);
+  for (const source of sources) {
+    const list = sourcesByFolder.get(source.folderUrl) || [];
+    list.push(source);
+    sourcesByFolder.set(source.folderUrl, list);
   }
 
-  // Remove items from source folders (process each folder once)
   const removedItems: DocLink[] = [];
-  for (const [folderUrl, sources] of sourcesByFolder) {
-    // Sort by index descending to remove from end first (preserves indices)
-    const sorted = [...sources].sort((a, b) => b.index - a.index);
-
-    if (folderUrl === rootFolderHandle.url) {
-      // Root level - can modify directly
-      rootFolderHandle.change((doc) => {
-        for (const source of sorted) {
-          const item = extractPlainDocLink(doc.docs[source.index]);
-          removedItems.unshift(item);
-          deleteAt(doc.docs, source.index);
-        }
-      });
-    } else {
-      // Nested folder - need to load and modify
-      const folderHandle = folderCache.get(folderUrl);
-      if (folderHandle) {
-        folderHandle.change((doc) => {
-          for (const source of sorted) {
-            const item = extractPlainDocLink(doc.docs[source.index]);
-            removedItems.unshift(item);
-            deleteAt(doc.docs, source.index);
-          }
-        });
+  for (const [folderUrl, list] of sourcesByFolder) {
+    const handle = await folderHandle(repo, rootFolderHandle, folderUrl);
+    // Remove from the end first so earlier indices stay put
+    const sorted = [...list].sort((a, b) => b.index - a.index);
+    handle.change((doc) => {
+      for (const source of sorted) {
+        removedItems.unshift(extractPlainDocLink(doc.docs[source.index]));
+        deleteAt(doc.docs, source.index);
       }
-    }
-  }
-
-  // Calculate target index (adjust if moving within same folder)
-  let finalTargetIndex = locations.targetIndex;
-
-  const sourcesInTargetFolder = sourcesByFolder.get(locations.targetFolder);
-  if (sourcesInTargetFolder) {
-    // Moving within same folder - adjust for removed items
-    const removedBefore = sourcesInTargetFolder.filter(
-      (s) => s.index < locations.targetIndex
-    ).length;
-    finalTargetIndex -= removedBefore;
-  }
-
-  // Adjust based on position
-  if (operation.position === "above") {
-    // Insert before target
-  } else if (operation.position === "below") {
-    // Insert after target
-    finalTargetIndex++;
-  } else if (operation.position === "inside") {
-    // Insert at beginning of folder
-    finalTargetIndex = 0;
-  }
-
-  // Insert items at target location
-  if (locations.targetFolder === rootFolderHandle.url) {
-    // Root level
-    rootFolderHandle.change((doc) => {
-      doc.docs.splice(finalTargetIndex, 0, ...removedItems);
     });
-  } else {
-    // Nested folder
-    const targetHandle = folderCache.get(locations.targetFolder);
-    if (targetHandle) {
-      targetHandle.change((doc) => {
-        doc.docs.splice(finalTargetIndex, 0, ...removedItems);
-      });
-    }
   }
+
+  // Rows taken out above the spot in its own folder shift it up
+  const removedBefore = (sourcesByFolder.get(spot.folderUrl) ?? []).filter(
+    (source) => source.index < spot.index
+  ).length;
+  const index = spot.index - removedBefore;
+
+  // Moving a doc into a folder that already links to it just takes away the
+  // link it was dragged from.
+  let added: DocLink[] = [];
+  target.change((doc) => {
+    added = notAlreadyIn(doc, removedItems);
+    if (added.length) doc.docs.splice(index, 0, ...added);
+  });
+  return landedAt(spot.folderUrl, index, added);
 }
 
 // Add links for docs dragged in from outside this sideboard's folder tree
 async function performAdd(
   repo: Repo,
-  rootFolderHandle: DocHandle<FolderDoc>,
-  locations: ItemLocations,
+  target: DocHandle<FolderDoc>,
+  spot: DropSpot,
   operation: DropOperation
-) {
+): Promise<Landed[]> {
   const candidates = (operation.draggedItems ?? []).filter(
-    (item) => item.url && item.url !== locations.targetFolder
+    (item) => item.url && item.url !== spot.folderUrl
   );
 
   // Don't add items that are already present in the target folder -
   // dropping a doc into a folder it's already in shouldn't duplicate it.
-  const targetDocs =
-    locations.targetFolder === rootFolderHandle.url
-      ? rootFolderHandle.doc()?.docs
-      : folderCache.get(locations.targetFolder)?.doc()?.docs;
-  const existingUrls = new Set(targetDocs?.map((doc) => doc.url) ?? []);
+  const existingUrls = new Set(target.doc()?.docs?.map((doc) => doc.url) ?? []);
+  const fresh = candidates.filter((item) => !existingUrls.has(item.url));
+  if (candidates.length > 0 && fresh.length === 0) {
+    const name = candidates[0].name;
+    throw new DropError(
+      candidates.length === 1 && name
+        ? `“${name}” is already in this folder.`
+        : "Those are already in this folder."
+    );
+  }
 
   const links = (
     await Promise.all(
-      candidates
-        .filter((item) => !existingUrls.has(item.url))
-        .map(async (item): Promise<DocLink | null> => {
-          if (item.name && item.type) {
-            return { url: item.url, name: item.name, type: item.type };
-          }
-          // Bare url (e.g. dragged link text) - resolve name/type from the doc
-          try {
-            return await docLinkFromUrl(repo, item.url);
-          } catch (error) {
-            log("Failed to resolve dropped doc:", item.url, error);
-            return null;
-          }
-        })
+      fresh.map(async (item): Promise<DocLink | null> => {
+        if (item.name && item.type) {
+          return { url: item.url, name: item.name, type: item.type };
+        }
+        // Bare url (e.g. dragged link text) - resolve name/type from the doc
+        try {
+          return await docLinkFromUrl(repo, item.url);
+        } catch (error) {
+          log("Failed to resolve dropped doc:", item.url, error);
+          return null;
+        }
+      })
     )
   ).filter((link): link is DocLink => link !== null);
 
   if (links.length === 0) {
-    log("No addable items in external drop (already present or unresolvable)");
-    return;
+    throw new DropError("Couldn't open the dropped document.");
   }
 
-  let finalTargetIndex = locations.targetIndex;
-  if (operation.position === "below") {
-    finalTargetIndex++;
-  } else if (operation.position === "inside") {
-    finalTargetIndex = 0;
-  }
-
-  log(`Adding ${links.length} link(s) at index:`, finalTargetIndex);
-
-  if (locations.targetFolder === rootFolderHandle.url) {
-    rootFolderHandle.change((doc) => {
-      doc.docs.splice(finalTargetIndex, 0, ...links);
-    });
-  } else {
-    const targetHandle = folderCache.get(locations.targetFolder);
-    if (targetHandle) {
-      targetHandle.change((doc) => {
-        doc.docs.splice(finalTargetIndex, 0, ...links);
-      });
-    }
-  }
+  log(`Adding ${links.length} link(s) at index:`, spot.index);
+  target.change((doc) => {
+    doc.docs.splice(spot.index, 0, ...links);
+  });
+  return landedAt(spot.folderUrl, spot.index, links);
 }
 
 async function performCopy(
-  rootFolderHandle: DocHandle<FolderDoc>,
-  locations: ItemLocations,
-  operation: DropOperation,
-  _repo: Repo
-) {
-  log(
-    `Copying ${locations.sourceItems.length} item(s) to position:`,
-    operation.position
-  );
+  target: DocHandle<FolderDoc>,
+  spot: DropSpot,
+  sources: ItemLocation[],
+  repo: Repo,
+  rootFolderHandle: DocHandle<FolderDoc>
+): Promise<Landed[]> {
+  log(`Copying ${sources.length} item(s) to`, spot);
 
-  // Collect items to copy from their source folders
   const itemsToCopy: DocLink[] = [];
-
-  for (const source of locations.sourceItems) {
-    let item: DocLink | undefined;
-
-    if (source.folderUrl === rootFolderHandle.url) {
-      // Root level
-      const doc = rootFolderHandle.doc();
-      if (doc?.docs) {
-        item = doc.docs[source.index];
-      }
-    } else {
-      // Nested folder
-      const folderHandle = folderCache.get(source.folderUrl);
-      const doc = folderHandle?.doc();
-      if (doc?.docs) {
-        item = doc.docs[source.index];
-      }
-    }
-
-    if (item) {
-      const clonedItem = extractPlainDocLink(item);
-      clonedItem.name = item.name;
-      itemsToCopy.push(clonedItem);
-    }
+  for (const source of sources) {
+    const handle = await folderHandle(repo, rootFolderHandle, source.folderUrl);
+    const item = handle.doc()?.docs?.[source.index];
+    if (item) itemsToCopy.push(extractPlainDocLink(item));
   }
 
-  // Calculate target index
-  let finalTargetIndex = locations.targetIndex;
-
-  if (operation.position === "above") {
-    // Insert before target
-  } else if (operation.position === "below") {
-    // Insert after target
-    finalTargetIndex++;
-  } else if (operation.position === "inside") {
-    // Insert at beginning of folder
-    finalTargetIndex = 0;
+  const fresh = notAlreadyIn(target.doc()!, itemsToCopy);
+  if (!fresh.length) {
+    const name = itemsToCopy[0]?.name;
+    throw new DropError(
+      itemsToCopy.length === 1 && name
+        ? `“${name}” is already in this folder.`
+        : "Those are already in this folder."
+    );
   }
-
-  // Insert copied items at target location
-  if (locations.targetFolder === rootFolderHandle.url) {
-    // Root level
-    rootFolderHandle.change((doc) => {
-      doc.docs.splice(finalTargetIndex, 0, ...itemsToCopy);
-    });
-  } else {
-    // Nested folder
-    const targetHandle = folderCache.get(locations.targetFolder);
-    if (targetHandle) {
-      targetHandle.change((doc) => {
-        doc.docs.splice(finalTargetIndex, 0, ...itemsToCopy);
-      });
-    }
-  }
+  target.change((doc) => {
+    doc.docs.splice(spot.index, 0, ...fresh);
+  });
+  return landedAt(spot.folderUrl, spot.index, fresh);
 }

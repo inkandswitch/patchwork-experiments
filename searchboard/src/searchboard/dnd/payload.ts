@@ -8,6 +8,9 @@ export type DndPayloadItem = {
   url: AutomergeUrl;
   name?: string;
   type?: string;
+  /** where the dragged docref sits, when it came from a sideboard row */
+  parentUrl?: AutomergeUrl;
+  index?: number;
 };
 
 export type DndPayload = {

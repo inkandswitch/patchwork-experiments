@@ -10,6 +10,7 @@ import {
   createSignal,
   lazy,
   onCleanup,
+  onMount,
   Show,
   Suspense,
   type JSX,
@@ -17,22 +18,33 @@ import {
 import { render } from "solid-js/web";
 
 import {
-  setPendingNewDoc,
   setAutoExpandedFolders,
+  dropError,
 } from "./state.ts";
-import { collectExpandedFolders } from "./document-list/auto-expand.ts";
+import {
+  foldersToReveal,
+  isMounted,
+  watchFolder,
+} from "./document-list/auto-expand.ts";
 import CreateNew from "./create-new.tsx";
 import { createOpenEvent } from "./events.ts";
 import { SearchIcon } from "./icons.tsx";
 import { DocumentList } from "./document-list/document-list.tsx";
 import { LoadingRows } from "./document-list/loading-row.tsx";
 import { subscribe } from "@inkandswitch/patchwork-providers-solid";
-import { handleFilesDrop } from "./document-list/file-drop.ts";
-import { copyMode, isNewDocDrag, isSameDragOriginView } from "./dnd/dnd.ts";
-import { executeDrop } from "./dnd/operations.ts";
-import { getDndPayload, hasDocumentDrag } from "./dnd/payload.ts";
+import {
+  clearDropTarget,
+  copyMode,
+  endSpot,
+  isNewDocDrag,
+  setDropTarget,
+} from "./dnd/dnd.ts";
+import { dropInto } from "./dnd/drop-into.ts";
+import { hasDocumentDrag } from "./dnd/payload.ts";
 import { createMarquee } from "./document-list/marquee.ts";
+import { createTreeNav } from "./document-list/tree-nav.ts";
 import { menuTarget } from "./state.ts";
+import { CallRoom, createCallRoom } from "./document-list/call-room.ts";
 
 const ItemMenu = lazy(() =>
   import("./document-list/item-menu.tsx").then((m) => ({
@@ -69,6 +81,21 @@ export function DocumentListPanel(props: {
   const setFilter = (value: string) =>
     props.search ? props.search.clearFilter() : setOwnFilter(value);
 
+  // The row menu is split out to keep it off the initial load, but fetching it
+  // on the first right-click means that click does nothing until the chunk
+  // arrives (and with a slow module load, looks like it never opened). Fetch
+  // it once things are idle so it's there before anyone right-clicks.
+  onMount(() => {
+    const preload = () => void ItemMenu.preload();
+    if (typeof requestIdleCallback === "function") {
+      const id = requestIdleCallback(preload);
+      onCleanup(() => cancelIdleCallback(id));
+    } else {
+      const id = setTimeout(preload, 0);
+      onCleanup(() => clearTimeout(id));
+    }
+  });
+
   // Optimistic loading: show the skeleton from the moment the panel mounts and
   // keep it up until the root folder handle has actually resolved. Reading the
   // resource's `.state` (rather than `folder()`) never suspends, so the box +
@@ -77,6 +104,13 @@ export function DocumentListPanel(props: {
   // handle happens to resolve synchronously.
   const folderReady = () =>
     folderHandle.state === "ready" || folderHandle.state === "refreshing";
+
+  createEffect(() => {
+    if (folderHandle.latest) watchFolder(folderHandle.latest);
+  });
+
+  // the doc your call's in, for its row's phone
+  const isCallRoom = createCallRoom(props.element);
 
   const selectedDocUrls = subscribe<AutomergeUrl[]>(
     props.element,
@@ -92,42 +126,47 @@ export function DocumentListPanel(props: {
     (url: AutomergeUrl, set) => set.has(url)
   );
 
-  // Whenever the selection changes, walk the folder tree to find which folders
-  // need to be open for the selected docs to be visible, and publish that set.
-  // Each Folder reads it to auto-expand itself; expansion cascades down as each
-  // level mounts, so even a deeply nested selection gets revealed.
+  // Whenever the selection changes, work out which folders need to be open for
+  // the selected docs to be visible, and publish that set. Each Folder reads it
+  // to auto-expand itself; expansion cascades down as each level mounts, so
+  // even a deeply nested selection gets revealed.
+  //
+  // A selection whose rows are already mounted is already revealed (usually it
+  // was just clicked), so there's nothing to do. Otherwise foldersToReveal
+  // traces it up the parent index, walking the tree only for what that misses.
   //
   // Gated on folderReady: the walk recursively finds folder docs across the
   // tree, so kicking it off before the root has loaded would flood the repo and
   // keep the whole widget blank. Let the top level paint first, then reveal.
-  createEffect(() => {
-    if (!folderReady()) return;
+  //
+  // A filter is a temporary view (see folder-open.ts), so nothing is revealed
+  // into the tree while one is up. Clearing it reveals whatever is selected
+  // then, mounted or not: a row you clicked in the results was mounted only
+  // by the search, and goes away with it unless its folders open.
+  createEffect((wasFiltering: boolean) => {
+    const filtering = !!filter();
+    if (!folderReady() || filtering) return filtering || wasFiltering;
     const selected = selectedDocUrls();
     if (!selected.length) {
       setAutoExpandedFolders(new Set());
-      return;
+      return false;
+    }
+    if (!wasFiltering && selected.every((url) => isMounted(props.element, url))) {
+      return false;
     }
     let cancelled = false;
-    const result = new Set<AutomergeUrl>();
-    collectExpandedFolders(
-      props.repo,
-      props.folderUrl,
-      new Set(selected),
-      result,
-      new Set()
-    ).then(() => {
-      if (!cancelled) setAutoExpandedFolders(result);
+    foldersToReveal(props.repo, props.folderUrl, selected).then((folders) => {
+      if (!cancelled) setAutoExpandedFolders(folders);
     });
     onCleanup(() => {
       cancelled = true;
     });
-  });
+    return false;
+  }, false);
 
   function open(detail: OpenDocumentEventDetail) {
     props.element.dispatchEvent(createOpenEvent(detail));
   }
-
-  const [isDraggingFile, setIsDraggingFile] = createSignal(false);
 
   // cmd/ctrl-drag rubber-band multi-select over the list. Attached in the
   // capture phase because an item's own mousedown handler stops propagation for
@@ -141,6 +180,8 @@ export function DocumentListPanel(props: {
     navEl = el;
     el.addEventListener("mousedown", marquee.onMouseDown, true);
     onCleanup(() => el.removeEventListener("mousedown", marquee.onMouseDown, true));
+    // and the keyboard: one tab stop, arrows, Home/End, Left to the parent
+    onCleanup(createTreeNav(el));
   };
 
   return (
@@ -148,84 +189,37 @@ export function DocumentListPanel(props: {
       <nav
         ref={attachMarquee}
         class="document-list__doclist document-list-widget"
-        classList={{
-          "document-list__doclist--drag-over": isDraggingFile(),
-        }}
         role="tree"
         aria-multiselectable="true"
+        data-dnd-container={props.folderUrl}
+        // Rows and folders say where a drop over them goes and stop the event,
+        // so a dragover that gets here is past the last row (or over the
+        // toolbar): the drop goes at the end of the list, and the line says so.
         onDragOver={(event: DragEvent) => {
-          // File drops from OS
-          if (event.dataTransfer?.types.includes("Files")) {
-            event.preventDefault();
-            event.dataTransfer.dropEffect = "copy";
-            setIsDraggingFile(true);
+          const files = event.dataTransfer?.types.includes("Files");
+          if (!files && !hasDocumentDrag(event.dataTransfer) && !isNewDocDrag(event)) {
             return;
           }
-          // Item drags (dropping into the list's empty space appends to root)
-          // and new-doc drags both append to the root list.
-          if (hasDocumentDrag(event.dataTransfer) || isNewDocDrag(event)) {
-            event.preventDefault();
-            event.dataTransfer!.dropEffect = copyMode() ? "copy" : "move";
-          }
+          event.preventDefault();
+          event.dataTransfer!.dropEffect = files ? "copy" : copyMode() ? "copy" : "move";
+          const h = folderHandle.latest;
+          if (h) setDropTarget(endSpot(h.url, h.doc()?.docs?.length ?? 0));
         }}
         onDragLeave={(event: DragEvent) => {
           const related = event.relatedTarget as Element;
           if (!related || !(event.currentTarget as Element).contains(related)) {
-            setIsDraggingFile(false);
+            clearDropTarget();
           }
         }}
         onDrop={(event: DragEvent) => {
           event.preventDefault();
-          setIsDraggingFile(false);
-
-          // New-doc drag onto the list's empty space: append a placeholder at
-          // the end of the root list.
-          if (isNewDocDrag(event)) {
-            const h = folderHandle();
-            if (h) {
-              const len = h.doc()?.docs?.length ?? 0;
-              setPendingNewDoc({ containerUrl: h.url, index: len });
-            }
-            return;
-          }
-
-          const files = event.dataTransfer?.files;
-          if (files && files.length > 0 && folderHandle()) {
-            const folderDoc = folderHandle()!.doc();
-            const insertIndex = folderDoc?.docs?.length || 0;
-            handleFilesDrop(
-              files,
-              folderHandle()!,
-              props.repo,
-              "inside",
-              insertIndex
-            );
-            return;
-          }
-
-          const payload = getDndPayload(event);
-          if (!payload || !folderHandle()) return;
-
-          const { source, items } = payload;
-          const rootUrl = folderHandle()!.url;
-          const docsLength = folderHandle()!.doc()?.docs?.length ?? 0;
-
-          executeDrop(
-            {
-              draggedIds: items.map((i: { id: string }) => i.id),
-              draggedUrls: items.map((i: { url: AutomergeUrl }) => i.url),
-              draggedItems: items,
-              // Append after the last root item; "inside" root if empty
-              targetId:
-                docsLength > 0 ? `${rootUrl}/${docsLength - 1}` : rootUrl,
-              position: docsLength > 0 ? "below" : "inside",
-              sourceToolId: source,
-              copyMode: copyMode(),
-            },
-            props.repo,
-            folderHandle.latest!,
-            isSameDragOriginView(props.element)
-          );
+          const h = folderHandle.latest;
+          if (!h) return;
+          dropInto(event, {
+            repo: props.repo,
+            rootFolderHandle: h,
+            element: props.element,
+          });
         }}
       >
         <div class="document-list__toolbar">
@@ -259,6 +253,7 @@ export function DocumentListPanel(props: {
         </div>
         {props.search?.banner}
         <Show when={folderReady()} fallback={<LoadingRows depth={0} />}>
+          <CallRoom.Provider value={isCallRoom}>
           <Suspense fallback={<LoadingRows depth={0} />}>
             <Show
               when={props.search?.showResults}
@@ -280,6 +275,7 @@ export function DocumentListPanel(props: {
               {props.search!.results}
             </Show>
           </Suspense>
+          </CallRoom.Provider>
           <Show when={menuTarget()}>
             <ItemMenu
               repo={props.repo}
@@ -287,6 +283,11 @@ export function DocumentListPanel(props: {
               element={props.element}
             />
           </Show>
+        </Show>
+        <Show when={dropError()?.element === props.element}>
+          <p class="document-list__error" role="alert">
+            {dropError()!.message}
+          </p>
         </Show>
       </nav>
     </aside>
