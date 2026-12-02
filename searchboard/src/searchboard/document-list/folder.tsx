@@ -9,8 +9,12 @@ import type {
   PatchworkViewElement,
 } from "@inkandswitch/patchwork-elements";
 import type { FolderDoc } from "@inkandswitch/patchwork-filesystem";
-import { createEffect, onCleanup, Show, Suspense } from "solid-js";
-import { setRenaming, autoExpandedFolders } from "../state.ts";
+import { createEffect, onCleanup, Show, Suspense, untrack } from "solid-js";
+import {
+  setRenaming,
+  autoExpandedFolders,
+  folderIndexActions,
+} from "../state.ts";
 import { DocumentList } from "./document-list.tsx";
 import { watchFolder } from "./auto-expand.ts";
 import { createFolderOpenState } from "./folder-open.ts";
@@ -73,6 +77,15 @@ export default function Folder(props: {
   // as each ancestor expands it mounts the next level, which re-reads the set.
   createEffect(() => {
     if (autoExpandedFolders().has(props.url)) reveal();
+  });
+
+  // Opening a folder (in the tree itself, not a search's view of it) asks the
+  // searchboard to index it, which it does in the background if it hasn't
+  // yet. Asks again when the searchboard's engine comes up.
+  createEffect(() => {
+    const actions = folderIndexActions();
+    if (actions && folderOpen.expanded())
+      untrack(() => actions.opened(props.url));
   });
 
   // Hold a drag over this folder's row for a second and it opens, so you can

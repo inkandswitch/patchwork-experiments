@@ -114,6 +114,7 @@ class IndexEngine {
   search(query: string | ParsedQuery): Promise<SearchResult[]>;
   describe(docUrl): Record<string, unknown>;
 
+  needsIndexing(folderUrl): boolean;
   indexFolder(folderUrl, options?): Promise<void>;
   indexDoc(docUrl): Promise<void>;
 
@@ -174,6 +175,18 @@ Each entry in `indexDoc.heads[docUrl]` stores:
 
 `applyHeadsUpdate` merges old current into past, records new heads in past, and only replaces `current` if the heads actually differ (avoids redundant Automerge ops).
 
+### What Gets Indexed, and When
+
+The searchboard indexes what the person looks at, one level deep, in the background:
+
+- **The root**: once the engine is up, the sidebar's root folder (its own docs, not its subfolders).
+- **Opened folders**: a folder opened in the tree (`folder.tsx` calls `folderIndexActions().opened(url)` when its own expanded state turns on; a search's view of the tree doesn't count) is indexed if `engine.needsIndexing(url)`: the engine found it and it lacks an index doc for one of the running indexers. Opening never waits on indexing.
+- **On request**: "Index everything" in the index panel (recursive from the root) and a folder's menu "Index" (this folder, or recursively).
+
+Nothing is indexed recursively unless someone asks. All of these take turns, so one `indexFolder` runs at a time; opened folders wait in a queue, in the order opened. The background reindex loop refreshes folders already indexed. While a job runs, a line under the search box says how far it has got ("Indexing 40/120…", and "with embeddings" when the model is on); it shows nothing when idle.
+
+Embeddings (`nomic-embed-1.5`) are on by default where the Tasks package is installed (`tasks-next` in the `patchwork:library` registry, re-checked as the registry changes, since the library may register after the sidebar mounts), because the model then runs in the person's pool. Without Tasks they are off by default, and the toggle says the model would run in this tab. A choice made with the toggle (`searchboard:embeddings` in localStorage) wins over the default.
+
 ## Performance Architecture
 
 - **Surgical writes**: Indexers can implement `write()` to diff old vs new data and apply only granular Automerge mutations, dramatically reducing op count (e.g., ~5-10 ops for a minor edit vs ~1600 for wholesale replacement).
@@ -198,7 +211,7 @@ Text extraction (`text-extraction.ts`) uses typed JSONPath rules for known docum
 | `datatype` | 3       | `ImmutableString`        | `{ typeToUrls: Map<string, Set<url>>, docToType: Map<url, string> }` | `{ type }`  | `type:X` | —             |
 | `title`    | 3       | `ImmutableString`        | `Map<url, TitleEntry>`                                               | `{ title }` | —        | —             |
 | `fulltext` | 6       | `Record<string, number>` | Inverted index + reverse index + BM25 stats                          | —           | —        | surgical diff |
-| `nomic-embed-1.5` (opt-in) | 4 | `{ vector: Uint8Array, textHash }` | `Map<url, { vector: Float32Array, textHash }>` | — | — | — |
+| `nomic-embed-1.5` (on with Tasks) | 4 | `{ vector: Uint8Array, textHash }` | `Map<url, { vector: Float32Array, textHash }>` | — | — | — |
 
 ## Heavy Work Runs as Tasks
 

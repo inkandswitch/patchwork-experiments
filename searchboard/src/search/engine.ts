@@ -336,6 +336,21 @@ export class IndexEngine extends EventEmitter<EngineEvents> {
 
   // ── Indexing ──
 
+  /**
+   * Whether `folderUrl` is a folder this engine found that has no index doc
+   * for one of its indexers (never indexed, or indexed before an indexer was
+   * turned on). An index the folder names but that didn't load doesn't count:
+   * indexing would replace it.
+   */
+  needsIndexing(folderUrl: AutomergeUrl): boolean {
+    const fi = this.folders.get(folderUrl);
+    if (!fi || this.destroyed) return false;
+    const named = getIndexes(fi.handle.doc()) ?? {};
+    return this.indexers.some(
+      (ix) => !fi.indexHandles.has(ix.id) && !named[ix.id]
+    );
+  }
+
   async indexFolder(
     folderUrl: AutomergeUrl,
     opts?: {

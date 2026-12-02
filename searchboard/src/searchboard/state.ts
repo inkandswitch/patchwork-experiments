@@ -63,10 +63,12 @@ export const [dropError, setDropError] = createSignal<{
   message: string;
 } | null>(null);
 // Set by the searchboard while its index engine is up, so the shared item menu
-// can offer to index a folder.
+// can offer to index a folder, and the tree can say when a folder is opened
+// (the searchboard indexes it in the background if it isn't yet).
 export interface FolderIndexActions {
   busy(): boolean;
   index(url: AutomergeUrl, options: { recursive: boolean }): void;
+  opened(url: AutomergeUrl): void;
 }
 
 export const [folderIndexActions, setFolderIndexActions] =
