@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest"
-import { changeLines, renderingChange, toolCheck, viewMount, viewInspect, viewInteract, viewUnmount, packageFileUrl, _resetMounts } from "./checking.js"
+import { changeLines, renderingChange, toolCheck, viewMount, viewInspect, viewInteract, viewUnmount, packageFileUrl, _resetMounts, getMount, typeInto } from "./checking.js"
 
 /** A repo whose documents are plain objects. */
 function fakeRepo() {
@@ -306,6 +306,77 @@ describe("driving a view with the granular tools", () => {
     )
     expect(out).toMatch(/document changed/)
     expect(out).toContain("hello")
+  })
+
+  it("types into a React-controlled field: the value goes past React's own setter, so its onChange runs", async () => {
+    // React's inputValueTracking, as it is: a setter of its own on the field
+    // remembers each value written through it, and onChange runs only when
+    // the field's value differs from the one remembered.
+    let changed = null
+    const { mountId } = await mount((h, element) => {
+      const field = document.createElement("input")
+      field.className = "name"
+      const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")
+      let tracked = ""
+      Object.defineProperty(field, "value", {
+        configurable: true,
+        get() { return native.get.call(this) },
+        set(v) { tracked = String(v); native.set.call(this, v) },
+      })
+      field.addEventListener("input", () => { if (field.value !== tracked) { tracked = field.value; changed = field.value } })
+      element.append(field)
+      return () => field.remove()
+    })
+    await viewInteract.execute({ mountId, action: "type", selector: "input.name", value: "typed" }, {})
+    expect(changed).toBe("typed")
+  })
+
+  it("types so that a listener on the document hears it, from inside a shadow root too (Solid delegates onInput there)", async () => {
+    const heard = []
+    const onInput = (event) => heard.push([event.composedPath()[0].value, event.composed])
+    document.addEventListener("input", onInput)
+    try {
+      const { mountId } = await mount((h, element) => {
+        const host = document.createElement("div")
+        host.attachShadow({ mode: "open" }).innerHTML = '<textarea class="code"></textarea>'
+        element.append(host)
+        return () => host.remove()
+      })
+      const textarea = getMount(mountId).container.querySelector("div").shadowRoot.querySelector("textarea")
+      typeInto(textarea, "inside")
+      expect(heard).toEqual([["inside", true]])
+    } finally {
+      document.removeEventListener("input", onInput)
+    }
+  })
+
+  it("puts a mount that is in no document back in the page before typing, and says so", async () => {
+    const heard = []
+    const onInput = (event) => heard.push(event.target.value)
+    document.addEventListener("input", onInput)
+    try {
+      const { mountId } = await mount()
+      const { container } = getMount(mountId)
+      container.remove() // its place in the transcript went, and nothing parked it
+      const out = await viewInteract.execute({ mountId, action: "type", selector: "input.label", value: "back" }, {})
+      expect(container.isConnected).toBe(true)
+      expect(heard).toEqual(["back"])
+      expect(out).toMatch(/^The view was not in the page/)
+    } finally {
+      document.removeEventListener("input", onInput)
+    }
+  })
+
+  it("says when the field does not keep what was typed", async () => {
+    const { mountId } = await mount((h, element) => {
+      const field = document.createElement("input")
+      field.value = "fixed"
+      field.addEventListener("input", () => { field.value = "fixed" })
+      element.append(field)
+      return () => field.remove()
+    })
+    const out = await viewInteract.execute({ mountId, action: "type", value: "other" }, {})
+    expect(out).toContain('The field now shows "fixed", not what was typed')
   })
 
   it("inspects one part of the view", async () => {

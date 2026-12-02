@@ -760,7 +760,7 @@ export const viewInteract = {
   name: "Drive an open document",
   description: [
     "Click, type into, or submit part of an open document, and report what changed — both in the document and on screen.",
-    "Actions: 'click' (a button or any element), 'type' (set an input's value and fire both input and change events), 'submit' (fire a submit event on a form).",
+    "Actions: 'click' (a button or any element), 'type' (set an input's or textarea's value as typing does, firing input and change), 'submit' (fire a submit event on a form).",
     "Without a selector, 'click' uses the first button and 'type' the first input.",
     `To wait for something slow (a run, a render), click with a short settleMs (at most ${MAX_SETTLE_MS} ms) and then doc_watch the document field that changes: it wakes you when it does. A longer settleMs is refused.`,
   ].join("\n"),
@@ -789,6 +789,14 @@ export const viewInteract = {
     }
     const action = input.action ?? "click"
     const container = mount.container
+    // A mount the transcript let go of without parking it is in no document,
+    // and events dispatched in it never reach the listeners a framework keeps
+    // on the document (Solid delegates every onInput and onClick there).
+    const notes = []
+    if (!container.isConnected) {
+      mountHolder(globalThis.document, ctx.element).append(container)
+      notes.push("The view was not in the page (its place in the transcript had gone); it was put back before acting.")
+    }
 
     const defaultSelector = action === "type" ? "input, textarea" : action === "submit" ? "form" : "button"
     const target = container.querySelector(input.selector ?? defaultSelector)
@@ -807,9 +815,7 @@ export const viewInteract = {
       if (action === "click") {
         target.click()
       } else if (action === "type") {
-        target.value = input.value ?? ""
-        target.dispatchEvent(new Event("input", { bubbles: true }))
-        target.dispatchEvent(new Event("change", { bubbles: true }))
+        typeInto(target, String(input.value ?? ""))
       } else if (action === "submit") {
         target.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
       } else {
@@ -833,6 +839,10 @@ export const viewInteract = {
       authoring: false,
     })
 
+    if (action === "type" && "value" in target && target.value !== String(input.value ?? "")) {
+      lines.push(`The field now shows ${JSON.stringify(truncate(String(target.value), 60))}, not what was typed: the tool put back a value of its own.`)
+    }
+    lines.unshift(...notes)
     if (mount.captured.errors.length) {
       lines.push(`Page errors (${mount.captured.errors.length}): ${truncate(mount.captured.errors.at(-1), 200)}`)
     }
@@ -847,6 +857,35 @@ export const viewInteract = {
     if (/document changed/i.test(text)) return /Rendering updated/i.test(text) ? "changed, screen followed" : "changed"
     return "ok"
   },
+}
+
+/**
+ * Type `value` into a field as a person's typing reaches the page: the value
+ * set by the element's own setter, then an `input` event that bubbles and is
+ * composed (it leaves a shadow root, as typing's does), then `change`.
+ *
+ * The setter is the prototype's, not the element's: React keeps a setter of
+ * its own on each controlled field to remember the value it last saw, and a
+ * value written through that one looks to React like no change, so its
+ * onChange never runs (React's inputValueTracking; Testing Library's
+ * fireEvent sets values the same way, for the same reason).
+ */
+export function typeInto(target, value) {
+  let setter = null
+  for (let proto = Object.getPrototypeOf(target); proto && !setter; proto = Object.getPrototypeOf(proto)) {
+    setter = Object.getOwnPropertyDescriptor(proto, "value")?.set ?? null
+  }
+  if (setter) setter.call(target, value)
+  else target.value = value
+  const view = target.ownerDocument?.defaultView ?? globalThis
+  const InputEventOf = view.InputEvent ?? globalThis.InputEvent
+  const EventOf = view.Event ?? globalThis.Event
+  target.dispatchEvent(
+    InputEventOf
+      ? new InputEventOf("input", { bubbles: true, composed: true, inputType: "insertReplacementText", data: value })
+      : new EventOf("input", { bubbles: true, composed: true })
+  )
+  target.dispatchEvent(new EventOf("change", { bubbles: true }))
 }
 
 export const viewUnmount = {
