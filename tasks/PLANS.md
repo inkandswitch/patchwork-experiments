@@ -208,5 +208,25 @@ that one machine serves.
   url in the host's settings document is fetched and then left out. A package that needs the
   tasks package (its client, `tasks-next`) and does not find it in a browser's registry says so
   and waits for it; nothing else is done about it. Each is package management's to answer.
+- **What ending with one's pool still costs.** A run whose pool ended on purpose is recorded
+  `interrupted` and its task taken again from the beginning: nothing is kept of what the code had
+  done, and a task that takes longer than its tab stays open never finishes in a browser. A page
+  that is left notes so in localStorage for the next pool; where that cannot be written, or the
+  tab crashed, the run reads `lost` and counts toward the three. A pool that sleeps (a laptop's
+  lid) and wakes after another took its task still makes the later run give way, since the
+  earlier run in the list has the task: a pool that sees its own beat arrive a lapse late could
+  give its runs up instead. Waits on a pool that outlives its tab, and on a case for the second.
+- **Code no pool can load.** A pool declines only what it knows it cannot load whatever the code
+  is (a url of a kind it cannot import, a bare name a Node host does not share). Code that needs
+  a browser's globals as it is imported, or as it runs, still fails for good on a Node host that
+  takes it: only `needs` keeps it off that host. A task every serving pool has declined waits,
+  listed, with those records to say why, until a pool that can load it serves the queue or
+  someone stops it.
+- **A stop for a task that is not here.** `cancel` waits about a lapse for the task's document and
+  then leaves the entry, returning false: a stop is a record in the task's document, and there is
+  nowhere else to write one. So an entry naming a document that will never arrive cannot be
+  taken off by `cancel` (`ask` under its key lists over it after the same wait), and pools go on
+  looking for it each beat. A stop written on the entry, which the task's pool then records,
+  would close it. Waits on a case that needs it.
 - **Slots count threads, not kinds of work.** A run waiting on the network holds a slot a build
   could use. Waits on the first long-waiting work moving here.

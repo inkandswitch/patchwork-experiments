@@ -376,7 +376,8 @@ export function shownRun(run, task) {
 /**
  * What came before the run named `runId` in its task's list: `none`, no run
  * (a stop is not a run); `open`, a run some machine has not completed;
- * `closed`, runs, every one completed (lost, yielded, or any other way);
+ * `closed`, runs, every one completed (lost, interrupted, yielded, or any
+ * other way; a `declined` run is not counted, its code was never called);
  * `unlisted`, the run isn't in the list, so nothing can be told.
  * @param {Pick<Task, 'runs'> | undefined | null} task
  * @param {string} runId
@@ -388,7 +389,8 @@ export function earlier(task, runId) {
   if (at < 0) {
     return 'unlisted';
   }
-  const runs = records.slice(0, at).filter((record) => typeof record.pool === 'string');
+  // a declined run's code was never called: it is not a run that came before
+  const runs = records.slice(0, at).filter((record) => typeof record.pool === 'string' && record.status !== 'declined');
   if (runs.some(isOpen)) {
     return 'open';
   }

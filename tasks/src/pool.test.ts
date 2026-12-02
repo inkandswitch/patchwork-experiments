@@ -749,7 +749,7 @@ describe('the design cases', () => {
     expect(pool.busy).toBe(0);
   });
 
-  it('(i) a graceful stop: every run is aborted, ended, recorded lost; another pool takes them again', async () => {
+  it('(i) a graceful stop: every run is aborted, ended, recorded interrupted; another pool takes them again', async () => {
     const obeys = w.ask('obeys');
     const ignores = w.ask('ignores');
     const { pool, executor } = await w.started('A', { slots: 2 });
@@ -762,13 +762,13 @@ describe('the design cases', () => {
     expect(ignoring.aborts.map((it) => it.reason)).toEqual(['stopping']);
     obeying.events.done('finished anyway');
     await settle();
-    expect(statuses(obeys)).toEqual(['lost']);
+    expect(statuses(obeys)).toEqual(['interrupted']);
     expect(obeying.terminations).toHaveLength(1);
     expect(stopped).toBe(false);
 
     await w.clock.advance(GRACE_MS);
     await stopping;
-    expect(statuses(ignores)).toEqual(['lost']);
+    expect(statuses(ignores)).toEqual(['interrupted']);
     expect(ignoring.terminations).toHaveLength(1);
 
     // the pool takes nothing more, and another pool takes both
@@ -777,8 +777,8 @@ describe('the design cases', () => {
     await settle();
     expect(executor.workers).toHaveLength(2);
     expect(other.executor.workers).toHaveLength(3);
-    expect(statuses(obeys)).toEqual(['lost', 'open']);
-    expect(statuses(ignores)).toEqual(['lost', 'open']);
+    expect(statuses(obeys)).toEqual(['interrupted', 'open']);
+    expect(statuses(ignores)).toEqual(['interrupted', 'open']);
   });
 
   it('(j) code that will not load fails once, visibly', async () => {
@@ -956,7 +956,7 @@ describe('the pool', () => {
           await w.clock.advance(GRACE_MS);
           expect(worker.terminations, reason).toEqual([at + GRACE_MS]);
         }
-        expect(runsOf(task)[0].status).toBe(reason === 'stopping' ? 'lost' : reason);
+        expect(runsOf(task)[0].status).toBe(reason === 'stopping' ? 'interrupted' : reason);
       }
     }
   });
@@ -1219,7 +1219,7 @@ describe('the pool', () => {
     const stopping = pool.stop();
     await w.clock.advance(GRACE_MS);
     await stopping;
-    expect(statuses(second)).toEqual(['lost']);
+    expect(statuses(second)).toEqual(['interrupted']);
     // said before its run is stopped, and not again when the run is over
     const last = w.net.sent.slice(sent).filter((it) => it.message.type === 'serving');
     expect(last.map((it) => [it.url, it.message.slots, it.message.busy])).toEqual([
@@ -1228,7 +1228,7 @@ describe('the pool', () => {
     ]);
   });
 
-  it('stopping, records a run as gone says: cancelled if the task is stopped meanwhile, yielded if another run ended it, else lost; whether its code returns or is killed', async () => {
+  it('stopping, records a run as interrupted says: cancelled if the task is stopped meanwhile, yielded if another run ended it, else interrupted; whether its code returns or is killed', async () => {
     const meanwhile: [string, (task: Handle<Task>) => void][] = [
       ['nothing', () => {}],
       ['flagged', (task) => stop(task)],
@@ -1241,7 +1241,7 @@ describe('the pool', () => {
           }),
       ],
     ];
-    const want: Record<string, string> = { nothing: 'lost', flagged: 'cancelled', yielded: 'yielded' };
+    const want: Record<string, string> = { nothing: 'interrupted', flagged: 'cancelled', yielded: 'yielded' };
     for (const [what, change] of meanwhile) {
       for (const returns of [false, true]) {
         w = world();
@@ -1441,7 +1441,7 @@ describe('the pool', () => {
     expect(taskResult(task.doc())).toBe('done after all');
   });
 
-  it('a third loss recorded before a later run ends the task: the later run yields', async () => {
+  it('a third loss recorded while a later run has the task does not end it: the later run carries on, and its ending is the task\'s', async () => {
     const lost = (id: string, start: number): Run => ({ id, pool: 'X', start, end: start, status: 'lost', result: null, logs: [] });
     const task = w.ask('k', { runs: [lost('l1', 0), lost('l2', 1), { id: 'x', pool: 'X', start: 2 }] });
     const { executor } = w.pool('A');
@@ -1449,14 +1449,66 @@ describe('the pool', () => {
     await w.clock.advance(LAPSE_MS);
     const mine = lastRun(task);
     expect(mine.pool).toBe('A');
-    // X's pool comes back and records its run as gone says
+    // X's pool comes back and records its run as gone says: lost, since A's run is open after it
     task.change((doc) => endRun(doc, 'x', { status: gone(doc, 'x', 'this'), end: w.clock.now() }));
     await settle();
-    expect(executor.of(mine.id).aborts.map((it) => it.reason)).toEqual(['yielded']);
     await w.clock.advance(GRACE_MS);
-    expect(statuses(task)).toEqual(['lost', 'lost', 'failed', 'yielded']);
-    expect(ending(task.doc(), allHeard)).toBe('failed');
+    expect(executor.of(mine.id).aborts).toEqual([]);
+    expect(statuses(task)).toEqual(['lost', 'lost', 'lost', 'open']);
+    expect(ending(task.doc(), allHeard)).toBeNull();
+    executor.of(mine.id).events.done('done after all');
+    await settle();
+    expect(statuses(task)).toEqual(['lost', 'lost', 'lost', 'succeeded']);
     expect(listed(w.queue, 'k')).toBeUndefined();
+  });
+
+  it('a pool told its predecessor was ended on purpose records the runs it left as interrupted, which count toward no limit', async () => {
+    const lost = (id: string, start: number): Run => ({ id, pool: 'A', start, end: start, status: 'lost', result: null, logs: [] });
+    // two losses already, and a run the last pool of this id left open: a crash would make this the third
+    const task = w.ask('k', { runs: [lost('l1', 0), lost('l2', 1), { id: 'left', pool: 'A', start: 2 }] });
+    const { executor } = w.pool('A', { leftOnPurpose: true });
+    await settle();
+    await w.clock.advance(LISTEN_MS);
+    expect(statuses(task)).toEqual(['lost', 'lost', 'interrupted', 'open']);
+    expect(lastRun(task).pool).toBe('A');
+    executor.of(lastRun(task).id).events.done('ran again');
+    await settle();
+    expect(ending(task.doc(), allHeard)).toBe('succeeded');
+  });
+
+  it('a pool not told so records the same run as its third loss: failed', async () => {
+    const lost = (id: string, start: number): Run => ({ id, pool: 'A', start, end: start, status: 'lost', result: null, logs: [] });
+    const task = w.ask('k', { runs: [lost('l1', 0), lost('l2', 1), { id: 'left', pool: 'A', start: 2 }] });
+    w.pool('A');
+    await settle();
+    expect(statuses(task)).toEqual(['lost', 'lost', 'failed']);
+    expect(ending(task.doc(), allHeard)).toBe('failed');
+  });
+
+  it("a worker that says it cannot load the code here: the run is declined, its worker kept, the task not taken again by this pool, and taken by another", async () => {
+    const task = w.ask('k');
+    const a = await w.started('A');
+    await settle();
+    const first = lastRun(task);
+    expect(first.pool).toBe('A');
+    a.executor.of(first.id).events.declined('a worker in a process imports code kept in automerge, or a data: URL');
+    await settle();
+    expect(statuses(task)).toEqual(['declined']);
+    expect(runsOf(task)[0].logs?.at(-1)?.message).toMatch(/imports code kept in automerge/);
+    expect(a.executor.of(first.id).terminations).toEqual([]);
+    expect(ending(task.doc(), allHeard)).toBeNull();
+    expect(listed(w.queue, 'k')).toBeDefined();
+    // A does not take it again, however long it waits
+    await w.clock.advance(LAPSE_MS * 3);
+    expect(statuses(task)).toEqual(['declined']);
+    // another pool does
+    const b = await w.started('B');
+    await w.clock.advance(LAPSE_MS);
+    expect(statuses(task)).toEqual(['declined', 'open']);
+    expect(lastRun(task).pool).toBe('B');
+    b.executor.of(lastRun(task).id).events.done('loaded there');
+    await settle();
+    expect(ending(task.doc(), allHeard)).toBe('succeeded');
   });
 
   it("tells its orphans apart per task: a copy T' carrying its live run r on T has r completed as gone says, and may be taken; r on T carries on", async () => {
@@ -1837,7 +1889,7 @@ describe('settling, as a checker attacks it', () => {
     await w.clock.advance(BEAT_MS / 2);
     void pool.stop();
     await w.clock.advance(GRACE_MS);
-    expect(statuses(task)).toEqual(['lost']);
+    expect(statuses(task)).toEqual(['interrupted']);
     expect(before.settles).toEqual([]);
     const next = w.pool('B');
     await settle();
@@ -2239,7 +2291,7 @@ describe('the preferred pool', () => {
     expect(p.executor.workers).toHaveLength(1);
   });
 
-  it('a pool that stops says it has no slots and is not waited for: the run it had, recorded lost, and work listed near it afterwards are taken by the other at once, whatever its slots', async () => {
+  it('a pool that stops says it has no slots and is not waited for: the run it had, recorded interrupted, and work listed near it afterwards are taken by the other at once, whatever its slots', async () => {
     for (const slots of [1, 2]) {
       w = world();
       const [p, o] = await w.startedAll(['P', { slots }], ['O', { slots: 2 }]);
@@ -2256,7 +2308,7 @@ describe('the preferred pool', () => {
       p.executor.of(lastRun(had).id).events.done('finished anyway');
       await stopping;
       const lostAt = w.clock.now();
-      expect(statuses(had), `${slots} slots`).toEqual(['lost', 'open']);
+      expect(statuses(had), `${slots} slots`).toEqual(['interrupted', 'open']);
       expect(lastRun(had)).toMatchObject({ pool: 'O', start: lostAt });
 
       const after = made('after');
@@ -2285,7 +2337,7 @@ describe('the preferred pool', () => {
     await settle();
     p.executor.of(lastRun(task).id).events.done('finished anyway');
     await stopping;
-    expect(statuses(task)).toEqual(['lost', 'open']);
+    expect(statuses(task)).toEqual(['interrupted', 'open']);
     expect(lastRun(task)).toMatchObject({ pool: 'O', start: listedAt + HOLD_MS / 2 });
     expect(o.executor.workers).toHaveLength(1);
   });
@@ -2715,10 +2767,11 @@ describe('the pool, when something it uses throws', () => {
     await w.clock.advance(GRACE_MS);
     expect(stopped).toBe(2);
     expect(w.clock.pending).toBe(0);
-    expect(statuses(talking)).toEqual(['lost']);
+    expect(statuses(talking)).toEqual(['interrupted']);
     expect(statuses(cancelling)).toEqual(['cancelled', 'cancelled']);
-    expect(statuses(ignoring)).toEqual(['lost']);
-    expect(statuses(saving)).toEqual(['lost']);
+    expect(statuses(ignoring)).toEqual(['interrupted']);
+    // its start was still being saved when the pool stopped: never begun, and interrupted like the rest
+    expect(statuses(saving)).toEqual(['interrupted']);
     const sent = w.net.sent.length;
     await w.clock.advance(BEAT_MS * 5);
     expect(w.net.sent.length).toBe(sent);

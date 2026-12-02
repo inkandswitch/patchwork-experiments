@@ -91,6 +91,9 @@ vi.mock('./webworker-lib', () => ({
     if (!(url in modules)) {
       throw new Error(`cannot find ${url}`);
     }
+    if (modules[url] instanceof Error) {
+      throw modules[url];
+    }
     return modules[url];
   },
 }));
@@ -121,7 +124,7 @@ function start() {
 
 const settings: ToRunWorker = { type: 'settings', settings: { link: new MessageChannel().port1 } };
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
-const endings = () => said.filter((m) => m.type === 'done' || m.type === 'threw');
+const endings = () => said.filter((m) => m.type === 'done' || m.type === 'threw' || m.type === 'declined');
 
 beforeEach(() => {
   events = [];
@@ -216,6 +219,39 @@ describe('a run worker', () => {
     tell({ type: 'job', job: job('ok'), task: null });
     await settle();
     expect(endings()).toEqual([{ type: 'threw', message: expect.stringMatching(/before it was set up/) }]);
+  });
+
+  it('says declined, not threw, when the code cannot be loaded on this machine; any other failure to load is a throw', async () => {
+    const { CannotLoadHere } = await import('./import-url');
+    modules.elsewhere = new CannotLoadHere('a browser cannot import a file on a machine\'s disk');
+    modules.broken = new SyntaxError('Unexpected token');
+    const tell = start();
+    tell(settings);
+    tell({ type: 'job', job: job('elsewhere'), task: null });
+    await settle();
+    tell({ type: 'job', job: job('broken'), task: null });
+    await settle();
+    tell({ type: 'job', job: job('missing'), task: null });
+    await settle();
+    expect(endings()).toEqual([
+      { type: 'declined', message: expect.stringMatching(/cannot import a file/) },
+      { type: 'threw', message: 'Unexpected token' },
+      { type: 'threw', message: 'cannot find missing' },
+    ]);
+  });
+
+  it('once the code has been called, an error of that name is its own throw', async () => {
+    const { CannotLoadHere } = await import('./import-url');
+    modules.pretends = {
+      default: () => {
+        throw new CannotLoadHere('not really');
+      },
+    };
+    const tell = start();
+    tell(settings);
+    tell({ type: 'job', job: job('pretends'), task: null });
+    await settle();
+    expect(endings()).toEqual([{ type: 'threw', message: 'not really' }]);
   });
 
   it("aborts the code's signal with the reason it is given", async () => {

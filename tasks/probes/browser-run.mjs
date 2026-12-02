@@ -1098,8 +1098,8 @@ try {
     await B.waitFor(stateIs(key, "succeeded", "failed", "cancelled"), 30_000);
     const last = await B.js(`probe.last(${J(key)})`);
     check(
-      "6 the holding tab closed mid-run: the other takes the lock; its pool (same id) records the run lost and runs it again",
-      last.state === "succeeded" && last.result === "six" && J(runsOf(last)) === J(["lost", "succeeded"]) && last.runs.every((run) => run.pool === poolId),
+      "6 the holding tab closed mid-run: the other takes the lock; its pool (same id) records the run interrupted and runs it again",
+      last.state === "succeeded" && last.result === "six" && J(runsOf(last)) === J(["interrupted", "succeeded"]) && last.runs.every((run) => run.pool === poolId),
       `B took the lock ${took} ms after the close; runs ${J(runsOf(last))} by ${J([...new Set(last.runs.map((r) => r.pool?.slice(0, 8)))])}; ${last.state} ${J(last.result)}`,
     );
   }
@@ -1128,8 +1128,8 @@ try {
     const locks = await C.js("probe.locks()");
     const cache = restored ? `restored from the back/forward cache, where it now ${back === "waiting" ? "waits" : `reads ${back}`}` : `not restored from the cache (${(notCached.get(B.sessionId) ?? []).slice(0, 3).join(", ") || "no reason given"})`;
     check(
-      "7 the holding tab navigated away mid-run: the lock passes at once, the run is lost and run again",
-      took < 5_000 && last.state === "succeeded" && J(runsOf(last)) === J(["lost", "succeeded"]) && (!restored || back === "waiting") && (await C.js("probe.status().state")) === "running" && locks.held === 1 && locks.workerHeld === 1,
+      "7 the holding tab navigated away mid-run: the lock passes at once, the run is interrupted and run again",
+      took < 5_000 && last.state === "succeeded" && J(runsOf(last)) === J(["interrupted", "succeeded"]) && (!restored || back === "waiting") && (await C.js("probe.status().state")) === "running" && locks.held === 1 && locks.workerHeld === 1,
       `C took the lock ${took} ms after the navigation; runs ${J(runsOf(last))}, ${last.state} ${J(last.result)}; going back, B's page was ${cache}; locks ${J(locks)}`,
     );
   }
@@ -1234,8 +1234,8 @@ try {
     const dBack = await D.waitFor("probe.status()?.state === 'waiting' && probe.status().state", 10_000);
     const locks = await F.js("probe.locks()");
     check(
-      "12 the holding tab frozen mid-run: it lets go at once, the other tab's pool (same id) records the run lost and runs it again; resumed, it waits",
-      took < 5_000 && last.state === "succeeded" && J(runsOf(last)) === J(["lost", "succeeded"]) && last.runs.every((run) => run.pool === poolId) && poolsWhileFrozen.D === 0 && poolsWhileFrozen.F === 1 && dBack === "waiting" && locks.held === 1 && locks.pending >= 1 && locks.workerHeld === 1,
+      "12 the holding tab frozen mid-run: it lets go at once, the other tab's pool (same id) records the run interrupted and runs it again; resumed, it waits",
+      took < 5_000 && last.state === "succeeded" && J(runsOf(last)) === J(["interrupted", "succeeded"]) && last.runs.every((run) => run.pool === poolId) && poolsWhileFrozen.D === 0 && poolsWhileFrozen.F === 1 && dBack === "waiting" && locks.held === 1 && locks.pending >= 1 && locks.workerHeld === 1,
       `F took the lock ${took} ms after the freeze; runs ${J(runsOf(last))}, ${last.state} ${J(last.result)}; pool workers while frozen D ${poolsWhileFrozen.D}, F ${poolsWhileFrozen.F}; D resumed reads ${J(dBack)}; locks ${J(locks)}`,
     );
   }

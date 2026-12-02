@@ -32,6 +32,7 @@ import {
   fnv1a,
   type FinalStatus,
   gone,
+  interrupted,
   type Heard,
   Hearing,
   HOLD_MS,
@@ -92,7 +93,7 @@ interface Spec {
 
 const NAMED: Named[] = ['this', 'other', 'none'];
 const STATES: TaskState[] = ['waiting', 'running', 'stalled', 'stopping', 'succeeded', 'failed', 'cancelled'];
-const STATUSES: RunStatus[] = ['succeeded', 'failed', 'cancelled', 'lost', 'yielded'];
+const STATUSES: RunStatus[] = ['succeeded', 'failed', 'cancelled', 'lost', 'interrupted', 'yielded', 'declined'];
 const FINALS: FinalStatus[] = ['succeeded', 'failed', 'cancelled'];
 
 const openKind = (kind: Kind) => kind === 'heard' || kind === 'unheard';
@@ -1337,7 +1338,7 @@ describe('(2) two lost, an unheard open run, a concurrent claim, and the restart
     });
   }
 
-  it('two pools recording their third loss at once: both write failed; the first in the list is the ending', () => {
+  it('two pools recording their third loss at once: the earlier, with the later still open after it, writes lost; the later writes failed, and is the ending', () => {
     const lost = (id: string, index: number) => ({ ...makeRun({ kind: 'lost', pool: 'P' }, index), id });
     const base = A.from<Task>(
       makeTask([lost('l1', 0), lost('l2', 1), { id: 'A', pool: 'P', start: 2 }, { id: 'B', pool: 'Q', start: 3 }]),
@@ -1346,8 +1347,8 @@ describe('(2) two lost, an unheard open run, a concurrent claim, and the restart
     const record = (id: string, digit: string) =>
       A.change(replica(base, digit), (task) => endRun(task, id, { status: gone(task, id, 'this'), logs: [{ timestampMillis: 0, message: LOST_TOO_OFTEN }], end: 4 }));
     for (const merged of syncBoth(record('A', 'a'), record('B', 'b'))) {
-      expect(merged.runs.map((run) => run.status)).toEqual(['lost', 'lost', 'failed', 'failed']);
-      expect(endingRun(merged)?.id).toBe('A');
+      expect(merged.runs.map((run) => run.status)).toEqual(['lost', 'lost', 'lost', 'failed']);
+      expect(endingRun(merged)?.id).toBe('B');
       expect(taskError(merged, allHeard)).toBe(LOST_TOO_OFTEN);
     }
   });
@@ -2872,5 +2873,74 @@ describe('settles', () => {
 
   it('a beat or more, but cancelled: false', () => {
     check(CASES.filter((it) => it.reason === 'cancelled'), NOWS.filter((now) => now - HELD >= BEAT_MS), () => false);
+  });
+});
+
+describe('a run its pool no longer has: lost, interrupted, declined', () => {
+  const closed = (id: string, pool: string, status: RunStatus, index: number): Run => ({ id, pool, start: index, end: index, status, result: null, logs: [] });
+  const open = (id: string, pool: string, index: number): Run => ({ id, pool, start: index });
+
+  it('interrupted: a run its pool ended on purpose is interrupted, whatever the task has lost before', () => {
+    for (const losses of [0, 1, 2, 5]) {
+      const task = makeTask([...Array.from({ length: losses }, (_, i) => closed(`l${i}`, 'P', 'lost', i)), open('R', 'P', 9)]);
+      expect(interrupted(task, 'R', 'this'), `${losses} losses`).toBe('interrupted');
+    }
+  });
+
+  it('interrupted: what the run would have been stopped for comes first, as for gone', () => {
+    expect(interrupted(makeTask([open('R', 'P', 0), { id: 's', start: 1, end: 1, status: 'cancelled' }]), 'R', 'this')).toBe('cancelled');
+    expect(interrupted(makeTask([closed('e', 'Q', 'succeeded', 0), open('R', 'P', 1)]), 'R', 'this')).toBe('yielded');
+    expect(interrupted(makeTask([open('R', 'P', 0)]), 'R', 'other')).toBe('yielded');
+    expect(interrupted(makeTask([open('R', 'P', 0)]), 'R', 'none')).toBe('interrupted');
+  });
+
+  it('an interrupted run ends nothing and is no loss: the task is wanted, waiting, and may be taken by the same pool', () => {
+    const task = makeTask([closed('a', 'P', 'interrupted', 0), closed('b', 'P', 'interrupted', 1), closed('c', 'P', 'interrupted', 2)]);
+    expect(lostCount(task)).toBe(0);
+    expect(isWanted(task)).toBe(true);
+    expect(taskState(task, allHeard)).toBe('waiting');
+    expect(mayClaim(task, 'P', 'this', allHeard)).toBe(true);
+    // and the next real loss is its first
+    expect(gone(makeTask([...task.runs, open('R', 'P', 3)]), 'R', 'this')).toBe('lost');
+  });
+
+  it('gone: the last loss a task may have ends it only when no run taken after it is open', () => {
+    const two = [closed('l1', 'P', 'lost', 0), closed('l2', 'P', 'lost', 1)];
+    expect(gone(makeTask([...two, open('R', 'P', 2)]), 'R', 'this')).toBe('failed');
+    // a later run is open: it has the task, and this record must not make it give way
+    expect(gone(makeTask([...two, open('R', 'P', 2), open('later', 'Q', 3)]), 'R', 'this')).toBe('lost');
+    // a later run that is over, or a stop, holds nothing
+    expect(gone(makeTask([...two, open('R', 'P', 2), closed('later', 'Q', 'yielded', 3)]), 'R', 'this')).toBe('failed');
+    // an open run before it is not "after": that one's own pool says how it went
+    expect(gone(makeTask([...two, open('earlier', 'Q', 2), open('R', 'P', 3)]), 'R', 'this')).toBe('failed');
+  });
+
+  it('gone: with a later run open, the earlier run recorded lost lets the later one carry on and end the task itself', () => {
+    const two = [closed('l1', 'P', 'lost', 0), closed('l2', 'P', 'lost', 1)];
+    const task = makeTask([...two, open('R', 'P', 2), open('later', 'Q', 3)]);
+    endRun(task, 'R', { status: gone(task, 'R', 'this'), end: 4 });
+    expect(stopReason(task, 'later', 'this', hearing('later'))).toBeNull();
+    expect(ending(task, hearing('later'))).toBeNull();
+    endRun(task, 'later', { status: 'succeeded', result: 1, end: 5 });
+    expect(ending(task, allHeard)).toBe('succeeded');
+    // and had the later run been lost too, its own pool records the failure
+    const again = makeTask([...two, closed('R', 'P', 'lost', 2), open('later', 'Q', 3)]);
+    expect(gone(again, 'later', 'this')).toBe('failed');
+  });
+
+  it('declined: ends nothing, is no loss, and keeps only the pool that declined from taking the task again', () => {
+    const task = makeTask([closed('d', 'P', 'declined', 0)]);
+    expect(isWanted(task)).toBe(true);
+    expect(lostCount(task)).toBe(0);
+    expect(ending(task, allHeard)).toBeNull();
+    expect(taskState(task, allHeard)).toBe('waiting');
+    expect(mayClaim(task, 'P', 'this', allHeard)).toBe(false);
+    expect(mayClaim(task, 'Q', 'this', allHeard)).toBe(true);
+    // every pool that tried declined: it waits, wanted, for one that can load it
+    const both = makeTask([closed('d', 'P', 'declined', 0), closed('e', 'Q', 'declined', 1)]);
+    expect(mayClaim(both, 'P', 'this', allHeard)).toBe(false);
+    expect(mayClaim(both, 'Q', 'this', allHeard)).toBe(false);
+    expect(mayClaim(both, 'R', 'this', allHeard)).toBe(true);
+    expect(isWanted(both)).toBe(true);
   });
 });

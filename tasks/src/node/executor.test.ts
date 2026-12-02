@@ -77,6 +77,7 @@ function recorder() {
     progress: (value) => said.push(`progress ${value}`),
     done: (result) => said.push(`done ${result}`),
     threw: (message) => said.push(`threw ${message}`),
+    declined: (message) => said.push(`declined ${message}`),
     exit: () => {
       exits++;
       said.push('exit');

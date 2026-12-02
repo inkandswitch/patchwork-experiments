@@ -283,18 +283,44 @@ describe('ask', () => {
     }
   });
 
-  it('asking under a key whose task cannot be found (nobody could run it either) lists a new task over it', async () => {
+  it('asking under a key whose task has still not arrived after waiting for it lists a new task over it', async () => {
     const { repo, queue } = world();
     const nowhere = generateAutomergeUrl();
     queue.change((doc) => listTask(doc, 'k', { taskUrl: nowhere, askedAt: 0 }));
-    const asking = ask(repo, queue.url, { importUrl: CODE, input: 3, key: 'k' });
-    await settle();
-    const got = await asking;
-    expect(got.taskUrl).not.toBe(nowhere);
-    expect(entryOf(queue, 'k').taskUrl).toBe(got.taskUrl);
-    expect((await repo.find<Task>(got.taskUrl as AutomergeUrl)).doc()!.input).toBe(3);
+    let got: { key: string; taskUrl: string } | undefined;
+    void ask(repo, queue.url, { importUrl: CODE, input: 3, key: 'k' }).then((it) => (got = it));
+    // not at once: the entry may have crossed before its task
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(got).toBeUndefined();
+    expect(entryOf(queue, 'k').taskUrl).toBe(nowhere);
+    await vi.advanceTimersByTimeAsync(LAPSE_MS * 3);
+    expect(got!.taskUrl).not.toBe(nowhere);
+    expect(entryOf(queue, 'k').taskUrl).toBe(got!.taskUrl);
+    expect((await repo.find<Task>(got!.taskUrl as AutomergeUrl)).doc()!.input).toBe(3);
     // and the next ask under the key is asking for that task
-    expect((await ask(repo, queue.url, { importUrl: CODE, key: 'k' })).taskUrl).toBe(got.taskUrl);
+    expect((await ask(repo, queue.url, { importUrl: CODE, key: 'k' })).taskUrl).toBe(got!.taskUrl);
+  });
+
+  it("asking under a key whose task's document arrives a moment after its entry asks for that task: nothing is listed over it, and nothing is made", async () => {
+    const { repo, queue } = world();
+    // made elsewhere, a moment ago: its entry is here, its document is not yet
+    const theirs = repo.create<Task>({ importUrl: CODE, input: 'theirs', key: 'k', runs: [] });
+    queue.change((doc) => listTask(doc, 'k', { taskUrl: theirs.url, askedAt: 0 }));
+    let arrived = false;
+    const late = {
+      find: (url: string) => (url === theirs.url && !arrived ? Promise.reject(new Error(`${url} is unavailable`)) : repo.find(url as AutomergeUrl)),
+      create: vi.fn((doc: any) => repo.create(doc)),
+      flush: (ids?: any) => repo.flush(ids),
+    };
+    let got: { key: string; taskUrl: string } | undefined;
+    void ask(late, queue.url, { importUrl: CODE, input: 'mine', key: 'k' }).then((it) => (got = it));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(got).toBeUndefined();
+    arrived = true;
+    await vi.advanceTimersByTimeAsync(LAPSE_MS);
+    expect(got).toEqual({ key: 'k', taskUrl: theirs.url });
+    expect(entryOf(queue, 'k').taskUrl).toBe(theirs.url);
+    expect(late.create).not.toHaveBeenCalled();
   });
 
   it("asking or cancelling under a key whose task's runs hold something that is no record goes through: the key is not stuck", async () => {
@@ -426,20 +452,42 @@ describe('cancel', () => {
     }
   });
 
-  it('on a key whose task cannot be found: removes the entry, makes and writes no task, and is false', async () => {
+  it('on a key whose task has still not arrived after waiting for it: is false, and leaves the entry, since taking it off would stop nothing', async () => {
     const { repo, queue } = world();
     const nowhere = generateAutomergeUrl();
     queue.change((doc) => listTask(doc, 'k', { taskUrl: nowhere, askedAt: 0 }));
     const other = listed(repo, queue, 'other');
     const otherHeads = other.heads();
     const create = vi.spyOn(repo, 'create');
-    const cancelling = cancel(repo, queue.url, 'k');
-    await settle();
-    expect(await cancelling).toBe(false);
-    expect(entryOf(queue, 'k')).toBeUndefined();
+    let said: boolean | undefined;
+    void cancel(repo, queue.url, 'k').then((it) => (said = it));
+    await vi.advanceTimersByTimeAsync(LAPSE_MS * 3);
+    expect(said).toBe(false);
+    expect(entryOf(queue, 'k').taskUrl).toBe(nowhere);
     expect(entryOf(queue, 'other').taskUrl).toBe(other.url);
     expect(other.heads()).toEqual(otherHeads);
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("on a key whose task's document arrives a moment after its entry: waits for it, stops it, and takes the entry off", async () => {
+    const { repo, queue } = world();
+    const theirs = repo.create<Task>({ importUrl: CODE, input: null, key: 'k', runs: [{ id: 'r', pool: 'P', start: 0 }] });
+    queue.change((doc) => listTask(doc, 'k', { taskUrl: theirs.url, askedAt: 0 }));
+    let arrived = false;
+    const late = {
+      find: (url: string) => (url === theirs.url && !arrived ? Promise.reject(new Error(`${url} is unavailable`)) : repo.find(url as AutomergeUrl)),
+      flush: (ids?: any) => repo.flush(ids),
+    };
+    let said: boolean | undefined;
+    void cancel(late, queue.url, 'k').then((it) => (said = it));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(said).toBeUndefined();
+    expect(entryOf(queue, 'k').taskUrl).toBe(theirs.url);
+    arrived = true;
+    await vi.advanceTimersByTimeAsync(LAPSE_MS);
+    expect(said).toBe(true);
+    expect(theirs.doc()!.runs.map((run) => run.status)).toEqual([undefined, 'cancelled']);
+    expect(entryOf(queue, 'k')).toBeUndefined();
   });
 
   it('cancelling twice: true, then false; one stop is recorded', async () => {

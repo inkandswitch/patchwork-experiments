@@ -133,6 +133,8 @@ beforeEach(() => {
   vi.stubGlobal('Worker', StandInWorker);
   vi.stubGlobal('BroadcastChannel', SilentChannel);
   (globalThis as any).accountDocHandle = { url: ACCOUNT };
+  // what a page hidden in an earlier test noted
+  localStorage.removeItem('patchwork-tasks-pool-left');
 });
 
 afterEach(() => {
@@ -454,6 +456,68 @@ describe('a hidden page, and a newer build heard', () => {
     p.release();
     hide();
     p.unwatch();
+  });
+
+  it('hidden while running: notes that the pool was left on purpose; the next pool is told so, and the note is forgotten once that pool is ready', async () => {
+    const p = await page({ [QUEUE]: true });
+    const first = StandInWorker.made[0];
+    expect(first.told.find((message) => message.type === 'start').leftOnPurpose).toBe(false);
+    first.say({ type: 'ready' });
+    hide();
+    await settle();
+    expect(localStorage.getItem('patchwork-tasks-pool-left')).not.toBeNull();
+    show();
+    await settle();
+    const second = StandInWorker.made[1];
+    expect(second.told.find((message) => message.type === 'start').leftOnPurpose).toBe(true);
+    // still noted until this pool is up: if it never is, the pool after it is told too
+    expect(localStorage.getItem('patchwork-tasks-pool-left')).not.toBeNull();
+    second.say({ type: 'ready' });
+    expect(localStorage.getItem('patchwork-tasks-pool-left')).toBeNull();
+    p.release();
+    hide();
+    p.unwatch();
+  });
+
+  it('a pool that stops answering is ended without that note: the runs it had read as lost', async () => {
+    const p = await page({ [QUEUE]: true });
+    StandInWorker.made[0].say({ type: 'ready' });
+    StandInWorker.made[0].say({ type: 'failed', message: 'it broke' });
+    expect(localStorage.getItem('patchwork-tasks-pool-left')).toBeNull();
+    p.release();
+    p.unwatch();
+  });
+
+  it('a pool whose worker never says it is ready is ended after a while, the lock let go, and tried again later', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    try {
+      const { startPoolHost, watchPoolHost } = await import('./pool-host');
+      const { repo } = standInRepo({ [ACCOUNT]: { toolStorage: { 'tasks-next': STORAGE } }, [STORAGE]: { [QUEUE]: true } });
+      const seen: PoolHostStatus[] = [];
+      const unwatch = watchPoolHost((status) => seen.push(status));
+      const release = startPoolHost(repo);
+      await vi.advanceTimersByTimeAsync(0);
+      const worker = StandInWorker.made[0];
+      expect(seen.at(-1)!.state).toBe('starting');
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(worker.ended).toBe(false);
+      expect(locks.held()).toBe(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(worker.ended).toBe(true);
+      expect(locks.held()).toBe(false);
+      expect(seen.at(-1)).toMatchObject({ state: 'unavailable', problem: 'its worker did not start within 30 s' });
+      // and it is tried again
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(StandInWorker.made).toHaveLength(2);
+      // one that does say it is ready in time is left alone
+      StandInWorker.made[1].say({ type: 'ready' });
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(StandInWorker.made[1].ended).toBe(false);
+      release();
+      unwatch();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // A frozen page keeps its lock, so a drain in one must end at once whatever

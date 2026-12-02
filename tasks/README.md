@@ -21,6 +21,14 @@ on the task's channel, where a pool says every two seconds that each of its runs
 The promise: **at least once** (a pool that falls silent for ten seconds has its task taken
 again), **a throw is final** (the task fails, once, and is not run again for it), and **a stop is
 hard** (five seconds after code is told to stop, its worker is ended whatever it is doing).
+A run that ends because its pool did (the pool was stopped, its tab closed, reloaded or frozen)
+is recorded `interrupted`: the task is taken again, from its beginning, and that counts against
+nothing. A run a pool lost without meaning to (its worker died, the tab crashed) is `lost`, and
+a task's third loss fails it, unless a later run already has the task. Code that the pool which
+took a task cannot load at all (a kind of url that machine cannot import, a name only a browser's
+import map has) is `declined` there and waits for a pool that can load it; say what a task needs
+(`needs`) so that it is not tried there in the first place. Code that fails to load for any other
+reason (a file that is not there, a syntax error) fails the task as a throw does.
 One more about documents: **what a task is handed can be found** (its `ctx.repo.find` waits
 for a document that has not arrived yet, for about half a minute, instead of rejecting at once).
 What a task writes is in its worker's Repo before its run's ending is said, and reaches the
@@ -262,8 +270,10 @@ stop.abort();
 await tasks.stopWork(repo, key);
 ```
 
-So the work goes on when the page closes, is done once however many pages ask under one key, a
-stop ends it for good, and every page of theirs, in any tab or on any machine, sees it
+So the work goes on when the asking page closes, as long as another tab of this browser, or
+another machine serving the queue, is there to do it (closing the tab that runs the pool
+interrupts its runs, and whichever pool comes next starts them again), is done once however many
+pages ask under one key, a stop ends it for good, and every page of theirs, in any tab or on any machine, sees it
 (`watchWork`) and can stop it (`stopWork`). A tab that does not hold its browser's pool asks
 through its own site Repo all the same: what it writes reaches the tab that holds the pool
 through the database and heads channel the site's Repos share, and the pool's writes come back
@@ -365,8 +375,8 @@ the queue's document, what is heard on the queue's channel), and never starting 
 - `--verbose` say more.
 
 A host needs at least one `--queue` or `--new-queue`. SIGINT or SIGTERM stops it: its runs are
-told `stopping`, their threads ended at most five seconds later, and each run recorded lost, to be
-taken again. What a run that has ended wrote reaches the sync server as the host's Repo syncs it.
+told `stopping`, their threads ended at most five seconds later, and each run recorded
+`interrupted`, to be taken again. What a run that has ended wrote reaches the sync server as the host's Repo syncs it.
 
 ## Offline and partition
 
@@ -488,7 +498,7 @@ processes and say what they saw, one line per check or measurement:
   hold (and how long the first task, asked as the host started, waited); 2,
   logs and progress heard while running and kept; 3, a throw fails once; 4, a spin cancelled,
   its thread ended within the grace; 5, a child process gone on cancel; 6, SIGTERM records the
-  run lost and exits in time, a restart runs it again, and a guarded task fails rather than run
+  run interrupted and exits in time, a restart runs it again, and a guarded task fails rather than run
   twice; 7, kill -9 and a restart take it again; 8, two hosts fail over; 9, two hosts share four
   tasks listed at once, one run each and none yielded; 10, `served()` lists a host, and drops it
   within a second of its stopping, on its last word that it has no slots; 11, a second host on one data directory refuses; 13, 1 MB written by a task is found by the asker within 30 s; 16, a task whose document reaches the

@@ -251,6 +251,14 @@ const copy = (/** @type {unknown} */ value) =>
   value === undefined ? null : JSON.parse(JSON.stringify(value));
 
 /**
+ * How long `ask` and `cancel` wait for a listed task whose document is not
+ * here yet (`findWhenThere`): five tries, about a lapse in all. A queue's
+ * entry and the task it names travel separately, and the entry can arrive
+ * first; "not here" is then "not here yet", not "gone".
+ */
+const ARRIVING = { tries: 5, each: 3_000 };
+
+/**
  * Asks `queueUrl` for a task. If the key names a task that has not ended,
  * that is the task, and nothing new is made.
  *
@@ -258,6 +266,9 @@ const copy = (/** @type {unknown} */ value) =>
  * the same task under the key from then on. Which is why the task this
  * returns is only where the key pointed when asked: follow the key (`watch`,
  * `run`), not the url. The task asked once keeps the needs it was asked with.
+ *
+ * A key whose task's document is not here yet is waited on (ARRIVING)
+ * before anything is decided, so asking can take that long.
  *
  * Throws, writing nothing, for a key that cannot be one, for needs that are
  * not a list of labels, and for a `near` that is not a pool's id.
@@ -279,9 +290,12 @@ export async function ask(repo, queueUrl, { importUrl, input, key, needs, near }
   let over;
   if (listed) {
     // The task the key names is the one while it is still wanted. A document
-    // that is no task at all, a task some record has ended, and one that
-    // cannot be found (nobody could run it either) are listed over.
-    const wanted = await repo.find(listed.taskUrl).then(
+    // that is no task at all and a task some record has ended are listed
+    // over. One that is not here yet is waited for first: listing over it
+    // would take the key from a task someone else asked for a moment ago,
+    // and whoever is running that would have to give way. Only one that has
+    // still not come by then is listed over: nobody here could run it either.
+    const wanted = await findWhenThere(repo, listed.taskUrl, ARRIVING).then(
       (/** @type {any} */ handle) => isWanted(handle.doc()),
       () => false,
     );
@@ -318,7 +332,9 @@ export async function ask(repo, queueUrl, { importUrl, input, key, needs, near }
  * Asks the task under `key` to stop: appends a stop to its list and takes it
  * off the queue. One that is waiting never starts; one that is running has
  * its signal aborted and its worker ended soon after. False when the key
- * names nothing, or its task had ended already.
+ * names nothing, or its task had ended already, or its task's document has
+ * not reached this Repo after waiting for it (ARRIVING): then nothing is
+ * changed, the entry stays, and the stop can be asked again.
  * @param {any} repo
  * @param {string} queueUrl
  * @param {string} key
@@ -330,16 +346,20 @@ export async function cancel(repo, queueUrl, key) {
   if (!listed) {
     return false;
   }
-  // A task that cannot be found cannot be stopped, or run: its entry goes.
-  const task = await repo.find(listed.taskUrl).catch(() => null);
+  // A stop is a record in the task's own document, so the document has to
+  // be here. Its entry can arrive first, so it is waited for. If it has
+  // still not come, the entry is left: taking it off would stop nothing, and
+  // would hide a task that may be running somewhere.
+  const task = await findWhenThere(repo, listed.taskUrl, ARRIVING).catch(() => null);
+  if (!task) {
+    return false;
+  }
   let stopped = false;
-  task?.change((/** @type {Task} */ doc) => {
+  task.change((/** @type {Task} */ doc) => {
     stopped = stopTask(doc, { id: crypto.randomUUID(), at: Date.now() });
   });
   queue.change((/** @type {Queue} */ doc) => delistTask(doc, key, listed.taskUrl));
-  await repo
-    .flush([...(task ? [task.documentId] : []), queue.documentId])
-    .catch(() => {});
+  await repo.flush([task.documentId, queue.documentId]).catch(() => {});
   return stopped;
 }
 

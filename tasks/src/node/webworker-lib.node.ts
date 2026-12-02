@@ -10,7 +10,7 @@ import { resolvePackageExport } from '@inkandswitch/patchwork-filesystem';
 import type { PlaceSettings } from '../webworker-lib';
 import { mirror } from '../registry-snapshot';
 import type { PluginsHere } from '../run-worker';
-import { parseAutomergeImport } from '../import-url';
+import { CannotLoadHere, parseAutomergeImport } from '../import-url';
 import { materialise, packageText } from './package-files';
 import { importTask } from './task-imports';
 
@@ -58,7 +58,8 @@ export async function importModule(importUrl: string): Promise<any> {
   }
   const found = parseAutomergeImport(importUrl);
   if (!found) {
-    throw new Error(
+    // A browser may be able to: the task is declined here, not failed (see CannotLoadHere).
+    throw new CannotLoadHere(
       `a worker in a process imports code kept in automerge, or a data: URL; this is neither: ${importUrl.slice(0, 120)}`,
     );
   }

@@ -26,7 +26,7 @@
 //   see the pool from there (`poolOutOfSight`).
 //
 // - The pool's id is this profile's (pool-id.ts), so the next tab's pool owns
-//   the runs the last one started and records those it lost.
+//   the runs the last one started and records those it never completed.
 // - It serves the queues listed in the task system's tool storage on the
 //   account (`account.toolStorage[TASKS_STORAGE_ID]`, see helpers.ts), and is
 //   told again whenever the account's pointer or that document changes. An
@@ -34,11 +34,15 @@
 // - On `pagehide` or `freeze` it ends its pool at once and lets the lock go,
 //   and on `pageshow` or `resume` asks again. A page kept in the
 //   back/forward cache, or frozen in the background, would otherwise hold
-//   the lock, frozen, for minutes, with its runs unheard. The runs it had
-//   are recorded lost by the next pool, and taken again.
-// - A pool that cannot start is ended and tried again RETRY_MS later. One
-//   that has started is ended only when its worker stops answering
-//   (UNANSWERED_MS); an error it reports is logged, and it goes on.
+//   the lock, frozen, for minutes, with its runs unheard. It notes that it
+//   did so (pool-id.ts), and the runs it had are recorded interrupted by
+//   the next pool, and taken again: leaving a page is not the task's doing,
+//   and counts against no task. A pool that goes without that note (its tab
+//   crashed) leaves runs the next pool records lost.
+// - A pool that cannot start, or has not said it is ready START_MS after it
+//   was started, is ended and tried again RETRY_MS later. One that has
+//   started is ended only when its worker stops answering (UNANSWERED_MS);
+//   an error it reports is logged, and it goes on.
 //
 // The pipe (../pipe.ts). The page that runs the pool joins the site's Repo
 // (the first given to `followAccount`) to the pool's worker, and to each run
@@ -75,7 +79,7 @@ import { getAccountDocUrl, getTaskQueues } from '../helpers';
 import { storageUrlOf } from '../task-client.js';
 import { pipe } from '../pipe';
 import { BEAT_MS, LAPSE_MS } from '../task-rules.js';
-import { browserPoolId, browserPoolName } from './pool-id';
+import { browserPoolId, browserPoolName, forgetPoolLeft, notePoolLeft, poolWasLeft } from './pool-id';
 import { followRegistries } from '../registry-snapshot';
 import type { FromPoolWorker, ServedQueues, ToPoolWorker } from './pool-worker';
 
@@ -109,6 +113,14 @@ const RETRY_MS = 60_000;
  * in synchronous code stays silent this long.
  */
 const UNANSWERED_MS = 3 * LAPSE_MS;
+
+/**
+ * How long a pool's worker may take to say it is ready. One that hangs
+ * before then (a fetch that never answers, a lock never given) would
+ * otherwise hold the pool's lock for good, and no tab of this browser could
+ * run a pool. As long as a running pool may stay silent.
+ */
+const START_MS = UNANSWERED_MS;
 
 /**
  * - `not started`: nothing in this page has started the pool host, or nothing holds it any more.
@@ -496,6 +508,7 @@ class BrowserPoolHost implements PoolHost {
       if (!this.held || why === 'unread') {
         // nothing runs here (and a pool runs only once the list has been read)
       } else if (why === 'hidden') {
+        notePoolLeft();
         this.held.end();
       } else {
         this.drain = why;
@@ -604,6 +617,7 @@ class BrowserPoolHost implements PoolHost {
       });
       let ended = false;
       let poll: ReturnType<typeof setInterval> | undefined;
+      let startBy: ReturnType<typeof setTimeout> | undefined;
       let unfollow = () => {};
       /** The pipes to this pool's workers, by name, each with how to take it out. */
       const pipes = new Map<string, () => void>();
@@ -621,6 +635,7 @@ class BrowserPoolHost implements PoolHost {
           }
           ended = true;
           clearInterval(poll);
+          clearTimeout(startBy);
           unfollow();
           worker.terminate();
           [...pipes.keys()].forEach(unpipe);
@@ -676,6 +691,9 @@ class BrowserPoolHost implements PoolHost {
             break;
           case 'ready':
             held.ready = true;
+            clearTimeout(startBy);
+            // from here on, runs this pool leaves open were not left on purpose
+            forgetPoolLeft();
             unansweredSince = null;
             this.show();
             break;
@@ -711,12 +729,18 @@ class BrowserPoolHost implements PoolHost {
           name,
           slots: SLOTS,
           queues: this.queues,
+          leftOnPurpose: poolWasLeft(),
           importMap: pageImportMap(),
           baseURI: document.baseURI,
           link: link.port2,
         } satisfies ToPoolWorker,
         [link.port2],
       );
+      startBy = setTimeout(() => {
+        if (!held.ready) {
+          failed(`its worker did not start within ${START_MS / 1000} s`);
+        }
+      }, START_MS);
       unfollow = followRegistries({ getAllRegistries }, (snapshot) => worker.postMessage({ type: 'plugins', snapshot } satisfies ToPoolWorker));
       // The status the badge shows, and the pool's sign of life. A hidden
       // page's timers slow to one a minute after five minutes, so silence is

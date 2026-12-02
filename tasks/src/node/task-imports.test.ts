@@ -156,6 +156,7 @@ report.text = handle.doc().text;
 report.changes = RepoModule.getAllChanges(handle.doc()).length;
 
 report.carriedBare = await outcome(importTask(workerData.carriedBare, 'carried'));
+report.carriedBareName = await importTask(workerData.carriedBare, 'carried').then(() => null, (error) => error?.name);
 report.carriedBareBeside = await outcome(importTask(workerData.carriedBareBeside, 'carried'));
 report.dataBare = await outcome(importTask(workerData.dataBare, 'carried'));
 
@@ -224,6 +225,11 @@ describe("a task's imports in a Node run thread", () => {
     expect(report.carriedBareBeside).toEqual(plainError('earcut'));
     expect(report.dataBare).toEqual(plainError('earcut'));
     expect(unshared('earcut').message).toContain('@automerge/automerge-repo/slim');
+  });
+
+  it('says so with an error a run worker reads as "cannot be loaded here", so the task is declined, not failed', () => {
+    expect(unshared('earcut').name).toBe('CannotLoadHere');
+    expect(report.carriedBareName).toBe('CannotLoadHere');
   });
 
   it('holds carried code to the same when it imports while it runs, by import(), require or import.meta.resolve', () => {

@@ -71,7 +71,8 @@
  *
  * - A pool may TAKE a task that is still wanted (no record has ended it),
  *   that its queue lists under the task's key, that nobody heard holds, and
- *   that the pool has no open run of already (`mayClaim`). Beside that it
+ *   that the pool has no open run of already and has not declined
+ *   (`mayClaim`). Beside that it
  *   asks whether it has every need (`satisfies`), of
  *   the entry before it reads the task and of the task before it takes it.
  *   Work that no pool has what it needs for waits; it never fails for want
@@ -106,18 +107,28 @@
  *   exclusivity: an earlier run whose record arrives later than that (its
  *   pool cut off for longer than the beat, or a round trip longer than the
  *   beat) still makes this run yield, with what it did already done.
- * - A run it started and no longer has (the pool stopped, or crashed and
- *   came back) it completes as what it would have been stopped for, or else
- *   as `lost`; the task's third loss is recorded `failed`, which ends it
- *   (`gone`). Only a run's own pool says so, which makes it a fact; nobody
- *   ever records a guess about someone else's run.
+ * - A run it started and no longer has it completes as what it would have
+ *   been stopped for, or else by how it went missing. One the pool ended on
+ *   purpose (the pool was stopped, or its page was left) is `interrupted`
+ *   (`interrupted`): nobody's fault, counted against nothing, and the task
+ *   is taken again. One it lost without meaning to (its worker died, or the
+ *   pool crashed and came back) is `lost`, and the task's third loss is
+ *   recorded `failed`, which ends it (`gone`), unless a run taken after it
+ *   is still open: that run has the task, and how it goes is its own pool's
+ *   to say. Only a run's own pool says any of this, which makes it a fact;
+ *   nobody ever records a guess about someone else's run.
+ * - A run whose code could not be loaded where it was taken (a kind of url
+ *   that machine cannot import, a name it does not have) it completes as
+ *   `declined`, which ends nothing, and it does not take that task again:
+ *   the task waits for a pool that can load its code, as it waits for one
+ *   that has what it needs. Its code was never called.
  *
  * WHAT ENDS A TASK
  *
  * Its code returning, its code throwing, someone stopping it, or its
  * MAX_LOST-th run being lost; each once, for good, each a record in the list.
- * The system starts a task's code again only when a run was lost or its
- * holder can no longer be heard; never because it threw.
+ * The system starts a task's code again only when a run was lost or
+ * interrupted, or its holder can no longer be heard; never because it threw.
  *
  * WHAT AN ASKER DOES
  *
@@ -173,10 +184,13 @@
  */
 
 /**
- * How a run went. Besides the three that end the task: `lost`, its pool
- * stopped or restarted without it; `yielded`, its pool stopped it because the
- * task had ended another way, had lost its key, or was held by an earlier run.
- * @typedef {FinalStatus | 'lost' | 'yielded'} RunStatus
+ * How a run went. Besides the three that end the task: `lost`, its pool lost
+ * it without meaning to (its worker died, the pool crashed); `interrupted`,
+ * its pool ended it on purpose because the pool itself was stopping;
+ * `yielded`, its pool stopped it because the task had ended another way, had
+ * lost its key, or was held by an earlier run; `declined`, its pool could not
+ * load its code, which was never called.
+ * @typedef {FinalStatus | 'lost' | 'interrupted' | 'yielded' | 'declined'} RunStatus
  */
 
 /** @typedef {{ timestampMillis: number, message: string }} LogLine */
@@ -555,9 +569,10 @@ export function waitingWork(queue) {
 
 /**
  * Whether `pool` may take a task: it is still wanted, its queue's key names
- * it, no run that the pool hears has it, and the pool has no open run of it.
- * (A pool that finds an open run of its own that it is not running completes
- * it first; see `gone`.)
+ * it, no run that the pool hears has it, and the pool has no open run of it
+ * and has not declined it (its code would not load there the first time
+ * either). (A pool that finds an open run of its own that it is not running
+ * completes it first; see `gone`.)
  *
  * Whether the pool has what the task needs is a separate question
  * (`satisfies`), asked of the entry before this and of the task with it.
@@ -570,7 +585,7 @@ export function mayClaim(task, pool, is, heard) {
   if (!isTask(task) || is !== 'this' || !isWanted(task)) {
     return false;
   }
-  if (recordsOf(task).some((run) => isOpen(run) && run.pool === pool)) {
+  if (recordsOf(task).some((run) => run.pool === pool && (isOpen(run) || run.status === 'declined'))) {
     return false;
   }
   return holder(task, heard) === null;
@@ -654,14 +669,18 @@ export function orphans(task, pool, has) {
 }
 
 /**
- * What a pool records for an open run of its own that it is not running: it
- * stopped, or crashed and came back. If the task has been stopped, ended or
- * lost its key meanwhile, what the run would have been stopped for.
- * Otherwise the run was lost: `lost`, or, when the task has already lost
- * MAX_LOST - 1 runs, `failed` (with LOST_TOO_OFTEN as its last line), which
- * ends the task. Who else may hold the task is not asked: a pool that has
- * only just started has heard nobody yet, and a run that died is lost
- * whoever came after.
+ * What a pool records for an open run of its own that it lost without
+ * meaning to: its worker died, or the pool crashed and came back. If the
+ * task has been stopped, ended or lost its key meanwhile, what the run would
+ * have been stopped for. Otherwise the run was lost: `lost`, or, when the
+ * task has already lost MAX_LOST - 1 runs, `failed` (with LOST_TOO_OFTEN as
+ * its last line), which ends the task.
+ *
+ * A last loss does not end a task that a run taken after this one still has
+ * open: this run comes before that one in the list, so a `failed` here would
+ * make that run give way, whatever it had done. It is recorded `lost`, and
+ * how the task goes is that run's pool's to say. Whether that run is heard
+ * is not asked: a pool that has only just come back has heard nobody yet.
  *
  * Machines that lose runs of one task at the same moment each count the
  * losses they have seen, so the task may be started once more than MAX_LOST
@@ -676,7 +695,28 @@ export function gone(task, runId, is) {
   if (stop) {
     return stop;
   }
-  return lostCount(task) >= MAX_LOST - 1 ? 'failed' : 'lost';
+  if (lostCount(task) < MAX_LOST - 1) {
+    return 'lost';
+  }
+  const runs = recordsOf(task);
+  const after = runs.slice(runs.findIndex((run) => run.id === runId) + 1);
+  return after.some(isOpen) ? 'lost' : 'failed';
+}
+
+/**
+ * What a pool records for an open run of its own that it ended on purpose,
+ * because the pool itself was stopping (it was told to stop, or its page was
+ * left or frozen): what the run would have been stopped for if the task has
+ * been stopped, ended or lost its key meanwhile, and otherwise
+ * `interrupted`. That is not a loss: the task did nothing to end the run, so
+ * it counts toward no limit, and the task is taken again.
+ * @param {Pick<Task, 'runs'>} task
+ * @param {string} runId
+ * @param {Named} is
+ * @returns {'cancelled' | 'yielded' | 'interrupted'}
+ */
+export function interrupted(task, runId, is) {
+  return stopReason(task, runId, is, () => false) ?? 'interrupted';
 }
 
 /**

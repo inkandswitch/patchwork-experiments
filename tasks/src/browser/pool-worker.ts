@@ -50,6 +50,8 @@ export type ToPoolWorker =
       name: string;
       slots: number;
       queues: ServedQueues;
+      /** Whether this profile's last pool was ended on purpose (its page left or frozen): the runs it left open are then interrupted, not lost. */
+      leftOnPurpose: boolean;
       /** The page's import map and base URI, which the Repo's modules and a task's bare imports resolve by. */
       importMap: unknown;
       baseURI: string;
@@ -63,7 +65,7 @@ export type ToPoolWorker =
   | { type: 'status' }
   /**
    * Stop. With `drain`, take nothing new, let the runs going on end by
-   * themselves, then stop; without, stop now, which records each run lost.
+   * themselves, then stop; without, stop now, which records each run interrupted.
    */
   | { type: 'stop'; drain: boolean };
 
@@ -162,6 +164,7 @@ async function start(settings: Extract<ToPoolWorker, { type: 'start' }>): Promis
     executor,
     // the latest the page has said, which may have come while this was starting
     queues: stopping ? [] : queues,
+    leftOnPurpose: settings.leftOnPurpose,
   });
 }
 

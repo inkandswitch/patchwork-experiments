@@ -48,6 +48,7 @@ import {
   endRun,
   gone,
   GRACE_MS,
+  interrupted,
   Hearing,
   HOLD_MS,
   LAPSE_MS,
@@ -89,8 +90,10 @@ export interface WorkerEvents {
   progress(value: unknown): void;
   /** Its code returned this, and what the code wrote is saved. */
   done(result: unknown): void;
-  /** Its code threw, or would not load. */
+  /** Its code threw, or would not load for a reason that is the code's (it is not there, it does not parse). */
   threw(message: string): void;
+  /** Its code cannot be loaded on this machine, whatever it is, and was not called (see `declined` in task-rules.js). */
+  declined(message: string): void;
   /** The worker is gone, expected or not. Said at most once. */
   exit(): void;
 }
@@ -174,6 +177,12 @@ export interface PoolOptions {
   executor: Executor;
   /** The queues it serves. Changed later with `serve`. */
   queues?: AutomergeUrl[];
+  /**
+   * Whether the pool that last had this id was ended on purpose (its page was
+   * left or frozen) with no time to record its runs: the open runs it left
+   * are then `interrupted`, not `lost` (see `interrupted` in task-rules.js).
+   */
+  leftOnPurpose?: boolean;
   ears?: Ears;
   clock?: Clock;
 }
@@ -356,7 +365,7 @@ export class Pool {
 
   /**
    * Takes nothing more, stops every run with `stopping`, which records it
-   * `lost` (killing its worker GRACE_MS later if need be), saves, and resolves.
+   * `interrupted` (killing its worker GRACE_MS later if need be), saves, and resolves.
    */
   async stop() {
     if (!this.stopped) {
@@ -447,11 +456,14 @@ export class Pool {
       attempt('reading a task', () => {
         const task = handle.isDeleted?.() ? undefined : handle.doc();
         followed.hearing.saw(task?.runs);
-        // Its own past: runs it started and no longer has. A task followed
-        // without a run of this pool's is one a served queue lists.
+        // Its own past: runs the pool that had this id before started and
+        // never completed, because it crashed (`gone`) or was ended on
+        // purpose (`interrupted`). A task followed without a run of this
+        // pool's is one a served queue lists.
+        const missing = this.options.leftOnPurpose ? interrupted : gone;
         for (const run of orphans(task, id, (runId) => this.runs.get(runId)?.task.url === url)) {
           handle.change((doc) => {
-            const status = gone(doc, run.id, 'this');
+            const status = missing(doc, run.id, 'this');
             const logs = status === 'failed' ? [{ timestampMillis: now, message: LOST_TOO_OFTEN }] : [];
             endRun(doc, run.id, { status, end: now, logs });
           });
@@ -759,16 +771,21 @@ export class Pool {
     }, ms);
   }
 
-  /** What a stopped run is recorded as: its reason, and for a pool that is itself stopping, a run it no longer has. */
+  /** What a stopped run is recorded as: its reason, and for a pool that is itself stopping, a run it ended on purpose (see `interrupted`). */
   private statusOf(run: Running, reason: StopReason): RunStatus {
-    return reason === 'stopping' ? this.lostAs(run) : reason;
+    if (reason !== 'stopping') {
+      return reason;
+    }
+    const task = run.task.isDeleted?.() ? undefined : run.task.doc();
+    const queue = run.queue.isDeleted?.() ? undefined : run.queue.doc();
+    return task ? interrupted(task, run.id, named(queue, run.key, run.task.url)) : 'interrupted';
   }
 
   /**
-   * What a run this pool no longer has is recorded as (see `gone`): the pool
-   * is stopping, or the run's worker died or could not be started. None of
-   * these is the task's doing, so the run is lost, not failed; when it is the
-   * last loss a task may have, its log says so.
+   * What a run this pool lost without meaning to is recorded as (see `gone`):
+   * its start could not be saved, or its worker died or could not be
+   * started. The run is lost, not failed; when it is the last loss a task
+   * may have, its log says so.
    */
   private lostAs(run: Running): RunStatus {
     const task = run.task.isDeleted?.() ? undefined : run.task.doc();
@@ -873,6 +890,11 @@ export class Pool {
       }),
       done: forRun((run, result: unknown) => this.ended(run, { status: 'succeeded', result })),
       threw: forRun(fail),
+      // Not the task's failing: this machine is the wrong one for its code. The worker is kept.
+      declined: forRun((run, message: string) => {
+        this.log(run, message);
+        this.ended(run, { status: 'declined' });
+      }),
       exit: () => {
         const run = slot.gone ? null : slot.run;
         slot.gone = true;

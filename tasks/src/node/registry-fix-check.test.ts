@@ -100,6 +100,7 @@ parentPort.on('message', (m) => {
       progress: () => {},
       done: () => {},
       threw: () => {},
+      declined: () => {},
       exit: () => exited(),
     };
     return { said, gone, events };
