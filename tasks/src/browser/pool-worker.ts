@@ -43,6 +43,9 @@ import { watchAvailability } from './availability-watch';
 
 export type ServedQueues = AutomergeUrl[];
 
+/** How long a drained pool's worker waits, done, before it says so and is ended: for its Repo's last changes to cross the pipe. */
+const LAST_WORDS_MS = 500;
+
 /** Held by the pool's worker for its whole life, so that one pool's worker has ended before the next one's Pool starts. */
 export const WORKER_LOCK = 'patchwork-tasks-pool-worker';
 
@@ -221,6 +224,15 @@ async function stop(drain: boolean) {
       });
     }
     await it.stop();
+    if (drain) {
+      // The page ends this worker the moment it hears 'stopped', and with it whatever its Repo has
+      // not yet sent down the pipe: the ending of the run it drained for, as likely as not, since a
+      // Repo sends a change up to 100 ms after it is made. The next pool would then find that run
+      // open, record it lost, and run the task again. So its last words are given time to leave.
+      // This is a wait, not a promise: knowing that the page has them is the Repo's to offer
+      // (PLANS, "Left to the Repo").
+      await new Promise((resolve) => setTimeout(resolve, LAST_WORDS_MS));
+    }
   }
   say({ type: 'stopped' });
 }
