@@ -55,6 +55,27 @@ export const plugins = [
       return (await import("./tool/server-tool.js")).default;
     },
   },
+  {
+    type: "patchwork:datatype",
+    id: "lean-project",
+    name: "Lean project build",
+    icon: "Boxes",
+    unlisted: true,
+    async load() {
+      return (await import("./datatypes.js")).ProjectDatatype;
+    },
+  },
+  {
+    // a folder with a lakefile at its top, built as a Lean project
+    type: "patchwork:tool",
+    id: "lean-project",
+    name: "Lean project",
+    icon: "Sigma",
+    supportedDatatypes: ["folder"],
+    async load() {
+      return (await import("./tool/project-tool.js")).default;
+    },
+  },
   // the same for an agent: write Lean, have it checked, read what Lean said (src/agent-tools.js)
   ...AGENT_TOOLS,
 ];

@@ -35,3 +35,4 @@ export const LeanDatatype = {
 
 export const CheckDatatype = titled("Lean check");
 export const ServerDatatype = titled("Lean server");
+export const ProjectDatatype = titled("Lean project");

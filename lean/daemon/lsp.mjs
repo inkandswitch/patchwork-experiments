@@ -47,7 +47,9 @@ export class LspClient extends EventEmitter {
     this.log = log;
     this.nextId = 1;
     this.pending = new Map();
-    this.proc = spawn(command, args, { cwd, env: env ?? process.env, stdio: ["pipe", "pipe", "pipe"] });
+    // its own process group: `lake serve` starts `lean --server`, which starts a worker per file,
+    // and stopping the server has to stop all of them
+    this.proc = spawn(command, args, { cwd, env: env ?? process.env, stdio: ["pipe", "pipe", "pipe"], detached: true });
     this.proc.stdout.on(
       "data",
       deframer((msg) => this.#receive(msg)),
@@ -116,14 +118,24 @@ export class LspClient extends EventEmitter {
     return result;
   }
 
+  /** Stop the server and everything it started (its whole process group). */
   async stop() {
-    if (this.exited) return;
-    try {
-      await Promise.race([this.request("shutdown", null), new Promise((r) => setTimeout(r, 3000))]);
-      this.notify("exit", null);
-    } catch {
-      /* already going */
+    if (!this.exited) {
+      try {
+        await Promise.race([this.request("shutdown", null), new Promise((r) => setTimeout(r, 3000))]);
+        this.notify("exit", null);
+      } catch {
+        /* already going */
+      }
+      await new Promise((r) => setTimeout(r, 500));
     }
-    setTimeout(() => this.proc.kill("SIGKILL"), 3000).unref();
+    for (const sig of ["SIGTERM", "SIGKILL"]) {
+      try {
+        process.kill(-this.proc.pid, sig);
+      } catch {
+        return; // the group is gone
+      }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
   }
 }

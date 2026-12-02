@@ -14,18 +14,28 @@
 //   lean-check   what Lean said about one file: the heads it checked, the
 //                messages, the goal after each line. Made empty by the tool
 //                (only `file` and `title`); the daemon writes the rest.
-//   lean-server  a daemon's inbox and status. People add `files[id]`; the
-//                daemon writes everything else.
+//   lean-project what Lean made of a project: a Patchwork folder with a
+//                lakefile at its top, built as the Lake project it is (its
+//                pinned Lean and dependencies). Made empty by the tool
+//                (`folder`, `title`); the daemon writes the rest: status,
+//                the toolchain, every module's build result, and which
+//                file doc is at which path (`files`).
+//   lean-server  a daemon's inbox and status. People add `files[id]` (a
+//                file to check, with its `project` when it is in one) and
+//                `projects[id]` (a folder to build); the daemon writes
+//                everything else.
 //
 // Who writes what never overlaps, so concurrent edits never conflict:
 //
-//   file     ← people (content, lean.server, lean.check)
+//   file     ← people (content, lean.server, lean.check, lean.project)
 //   check    ← tool, once: file, title      daemon: everything else
-//   server   ← people: files[id]            daemon: daemon, open
+//   project  ← tool, once: folder, title    daemon: everything else
+//   server   ← people: files[id], projects[id] (incl. rebuild)   daemon: daemon, open
 
 export const LEAN_TYPE = "lean";
 export const CHECK_TYPE = "lean-check";
 export const SERVER_TYPE = "lean-server";
+export const PROJECT_TYPE = "lean-project";
 export const PROTOCOL_VERSION = 1;
 
 /** A daemon is online if it beat within this long. */
@@ -80,10 +90,18 @@ export function initLean(doc, { title = "Untitled.lean", source = STARTER } = {}
   doc.content = source;
 }
 
-/** The links a file keeps, or nulls. */
+/** The links a file (or a project's folder) keeps, or nulls. */
 export function linksOf(doc) {
   const l = doc?.lean ?? {};
-  return { server: isUrl(l.server) ? bare(l.server) : null, check: isUrl(l.check) ? bare(l.check) : null };
+  const url = (v) => (isUrl(v) ? bare(v) : null);
+  return { server: url(l.server), check: url(l.check), project: url(l.project) };
+}
+
+/** Say which project's folder a file belongs to (inside a change of the file). */
+export function setProject(doc, folderUrl) {
+  if (!isUrl(folderUrl)) throw new Error(`not an automerge URL: ${folderUrl}`);
+  doc.lean ??= {};
+  doc.lean.project = bare(folderUrl);
 }
 
 /** Set which daemon checks this file (inside a change of the file). Null unsets. */
@@ -211,16 +229,20 @@ export function goalsAt(goals, line) {
 
 /** A new inbox (a value for repo.create2). */
 export function newServer({ title, daemon }) {
-  return { "@patchwork": { type: SERVER_TYPE }, title, daemon, files: {}, open: {} };
+  return { "@patchwork": { type: SERVER_TYPE }, title, daemon, files: {}, projects: {}, open: {} };
 }
 
-/** People's write: ask a server to check a file (idempotent; inside a change of the server). */
-export function subscribe(server, { file, check, by, now }) {
+/**
+ * People's write: ask a server to check a file (idempotent; inside a change
+ * of the server). `project`: the folder of the project it belongs to.
+ */
+export function subscribe(server, { file, check, project, by, now }) {
   server.files ??= {};
   const id = idOf(file);
   const cur = server.files[id];
-  if (cur && cur.file === bare(file) && cur.check === bare(check)) return false;
-  server.files[id] = { file: bare(file), check: bare(check), at: now, ...(by ? { by } : {}) };
+  const proj = project ? bare(project) : null;
+  if (cur && cur.file === bare(file) && cur.check === bare(check) && (cur.project ?? null) === proj) return false;
+  server.files[id] = { file: bare(file), check: bare(check), at: now, ...(proj ? { project: proj } : {}), ...(by ? { by } : {}) };
   return true;
 }
 
@@ -233,7 +255,39 @@ export function unsubscribe(server, file) {
 export function subscriptions(server) {
   return Object.entries(server?.files ?? {})
     .filter(([, e]) => e && isUrl(e.file) && isUrl(e.check))
-    .map(([id, e]) => ({ id, file: e.file, check: e.check, at: e.at ?? 0, by: e.by ?? null }));
+    .map(([id, e]) => ({ id, file: e.file, check: e.check, project: isUrl(e.project) ? bare(e.project) : null, at: e.at ?? 0, by: e.by ?? null }));
 }
+
+// ---------------------------------------------------------------- projects
+
+/** A new, empty project check for a folder (a value for repo.create2). */
+export function newProject(folderUrl, title = "Lean project") {
+  return { "@patchwork": { type: PROJECT_TYPE }, title, folder: bare(folderUrl), status: "waiting" };
+}
+
+/** People's write: ask a server to build a folder as a Lean project (idempotent). */
+export function subscribeProject(server, { folder, check, by, now }) {
+  server.projects ??= {};
+  const id = idOf(folder);
+  const cur = server.projects[id];
+  if (cur && cur.folder === bare(folder) && cur.check === bare(check)) return false;
+  server.projects[id] = { folder: bare(folder), check: bare(check), at: now, ...(by ? { by } : {}) };
+  return true;
+}
+
+/** People's write: build it again now. */
+export function requestRebuild(server, folder, now) {
+  const e = server.projects?.[idOf(folder)];
+  if (e) e.rebuild = now;
+}
+
+export function projectSubscriptions(server) {
+  return Object.entries(server?.projects ?? {})
+    .filter(([, e]) => e && isUrl(e.folder) && isUrl(e.check))
+    .map(([id, e]) => ({ id, folder: bare(e.folder), check: bare(e.check), at: e.at ?? 0, rebuild: e.rebuild ?? 0, by: e.by ?? null }));
+}
+
+/** The project statuses, in order; `done` and `failed` are final for the files it had. */
+export const PROJECT_STATUSES = Object.freeze(["waiting", "syncing", "installing", "fetching", "building", "done", "failed"]);
 
 export const daemonOnline = (server, now) => !!server?.daemon?.heartbeat && now - server.daemon.heartbeat < ONLINE_MS;

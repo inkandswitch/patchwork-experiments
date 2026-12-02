@@ -106,3 +106,10 @@
   .lean .body { flex-direction: column; }
   .lean .side { width: auto; max-width: none; min-width: 0; border-left: none; border-top: 1px solid var(--lean-line); max-height: 45%; }
 }
+.lean .page.wide { max-width: 980px; }
+.lean .page .row { display: flex; gap: 8px; margin: 8px 0; }
+.lean .page .connect { border: 1px solid var(--lean-line); border-radius: 8px; margin: 8px 0; }
+.lean .module { padding: 4px 0; border-bottom: 1px solid var(--lean-line); }
+.lean .module a { color: var(--lean-info); text-decoration: none; font-family: ui-monospace, monospace; }
+.lean .module .msg { margin: 4px 0 4px 16px; }
+.lean button[disabled] { opacity: 0.5; cursor: default; }

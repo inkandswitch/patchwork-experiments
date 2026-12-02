@@ -13,7 +13,7 @@ import { automergeSyncPlugin } from "@automerge/automerge-codemirror";
 import { leanLanguage } from "../editor/lean-language.js";
 import { unicodeInput } from "../editor/abbreviations.js";
 import { linksOf, textOf, editableText, freshness, goalsAt, offsetOf, daemonOnline, isUrl } from "../protocol.js";
-import { askToCheck } from "../model.js";
+import { askToCheck, projectOf } from "../model.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const LAST_SERVER = "lean:last-server";
@@ -52,6 +52,7 @@ export default function LeanTool(handle, element) {
   root.innerHTML = `
     <div class="bar">
       <span class="name"></span>
+      <span class="project"></span>
       <span class="status"></span>
       <span class="server"></span>
     </div>
@@ -174,6 +175,8 @@ export default function LeanTool(handle, element) {
     const d = handle.doc() ?? {};
     const { server: serverUrl } = linksOf(d);
     $(".name").textContent = d.name || d.title || "Untitled.lean";
+    const cp = check?.doc();
+    $(".project").innerHTML = linksOf(d).project ? `<span class="hint">in a Lean project${cp?.daemon?.lean ? ` · Lean ${esc(cp.daemon.lean)}` : ""}</span>` : "";
     const s = server?.doc();
     const online = s && daemonOnline(s, Date.now());
     $(".server").innerHTML = serverUrl
@@ -267,9 +270,15 @@ export default function LeanTool(handle, element) {
   const clock = setInterval(renderBar, 15_000);
 
   // a file that names a server but hasn't been sent to it yet (made by an agent, or before its check existed)
+  // A file in a Lean project's folder is checked with that project (its Lean,
+  // its modules): find out whether it is in one, on its server or the one used last.
   (async () => {
     try {
-      if (linksOf(handle.doc()).server && editable) check = await askToCheck(repo, handle);
+      const links = linksOf(handle.doc());
+      const serverUrl = links.server ?? remembered();
+      let project = links.project;
+      if (!project && serverUrl) project = (await projectOf(repo, serverUrl, handle.url).catch(() => null))?.folder ?? null;
+      if (editable && (links.server || project)) check = await askToCheck(repo, handle, { serverUrl: links.server ? undefined : serverUrl, project: project ?? undefined });
     } catch (err) {
       error = err.message;
     }

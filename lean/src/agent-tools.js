@@ -3,7 +3,7 @@
 // answer in the check doc and report it as text.
 
 import { updateText } from "@automerge/automerge";
-import { askToCheck } from "./model.js";
+import { askToCheck, projectOf } from "./model.js";
 import { LEAN_TYPE, linksOf, textOf, editableText, freshness, formatMessages, isUrl, bare } from "./protocol.js";
 import { MAX_WAIT_SECONDS } from "./agent-meta.js";
 
@@ -86,7 +86,10 @@ export const checkTool = {
     }
     if (input.source !== undefined && input.source !== textOf(handle.doc())) handle.change((d) => updateText(d, ["content"], input.source));
     if (!serverUrl && !linksOf(handle.doc()).server) throw new Error("This file has no Lean server: give `server`, a Lean server's inbox URL.");
-    const check = await askToCheck(ctx.repo, handle, { serverUrl, by: ctx?.sessionUrl ? `agent ${ctx.sessionUrl}` : "agent" });
+    // a file in a Lean project's folder is checked with that project (its Lean, its modules)
+    let project = linksOf(handle.doc()).project ?? undefined;
+    if (!project && !made) project = (await projectOf(ctx.repo, serverUrl ?? linksOf(handle.doc()).server, handle.url).catch(() => null))?.folder;
+    const check = await askToCheck(ctx.repo, handle, { serverUrl, project, by: ctx?.sessionUrl ? `agent ${ctx.sessionUrl}` : "agent" });
     const done = await waitForCheck(check, handle, wait);
     const text = report(handle.url, check, textOf(handle.doc()), { done, withGoals: input.goals !== false });
     return made ? { text, doc: made } : text;

@@ -25,7 +25,7 @@ export class Sessions {
    * @param {string} o.projectDir  the Lake project the files are checked in
    * @param {(id: string, result: object) => void} o.write  called with what to write to a file's check
    */
-  constructor({ server, projectDir, write, say = () => {}, maxOpen = 2, idleMs = 10 * 60_000, now = Date.now }) {
+  constructor({ server, projectDir, write, say = () => {}, maxOpen = 2, idleMs = 10 * 60_000, now = Date.now, uriOf = null }) {
     this.server = server;
     // files are named inside the project (so Lake gives them its search path) but never written there
     this.dir = join(projectDir, "Patchwork");
@@ -37,6 +37,8 @@ export class Sessions {
     /** id → { uri, version, heads: Map<version, heads>, sent: heads, diags, processing, edited, goalsFor } */
     this.open = new Map();
     this.byUri = new Map();
+    // a project's files have paths of their own; single files get a name inside the project
+    if (uriOf) this.uriOf = uriOf;
   }
 
   uriOf(id) {
@@ -49,8 +51,12 @@ export class Sessions {
     if (s && sameHeads(s.sent, heads)) return;
     const lsp = this.server();
     if (!s) {
-      this.#makeRoom();
       const uri = this.uriOf(id);
+      if (!uri) {
+        this.write(id, { failed: "This file isn't in its project's folder any more." });
+        return;
+      }
+      this.#makeRoom();
       s = { id, uri, version: 1, heads: new Map([[1, heads]]), sent: heads, diags: { version: 0, list: [] }, processing: [], edited: this.now(), goalsFor: 0, goals: { version: 0, map: null }, text };
       this.open.set(id, s);
       this.byUri.set(uri, s);

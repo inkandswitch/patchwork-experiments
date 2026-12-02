@@ -32,8 +32,9 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { LspClient } from "./lsp.mjs";
 import { Sessions } from "./sessions.mjs";
+import { Project } from "./projects.mjs";
 import { serveCommand } from "./sandbox.mjs";
-import { newServer, subscriptions, sameHeads, textOf, markChecking, writeResult, markFailed, HEARTBEAT_MS, PROTOCOL_VERSION, SERVER_TYPE, CHECK_TYPE } from "../src/protocol.js";
+import { newServer, subscriptions, projectSubscriptions, sameHeads, PROJECT_TYPE, textOf, markChecking, writeResult, markFailed, HEARTBEAT_MS, PROTOCOL_VERSION, SERVER_TYPE, CHECK_TYPE } from "../src/protocol.js";
 
 const VERSION = "0.1.0";
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -192,8 +193,8 @@ export async function main(argv = process.argv.slice(2)) {
       const now = Date.now();
       entry.check.change((d) => {
         if (w.failed) markFailed(d, { error: w.failed, now });
-        else if (w.heads) writeResult(d, { heads: w.heads, messages: w.messages, processing: w.processing, goals: w.goals, daemon: stamp, now });
-        else if (w.checking) markChecking(d, { heads: w.checking, daemon: stamp, now });
+        else if (w.heads) writeResult(d, { heads: w.heads, messages: w.messages, processing: w.processing, goals: w.goals, daemon: w.stamp ?? stamp, now });
+        else if (w.checking) markChecking(d, { heads: w.checking, daemon: w.stamp ?? stamp, now });
       });
       if (w.goals !== undefined) say(`checked ${id}: ${w.messages.filter((m) => m.severity === "error").length} errors, ${w.messages.length} messages`);
     }
@@ -205,18 +206,77 @@ export async function main(argv = process.argv.slice(2)) {
     flushTimer ??= setTimeout(flush, 250);
   };
   const sessions = new Sessions({ server: () => lsp, projectDir, write, say, maxOpen });
-  setInterval(() => sessions.sweep(), 60_000).unref();
+  setInterval(() => {
+    sessions.sweep();
+    for (const p of projects.values()) p.sessions?.sweep();
+  }, 60_000).unref();
+
+  // ------------------------------------------------------------ projects
+  const projects = new Map(); // folder id → Project
+  const watchProject = async ({ id, folder, check, rebuild }) => {
+    const have = projects.get(id);
+    if (have === null) return; // loading
+    if (have) {
+      if (rebuild > (have.rebuiltAt ?? 0)) {
+        have.rebuiltAt = rebuild;
+        have.dirty = true;
+        have.go({ force: true }).then(() => pushProjectFiles(id));
+      }
+      return;
+    }
+    projects.set(id, null);
+    let ch;
+    try {
+      ch = await within(60_000, repo.find(check), `loading the project check for ${id}`);
+    } catch (err) {
+      say(`${err.message}; trying again later`);
+      projects.delete(id);
+      return;
+    }
+    if (ch.doc()?.["@patchwork"]?.type !== PROJECT_TYPE || ch.doc()?.folder !== folder) {
+      say(`${id}: its check doc isn't a lean-project for it; ignoring it`);
+      return;
+    }
+    const p = new Project({ repo, id, folder, check: ch, stateDir, toolchainDir: elanDir, sandbox, say, stamp, maxOpen });
+    p.rebuiltAt = rebuild;
+    projects.set(id, p);
+    say(`building the project ${id} in ${p.workspace}`);
+    p.go({ force: true }).then(() => pushProjectFiles(id));
+    // after any later build (a change to its files), its open files go round again
+    p.afterBuild = () => pushProjectFiles(id);
+  };
+  const pushProjectFiles = (projectId) => {
+    for (const w of watched.values()) if (w && w.project === projectId) push(w);
+  };
 
   // ------------------------------------------------------------ files
-  const push = (w) => {
+  const push = async (w) => {
     const doc = w.file.doc();
-    if (!doc || !lsp || lsp.exited) return;
+    if (!doc) return;
     const heads = w.file.heads();
     const checked = w.check.doc();
-    if (!sessions.open.has(w.id) && checked?.status === "done" && sameHeads(checked.heads, heads)) return; // already checked, nothing changed
-    sessions.update(w.id, textOf(doc), heads);
+    let s = sessions;
+    if (w.project) {
+      const p = projects.get(w.project);
+      if (!p) {
+        // still loading (null), or asked for in the inbox but not reached yet: wait for it
+        const asked = projectSubscriptions(server.doc()).some((x) => x.id === w.project);
+        if (projects.has(w.project) || asked) return write(w.id, { checking: heads });
+        return write(w.id, { failed: "This file's project isn't built on this server: open its folder in the Lean project tool and give it this server." });
+      }
+      const st = p.check.doc()?.status;
+      if (st !== "done" && st !== "failed") return write(w.id, { checking: heads }); // its project is still being built: back once it is
+      if (!p.builtDigest && st === "failed" && !p.check.doc()?.builtDigest) return write(w.id, { failed: `The project couldn't be built: ${String(p.check.doc()?.error ?? "").split("\n")[0]}` });
+      try {
+        s = await p.sessionsReady(write);
+      } catch (err) {
+        return write(w.id, { failed: `The project's Lean server didn't start: ${err.message}` });
+      }
+    } else if (!lsp || lsp.exited) return;
+    if (!s.open.has(w.id) && checked?.status === "done" && sameHeads(checked.heads, heads)) return; // already checked, nothing changed
+    s.update(w.id, textOf(doc), heads);
   };
-  const watch = async ({ id, file, check }) => {
+  const watch = async ({ id, file, check, project }) => {
     if (watched.has(id)) return;
     watched.set(id, null); // claimed while loading
     let fh, ch;
@@ -231,7 +291,7 @@ export async function main(argv = process.argv.slice(2)) {
       say(`${id}: its check doc isn't a lean-check for it; ignoring it`);
       return; // stays claimed: not worth retrying
     }
-    const w = { id, file: fh, check: ch, timer: null };
+    const w = { id, file: fh, check: ch, timer: null, project: project ? project.replace(/^automerge:/, "") : null };
     const onChange = () => {
       clearTimeout(w.timer);
       w.timer = setTimeout(() => push(w), 150);
@@ -253,10 +313,20 @@ export async function main(argv = process.argv.slice(2)) {
       if (want.has(id) || !w) continue;
       w.off();
       watched.delete(id);
-      sessions.close(id, "(no longer asked for)");
+      (w.project ? projects.get(w.project)?.sessions : sessions)?.close(id, "(no longer asked for)");
+    }
+    const psubs = projectSubscriptions(server.doc());
+    for (const p of psubs) watchProject(p);
+    const wantP = new Set(psubs.map((p) => p.id));
+    for (const [id, p] of projects) {
+      if (wantP.has(id) || !p) continue;
+      p.stop();
+      projects.delete(id);
+      say(`stopped building the project ${id} (no longer asked for)`);
     }
     server.change((d) => {
-      const open = Object.fromEntries([...sessions.open.values()].map((s) => [s.id, { since: s.edited }]));
+      const all = [...sessions.open.values(), ...[...projects.values()].flatMap((p) => (p?.sessions ? [...p.sessions.open.values()] : []))];
+      const open = Object.fromEntries(all.map((s) => [s.id, { since: s.edited }]));
       if (JSON.stringify(open) !== JSON.stringify(d.open ?? {})) d.open = open;
     });
   };
@@ -276,6 +346,7 @@ export async function main(argv = process.argv.slice(2)) {
     flush();
     try {
       await lsp?.stop();
+      for (const p of projects.values()) p?.stop();
       server.change((d) => {
         d.daemon.heartbeat = 0;
         d.open = {};

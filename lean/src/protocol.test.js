@@ -22,6 +22,11 @@ import {
   daemonOnline,
   ONLINE_MS,
   idOf,
+  setProject,
+  newProject,
+  subscribeProject,
+  requestRebuild,
+  projectSubscriptions,
 } from "./protocol.js";
 
 // made-up urls: never real documents
@@ -47,10 +52,10 @@ describe("the text", () => {
 describe("links", () => {
   it("keeps a server and a check, and refuses what isn't a url", () => {
     const d = {};
-    expect(linksOf(d)).toEqual({ server: null, check: null });
+    expect(linksOf(d)).toEqual({ server: null, check: null, project: null });
     setServer(d, SERVER + "#heads");
     setCheck(d, CHECK);
-    expect(linksOf(d)).toEqual({ server: SERVER, check: CHECK });
+    expect(linksOf(d)).toEqual({ server: SERVER, check: CHECK, project: null });
     expect(() => setServer(d, "nope")).toThrow();
     setServer(d, null);
     expect(linksOf(d).server).toBe(null);
@@ -132,7 +137,7 @@ describe("the inbox", () => {
     expect(subscribe(s, { file: FILE, check: CHECK, now: 1 })).toBe(true);
     expect(subscribe(s, { file: FILE + "#x", check: CHECK, now: 2 })).toBe(false);
     expect(Object.keys(s.files)).toEqual([idOf(FILE)]);
-    expect(subscriptions(s)).toEqual([{ id: idOf(FILE), file: FILE, check: CHECK, at: 1, by: null }]);
+    expect(subscriptions(s)).toEqual([{ id: idOf(FILE), file: FILE, check: CHECK, project: null, at: 1, by: null }]);
     unsubscribe(s, FILE);
     expect(subscriptions(s)).toEqual([]);
   });
@@ -144,5 +149,31 @@ describe("the inbox", () => {
     expect(daemonOnline({ daemon: { heartbeat: 1000 } }, 1000 + ONLINE_MS - 1)).toBe(true);
     expect(daemonOnline({ daemon: { heartbeat: 1000 } }, 1000 + ONLINE_MS)).toBe(false);
     expect(daemonOnline({ daemon: { heartbeat: 0 } }, 1)).toBe(false);
+  });
+});
+
+describe("projects", () => {
+  const FOLDER = "automerge:5FakeFakeFakeFakeFakeFakeFak4";
+  it("a file can say which project's folder it is in", () => {
+    const d = {};
+    setProject(d, FOLDER);
+    expect(linksOf(d).project).toBe(FOLDER);
+    expect(() => setProject(d, "nope")).toThrow();
+  });
+  it("a file's inbox entry carries its project, and changing it is a change", () => {
+    const s = newServer({ title: "t", daemon: {} });
+    subscribe(s, { file: FILE, check: CHECK, now: 1 });
+    expect(subscribe(s, { file: FILE, check: CHECK, project: FOLDER, now: 2 })).toBe(true);
+    expect(subscriptions(s)[0].project).toBe(FOLDER);
+    expect(subscribe(s, { file: FILE, check: CHECK, project: FOLDER, now: 3 })).toBe(false);
+  });
+  it("a project is asked for once, and asked to build again by a timestamp", () => {
+    const s = newServer({ title: "t", daemon: {} });
+    const p = newProject(FOLDER);
+    expect(p).toMatchObject({ folder: FOLDER, status: "waiting", "@patchwork": { type: "lean-project" } });
+    expect(subscribeProject(s, { folder: FOLDER, check: CHECK, now: 1 })).toBe(true);
+    expect(subscribeProject(s, { folder: FOLDER + "#h", check: CHECK, now: 2 })).toBe(false);
+    requestRebuild(s, FOLDER, 9);
+    expect(projectSubscriptions(s)).toEqual([{ id: idOf(FOLDER), folder: FOLDER, check: CHECK, at: 1, rebuild: 9, by: null }]);
   });
 });
