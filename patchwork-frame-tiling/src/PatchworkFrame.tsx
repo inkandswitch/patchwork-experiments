@@ -1260,7 +1260,7 @@ const TilePanel = ({
     <button
       type="button"
       className="tile-panel__tool-label"
-      title="View as…"
+      title={`${offDefaultTool.name ?? offDefaultTool.id} — View as…`}
       data-tool-menu-toggle
       onClick={toggleToolMenu}
     >
