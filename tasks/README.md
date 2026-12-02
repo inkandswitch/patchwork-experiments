@@ -593,7 +593,7 @@ processes and say what they saw, one line per check or measurement:
   (`many`), with the task waiting for the server (`ack`), and from a host stopped the moment
   the asker reads succeeded (`term`). `probes/write-path/browser.mjs` (after `pnpm build`, in
   the chrome slot) measures `out`, `in` and `ack` for a browser's run worker.
-- `probes/browser-run.mjs` (after `pnpm build`, in the chrome slot): the built package on a
+- `probes/browser-run.mjs` (after `pnpm build`; one browser probe at a time): the built package on a
   stand-in page in a throwaway Chrome profile, with no sync server but for checks 24, 22, 26
   to 30, 41 and 42, 40 checks. The page mounts
   what a frame does: the components the package tags `background`, found by tag in its plugin
@@ -656,7 +656,7 @@ processes and say what they saw, one line per check or measurement:
   the network only, a page cut off by DevTools' network emulation has what a task wrote reach
   the sync server once it is mended, the task run once (37), and a page of another context, given
   the account, hears this browser's pool serving through the server alone (38).
-- `probes/real-run.mjs <automerge:package url>` (in the chrome slot): a published copy of the
+- `probes/real-run.mjs <automerge:package url>` (one browser probe at a time): a published copy of the
   package (a staging package will do) in the real Patchwork, https://patchwork.inkandswitch.com/,
   in a throwaway profile, 19 checks, the last two that neither the page nor the task system's
   workers logged an error of the task system's. It installs the package through the profile's
@@ -685,10 +685,9 @@ Not shown yet, of Offline and partition:
 - The pipe on the deployed site, whose Repo is keyhive's, with no network, by a probe of this
   package. `real-run.mjs` checks it there with the network only.
 - A partition healed through a real sync server. Every "When a partition heals" row is shown by
-  unit tests that merge the documents by hand (`task-client.test.ts`, `offline-check.test.ts`,
-  and `pool.test.ts` for a run finished while cut
-  off). One probe cuts one browser page off and lets it back (`browser-run.mjs --lifetimes`, check
+  unit tests that merge the documents by hand (`task-client.test.ts`, and `pool.test.ts` for a run
+  finished while cut off). One probe cuts one browser page off and lets it back (`browser-run.mjs --lifetimes`, check
   37); none does so to a Node host, or to two devices that each wrote while apart.
-- A cold start whose storage is slow. `own-load.test.ts` shows own waited for while this browser's
+- A cold start whose storage is slow. `task-client.test.ts` shows own waited for while this browser's
   storage reads it, on both Repo kinds, with a storage adapter of the test's own; no probe times a
   real IndexedDB.

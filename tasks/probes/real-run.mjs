@@ -18,7 +18,7 @@
 // where it loaded from and when it ended); and its sync server, by which
 // what a run worker writes reaches the page.
 //
-//   (in tasks/) /Users/pvh/dev/pwx-one/tools/slot.sh chrome -- \
+//   (in tasks/)
 //     node probes/real-run.mjs <automerge:package url> [--wait 180] [--shell https://…/] [--debug]
 //
 // Nothing here is written anywhere a person would see: the account, its

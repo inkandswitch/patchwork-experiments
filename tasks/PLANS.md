@@ -8,9 +8,14 @@ known, so it can be picked up without finding it out again.
 A task that does nothing, asked by a Node process of a Node host on the same Mac through the sync
 server (about 75 ms a round trip), takes about 650 ms from asking to the asker having the result:
 median 653–655 ms, worst 726–765 ms (`probes/node-run.mjs --only 1` with its loop at 30 asks, two
-runs, 2026-11-27). The browser pool on its stand-in page, asked from that page, takes 11.5–11.6 ms
-(worst 17.0–18.3 ms; check 1 with its loop at 40 asks, with and without the network,
-2026-11-27). Throughput, many quick tasks at once, has not been measured with the pool.
+runs, 2026-11-27). The browser pool on its stand-in page, asked from that page, took 11.5–11.6 ms
+(worst 17.0–18.3 ms; check 1 with its loop at 40 asks, 2026-11-27) while its workers kept documents
+in a database they shared with the page. Since every worker reaches documents only through the
+pipe to its page's Repo, the same check reads about 210 ms (median 207.7 ms, worst 211.4 ms, ten
+asks, `--no-network`, 2026-12-01; 217–225 ms when the pipe went in): a listing, a claim and an
+ending each cross the pipe as a round of the Repo's sync, which it holds back by its own throttle.
+That has not been traced step by step. Throughput, many quick tasks at once, is measured by
+simulation only (`probes/burst-sim`).
 
 ### Where the time goes
 
@@ -158,11 +163,6 @@ that one machine serves.
     own freezing would not. Waits on the lead's call.
   - *Not shown on the deployed site* (keyhive's Repo) with no network by a probe: only on a
     stand-in page and in unit tests.
-  - *A Node host has none.* Its threads' Repos have directories of their own and reach the asker
-    by the sync server. A MessageChannel between the host's Repo and each thread would carry it
-    directly; without one, a run's code on a host with no network cannot open a document the host
-    has and its thread does not, so a solver host restarted offline with a waiting run does not
-    run it until the network returns, which the no-network law does not allow.
 - **A new worker for every run.** A worker is reused after a run that ended by itself, so code one
   task leaves running shares a thread with the next. Confining task code (an opaque-origin worker in
   a browser) requires fresh workers, and so does treating tasks as strangers to each other. This

@@ -34,7 +34,8 @@
 // needs no sync server, on a document its run worker makes.
 //
 //   (in tasks/, after `pnpm build`)
-//   /Users/pvh/dev/pwx-one/tools/slot.sh chrome -- node probes/browser-run.mjs [--show] [--no-network] [--lifetimes]
+//   node probes/browser-run.mjs [--show] [--no-network] [--lifetimes]
+//   (one browser probe at a time on a machine: each starts a Chrome of its own)
 //
 // --lifetimes runs checks 31 to 38 as well (linkLifetimes and linkHeals say
 // what each shows), about ten minutes more; 37 and 38 need the sync server
