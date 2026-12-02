@@ -5,12 +5,15 @@
 // the realm gives, at the heads the snapshot names; a plugin whose load fails
 // fails alone; two mirrors do not share what they hold; and the sending side
 // sends the snapshot now, once per change, and for a registry type made
-// later, and nothing when only a load happened. Every url is made up here.
+// later, and nothing when only a load happened. Then every sequence of three
+// snapshots over three plugins; what work already running sees when a package
+// updates; and `Latest`, which both executors keep their registry in. Every
+// url is made up here.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { encodeHeads, generateAutomergeUrl, parseAutomergeUrl, stringifyAutomergeUrl } from '@automerge/automerge-repo/slim';
 import { PluginRegistry } from '@inkandswitch/patchwork-plugins';
-import { followRegistries, mirror, snapshotOf, type Description, type Snapshot } from './registry-snapshot';
+import { followRegistries, Latest, mirror, snapshotOf, type Description, type Snapshot } from './registry-snapshot';
 
 /** A made-up package, and its url at heads number `n`. */
 const aPackage = () => {
@@ -181,5 +184,146 @@ describe('the sending side', () => {
     await Promise.resolve();
     vi.advanceTimersByTime(5_000);
     expect(sent.at(-1)).toContain('patchwork:library a');
+  });
+
+  it('with the look it has unless told: new registry types and later additions from HTTP packages reach the worker', async () => {
+    vi.useFakeTimers();
+    const pkg = aPackage();
+    const page = realm();
+    const sent: string[][] = [];
+    const stop = followRegistries(page, (snapshot) => sent.push(snapshot.map((p) => `${p.type} ${p.id}`)));
+    expect(sent).toEqual([[]]);
+    page.getRegistry('later:kind').register({ id: 'x', type: 'later:kind', name: 'X' } as any, pkg(1));
+    page.getRegistry('web:kind').register({ id: 'w', type: 'web:kind', name: 'W' } as any, 'https://example.invalid/pkg/');
+    vi.advanceTimersByTime(250);
+    expect(sent).toEqual([[], ['later:kind x', 'web:kind w']]);
+    page.getRegistry('web:kind').register({ id: 'w2', type: 'web:kind', name: 'W2' } as any, 'https://example.invalid/pkg/');
+    await Promise.resolve();
+    expect(sent.at(-1)).toEqual(['later:kind x', 'web:kind w', 'web:kind w2']);
+    stop();
+  });
+});
+
+describe('a mirror, after any sequence of snapshots', () => {
+  const pkgA = aPackage();
+  const pkgB = aPackage();
+  // Three plugins: two in one package, and one of another package with the first one's id in another type, which a page's registries allow.
+  const slots = [
+    (v: number) => plugin('patchwork:library', 'shared', pkgA(v), { name: `lib v${v}` }),
+    (v: number) => plugin('patchwork:library', 'other', pkgA(v), { name: `other v${v}` }),
+    (v: number) => plugin('agent:tool', 'shared', pkgB(v), { name: `tool v${v}` }),
+  ];
+  // Each plugin absent (0), at its package's first heads (1), or at its second (2).
+  const snapshots: Snapshot[] = [];
+  for (let n = 0; n < 27; n++) {
+    const states = [n % 3, Math.floor(n / 3) % 3, Math.floor(n / 9)];
+    snapshots.push(states.flatMap((v, i) => (v === 0 ? [] : [slots[i](v)])));
+  }
+  const load = async (importUrl: string, type: string, id: string) => ({ importUrl, type, id });
+  /** What a realm's registries hold, and what a snapshot names, as `<type> <id> <importUrl> <name>`, sorted. */
+  const held = (registries: Map<string, PluginRegistry<any>>) =>
+    [...registries].flatMap(([type, registry]) => registry.all().map((p) => `${type} ${p.id} ${p.importUrl} ${p.name}`)).sort();
+  const named = (snapshot: Snapshot) => snapshot.map((p) => `${p.type} ${p.id} ${p.importUrl} ${p.name}`).sort();
+
+  it('holds exactly the latest snapshot at every step, 27³ sequences each ending in a repeat, and loads what it names', async () => {
+    let steps = 0;
+    let loads = 0;
+    const wrong: string[] = [];
+    for (const a of snapshots) {
+      for (const b of snapshots) {
+        for (const c of snapshots) {
+          const here = realm();
+          const agree = mirror(here.getRegistry, load);
+          for (const snapshot of [a, b, c, c]) {
+            // each crosses as a structured clone would, and is handed whole
+            agree(structuredClone(snapshot));
+            steps++;
+            if (JSON.stringify(held(here.getAllRegistries())) !== JSON.stringify(named(snapshot))) {
+              wrong.push(`${JSON.stringify([a, b, c].map(named))}: ${JSON.stringify(held(here.getAllRegistries()))}`);
+            }
+          }
+          for (const p of c) {
+            const loaded = await here.getRegistry(p.type).load(p.id);
+            loads++;
+            if (loaded?.module?.importUrl !== p.importUrl || loaded?.module?.type !== p.type) {
+              wrong.push(`load ${p.type} ${p.id}: ${JSON.stringify(loaded?.module)}`);
+            }
+          }
+        }
+      }
+    }
+    expect(wrong.slice(0, 3)).toEqual([]);
+    expect(steps).toBe(27 ** 3 * 4);
+    expect(loads).toBeGreaterThan(27 ** 3);
+  });
+});
+
+describe('work already running when a package updates', () => {
+  it('keeps a module it has; a load in flight resolves to nothing; loadWhenReady gives the new version', async () => {
+    const pkg = aPackage();
+    const here = realm();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const agree = mirror(here.getRegistry, async (importUrl) => {
+      if (importUrl === pkg(1)) {
+        await gate;
+      }
+      return { version: importUrl === pkg(1) ? 1 : 2 };
+    });
+    const v1: Snapshot = [plugin('patchwork:library', 'lib', pkg(1))];
+    const v2: Snapshot = [plugin('patchwork:library', 'lib', pkg(2))];
+    agree(v1);
+    const registry = here.getRegistry('patchwork:library');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    // In flight when the update arrives: core's registry drops a load whose plugin was registered again meanwhile,
+    const inFlight = registry.load('lib');
+    agree(v2);
+    release();
+    expect(await inFlight).toBeUndefined();
+    // so code written `const { module } = await load(id)` throws there
+    await expect(
+      (async () => {
+        const { module } = (await inFlight) as any;
+        return module;
+      })(),
+    ).rejects.toThrow(TypeError);
+
+    // a module already in hand stays what it was
+    const there = realm();
+    const agreeThere = mirror(there.getRegistry, async (importUrl) => ({ version: importUrl === pkg(1) ? 1 : 2 }));
+    agreeThere(v1);
+    const { module: inHand } = (await there.getRegistry('patchwork:library').load('lib'))!;
+    agreeThere(v2);
+    expect(inHand).toEqual({ version: 1 });
+    expect((await there.getRegistry('patchwork:library').loadWhenReady('lib')).module).toEqual({ version: 2 });
+  });
+});
+
+describe('Latest', () => {
+  it('tells a follower only what is set after it follows, and nothing after it stops', () => {
+    const latest = new Latest<number>(0);
+    latest.set(1);
+    const a: number[] = [];
+    const stopA = latest.follow((v) => a.push(v));
+    expect(latest.value).toBe(1);
+    latest.set(2);
+    stopA();
+    latest.set(3);
+    expect(a).toEqual([2]);
+    expect(latest.value).toBe(3);
+  });
+
+  it('a follower that stops while it is told does not keep the others from being told', () => {
+    const latest = new Latest<string>('');
+    const said: string[] = [];
+    const stop = latest.follow((v) => {
+      said.push(`a ${v}`);
+      stop();
+    });
+    latest.follow((v) => said.push(`b ${v}`));
+    latest.set('x');
+    latest.set('y');
+    expect(said).toEqual(['a x', 'b x', 'b y']);
   });
 });

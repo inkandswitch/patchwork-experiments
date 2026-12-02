@@ -4,7 +4,11 @@
 // has a private field, as the real Repo's methods have.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FromRunWorker, ToRunWorker } from './run-worker';
+import { encodeHeads, generateAutomergeUrl, parseAutomergeUrl, stringifyAutomergeUrl } from '@automerge/automerge-repo/slim';
+import { PluginRegistry } from '@inkandswitch/patchwork-plugins';
+import * as client from './client.js';
+import { mirror } from './registry-snapshot';
+import type { FromRunWorker, PluginsHere, ToRunWorker } from './run-worker';
 import type { Job } from './pool';
 
 /** What happened, in order: the worker's messages by type, and its Repo's saves. */
@@ -15,6 +19,8 @@ let repoFails: boolean;
 let theRepo: FakeRepo;
 /** Each document the Repo was given the bytes of, as events says in order. */
 let imported: { docId: string; bytes: Uint8Array }[];
+/** Makes the worker's plugin registry, where a test gives one; with none, the worker has no registry and goes on without. */
+let registryHere: ((own: { type: string; id: string }[]) => (plugins: PluginsHere) => void) | null = null;
 
 class FakeHandle {
   #n = 1;
@@ -86,6 +92,12 @@ vi.mock('./webworker-lib', () => ({
     }
     theRepo = new FakeRepo();
     return theRepo;
+  },
+  pluginMirror: async (own: { type: string; id: string }[]) => {
+    if (!registryHere) {
+      throw new Error('no registry here');
+    }
+    return registryHere(own);
   },
   importModule: async (url: string) => {
     if (!(url in modules)) {
@@ -647,5 +659,57 @@ describe("the code's Repo", () => {
       inside: 'Document is unavailable',
       findsByInside: 1,
     });
+  });
+});
+
+describe("a run worker's own library", () => {
+  afterEach(() => {
+    registryHere = null;
+  });
+
+  it('is registered and agreed before any task code is imported, and is what task code gets with nothing installed; an installed one replaces it and the pool’s own comes back once that is removed', async () => {
+    // The realm's registry module is a registry of the test's own, made to agree by the real `mirror`.
+    const registries = new Map<string, PluginRegistry<any>>();
+    const getRegistry = (type: string) => registries.get(type) ?? registries.set(type, new PluginRegistry()).get(type)!;
+    let ownGiven: { type: string; id: string }[] = [];
+    registryHere = (own) => {
+      ownGiven = own;
+      const agree = mirror(getRegistry, async (importUrl) => ({ from: importUrl }), own);
+      return ({ snapshot }) => {
+        events.push(`agreed ${snapshot.length}`);
+        agree(snapshot);
+      };
+    };
+    // Task code that asks the realm's registry for the client, as task code does; reading it from `modules` is its import.
+    const asks = {
+      default: async () => {
+        events.push('ran');
+        const plugin = await getRegistry('patchwork:library').loadWhenReady('tasks-next');
+        return plugin.module === client ? 'own' : plugin.module.from;
+      },
+    };
+    Object.defineProperty(modules, 'asks', { enumerable: true, get: () => (events.push('imported'), asks) });
+    const installed = stringifyAutomergeUrl({ documentId: parseAutomergeUrl(generateAutomergeUrl()).documentId, heads: encodeHeads(['c'.repeat(64)]) });
+    const described = { type: 'patchwork:library', id: 'tasks-next', name: 'Tasks client', importUrl: installed };
+    const tell = start();
+    /** How the `n`th job ended. */
+    const ended = async (n: number) => {
+      await vi.waitFor(() => expect(endings()).toHaveLength(n));
+      return endings().at(-1);
+    };
+
+    tell(settings);
+    tell({ type: 'job', job: job('asks'), task: null });
+    expect(await ended(1)).toEqual({ type: 'done', result: 'own' });
+    expect([...new Set(events)]).toEqual(['agreed 0', 'imported', 'ran', 'done']);
+    expect(ownGiven.map(({ type, id }) => `${type} ${id}`)).toEqual(['patchwork:library tasks-next']);
+
+    tell({ type: 'plugins', plugins: { snapshot: [described] } });
+    tell({ type: 'job', job: job('asks'), task: null });
+    expect(await ended(2)).toEqual({ type: 'done', result: installed });
+
+    tell({ type: 'plugins', plugins: { snapshot: [] } });
+    tell({ type: 'job', job: job('asks'), task: null });
+    expect(await ended(3)).toEqual({ type: 'done', result: 'own' });
   });
 });
