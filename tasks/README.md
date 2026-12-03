@@ -312,7 +312,8 @@ and stops by itself when its page goes. The page holds a shared Web Lock named f
 which the tab that runs the pool reads (and looks for again every lapse, since a closed tab says
 nothing), so it works from any tab, writes nothing to any document, and leaves the person's
 other browsers alone. This is for work that the people who have one document open want done
-together: the document keeps a queue's url, each page asks that queue
+together: the document keeps a queue's url (`makeQueue(repo, title)` makes one, which nothing
+serves or names until someone does), each page asks that queue
 (`doWork(repo, request, { queue })`, with `watchWork` and `stopWork` given the same option) and
 lends while it is shown, once its person has said yes. Whichever pool has a free slot takes the
 next piece, so nothing is divided among people ahead of time, and a key that is the same for

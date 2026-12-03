@@ -27,6 +27,7 @@ import {
   joinQueue,
   leaveQueue,
   lend,
+  makeQueue,
   LEND_LOCK,
   NOT_WAITED_FOR,
   findWhenThere,
@@ -2117,6 +2118,18 @@ describe('doWork', () => {
     await until(() => false, 1);
     expect(await lentNow()).toEqual([]);
     expect(() => lend('https://example.invalid/queue')).toThrow(/not a queue's automerge: url/);
+  });
+
+  it('makeQueue: a queue of the given title that nothing serves and nothing names, which work can be asked of', async () => {
+    const { repo } = page('an own queue');
+    const storage = await repo.find<any>(storageUrlOf(g.accountDocHandle.doc()) as AutomergeUrl);
+    const before = JSON.stringify(storage.doc());
+    const url = await makeQueue(repo, 'Work on a sheet');
+    const queue = await repo.find<any>(url as AutomergeUrl);
+    expect(queue.doc()).toEqual({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title: 'Work on a sheet', jobs: {} });
+    expect(JSON.stringify(storage.doc())).toBe(before);
+    const asked = await ask(repo, url, { importUrl: 'data:text/javascript,export default () => 1', key: 'one' });
+    expect(queue.doc()!.jobs.one.taskUrl).toBe(asked.taskUrl);
   });
 
   const REFUSED: [Setup, string][] = [

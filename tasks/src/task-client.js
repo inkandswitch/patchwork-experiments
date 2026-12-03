@@ -868,13 +868,18 @@ function findHere(repo, url) {
 const LOAD_MS = 30_000;
 
 /**
- * A new queue of one's own in `repo`, saved there before anything names it,
- * unless this Repo's storage has not answered within LOAD_MS: it is named
- * then all the same.
+ * A new queue in `repo`, titled `title`, saved there before its url is
+ * given, unless this Repo's storage has not answered within LOAD_MS: it is
+ * given then all the same. Nothing serves it and nothing names it: that is
+ * for whoever made it. This is how a tool makes a queue for work that
+ * several people share (see `lend`), whose url it keeps in a document of
+ * its own.
  * @param {any} repo
+ * @param {string} title
+ * @returns {Promise<string>} the queue's url
  */
-async function newOwnQueue(repo) {
-  const queue = repo.create({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title: OWN_QUEUE_TITLE, jobs: {} });
+export async function makeQueue(repo, title) {
+  const queue = repo.create({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title, jobs: {} });
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
   await Promise.race([
@@ -884,7 +889,7 @@ async function newOwnQueue(repo) {
     new Promise((resolve) => (timer = setTimeout(resolve, LOAD_MS))),
   ]);
   clearTimeout(timer);
-  return queue;
+  return queue.url;
 }
 
 /**
@@ -938,13 +943,13 @@ export async function ownQueue(repo, element) {
  */
 async function ownIn(repo, storage) {
   if (!ownQueueOf(storage.doc())) {
-    const queue = await newOwnQueue(repo);
+    const queue = await makeQueue(repo, OWN_QUEUE_TITLE);
     storage.change((/** @type {TasksStorage} */ doc) => {
       if (ownQueueOf(doc)) {
         return; // named while the queue was being saved
       }
-      doc.own = queue.url;
-      setServed(doc, queue.url, true);
+      doc.own = queue;
+      setServed(doc, queue, true);
     });
   }
   const own = /** @type {string} */ (ownQueueOf(storage.doc()));
