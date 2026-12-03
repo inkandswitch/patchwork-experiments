@@ -1215,6 +1215,22 @@ try {
     );
   }
 
+  // 52. lending: a page that does not hold the pool lends this browser to a queue no account lists
+  {
+    const spare = await E.js("probe.spareQueue()");
+    const before = await E.js(`probe.workOn(${J(spare)}, ${J(NOOP)}, 4000)`);
+    await E.js(`probe.lend(${J(spare)})`);
+    const during = await E.js(`probe.workOn(${J(spare)}, ${J(NOOP)}, 15000)`);
+    await E.js("probe.unlend()");
+    await sleep(1000);
+    const after = await E.js(`probe.workOn(${J(spare)}, ${J(NOOP)}, 4000)`);
+    check(
+      "52 a queue no account lists is served only while a page lends this browser to it: work asked of it waits, runs once a tab that does not hold the pool lends, and waits again once that tab stops",
+      before.waited && !("result" in before) && "result" in during && after.waited && !("result" in after),
+      `before lending ${J(before.states)}; while lent ${"result" in during ? "ran" : J(during)} ${J(during.states)}; after ${J(after.states)}`,
+    );
+  }
+
   // 11. the queue browser: the pools heard (this browser's marked), each task's runs, and a Stop that stops
   {
     const key = await E.js(`probe.ask(${J(SLEEP)}, { ms: 20000, value: 'eleven' })`);

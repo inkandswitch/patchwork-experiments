@@ -18,7 +18,9 @@ export function poolWords(pool: PoolHostStatus): { short: string; long: string }
       }
       return {
         short: pool.busy > 0 ? `${pool.busy} running here` : 'served here',
-        long: `This tab runs this browser's pool (${pool.name ?? 'starting'}): ${pool.busy} of ${pool.slots} slots busy.`,
+        long:
+          `This tab runs this browser's pool (${pool.name ?? 'starting'}): ${pool.busy} of ${pool.slots} slots busy.` +
+          (pool.lent ? ` It is lent to ${pool.lent === 1 ? 'a queue' : `${pool.lent} queues`} by ${pool.lent === 1 ? 'a page' : 'pages'} open in this browser, for as long as ${pool.lent === 1 ? 'it stays' : 'they stay'} open.` : ''),
       };
     case 'waiting':
       return {

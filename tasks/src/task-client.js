@@ -447,6 +447,9 @@ export function watch(repo, queueUrl, key, onChange, options = {}) {
 /** What waiting for a task (`doWork`, `run`) rejects with when it was stopped. */
 export const CANCELLED = 'The task was cancelled';
 
+/** What waiting for a task rejects with when the waiting was given up (`until`) and the task goes on. */
+export const NOT_WAITED_FOR = 'The task is no longer waited for; it goes on';
+
 /**
  * Asks for a task and waits for it: resolves to its result when it succeeds,
  * rejects when it fails or is cancelled. `onProgress` hears every change on
@@ -456,15 +459,21 @@ export const CANCELLED = 'The task was cancelled';
  * @param {Ask} request
  * @param {(view: TaskView) => void} [onProgress]
  * @param {AbortSignal} [signal]  aborting it stops the task (`cancel`), and this then rejects; aborted already, nothing is asked
+ * @param {AbortSignal} [until]  aborting it stops the waiting and nothing else: this rejects with NOT_WAITED_FOR, `onProgress` hears no more, and the task goes on, to be followed again under its key (`watch`). Nobody then lists it again if its entry is lost (see `watch`'s `keep`).
  * @returns {Promise<unknown>}
  */
-export async function run(repo, queueUrl, request, onProgress, signal) {
+export async function run(repo, queueUrl, request, onProgress, signal, until) {
   if (signal?.aborted) {
     throw new Error(CANCELLED);
   }
   const { key, taskUrl } = await ask(repo, queueUrl, request);
   return new Promise((resolve, reject) => {
     const stopIt = () => void cancel(repo, queueUrl, key).catch(() => {});
+    const leave = () => {
+      signal?.removeEventListener('abort', stopIt);
+      stop();
+      reject(new Error(NOT_WAITED_FOR));
+    };
     const stop = watch(
       repo,
       queueUrl,
@@ -475,6 +484,7 @@ export async function run(repo, queueUrl, request, onProgress, signal) {
           return;
         }
         signal?.removeEventListener('abort', stopIt);
+        until?.removeEventListener('abort', leave);
         stop();
         if (view.state === 'succeeded') {
           resolve(view.result);
@@ -492,6 +502,11 @@ export async function run(repo, queueUrl, request, onProgress, signal) {
       stopIt();
     } else {
       signal?.addEventListener('abort', stopIt, { once: true });
+    }
+    if (until?.aborted) {
+      leave();
+    } else {
+      until?.addEventListener('abort', leave, { once: true });
     }
   });
 }
@@ -1118,10 +1133,118 @@ export function poolHere() {
   return !!hosts && typeof hosts === 'object' && Object.keys(hosts).length > 0;
 }
 
+// Serving a queue that is not one's own
+//
+// A queue is a document, and whoever serves it runs the code its tasks
+// name. So serving someone's queue is a person's choice, and there are two
+// ways to make it. To join it (`joinQueue`) is to serve it from every browser
+// of theirs, from now on: it is written in their account, and `leaveQueue`
+// takes it out. To
+// `lend` is to serve it from this browser, for as long as a page here says
+// so: nothing is written anywhere, and when the page goes the lending ends.
+// A tool that shares work among the people who have a document open (each
+// computing some of a model's scenarios, say) keeps a queue's url in that
+// document, asks that queue (`doWork` with `queue`), and lends while it is
+// shown, having asked its person first: lending runs, in their browser,
+// whatever code those who can write the queue put there.
+
+/**
+ * Serves `queueUrl` from every browser of this person's, from now on: writes
+ * it into their task storage (`tasksStorage`, which is asked for from
+ * `element` if the account has none yet), as the queue browser's Join does.
+ * Rejects, having written nothing, as `tasksStorage` does, or for a url that
+ * is no queue's.
+ * @param {any} repo  the Repo the page's account is in
+ * @param {string} queueUrl
+ * @param {any} [element]
+ * @returns {Promise<void>}
+ */
+export async function joinQueue(repo, queueUrl, element) {
+  const storage = await tasksStorage(repo, element);
+  storage.change((/** @type {TasksStorage} */ doc) => {
+    if (!servedOf(doc)[queueUrl]) {
+      setServed(doc, queueUrl, true);
+    }
+  });
+}
+
+/**
+ * Stops serving `queueUrl` from this person's browsers: takes it out of
+ * their task storage, as the queue browser's Leave does. What is running
+ * goes on to its end.
+ * @param {any} repo  the Repo the page's account is in
+ * @param {string} queueUrl
+ * @param {any} [element]
+ * @returns {Promise<void>}
+ */
+export async function leaveQueue(repo, queueUrl, element) {
+  const storage = await tasksStorage(repo, element);
+  storage.change((/** @type {TasksStorage} */ doc) => setServed(doc, queueUrl, null));
+}
+
+/** The shared Web Lock a page holds while it lends this browser to a queue, with the queue's url after it. */
+export const LEND_LOCK = 'patchwork-tasks-lend:';
+
+/** Where this origin's pages say that what they lend has changed, so that the page running the pool looks. */
+export const LEND_CHANNEL = 'patchwork-tasks-lend';
+
+/**
+ * Lends this browser's pool to `queueUrl` until the function it returns is
+ * called, or this page goes: the pool serves that queue beside those the
+ * person's account lists, in whichever tab runs it. The page says so by
+ * holding a shared Web Lock named for the queue, which goes when the page
+ * does, with nothing to undo; several pages may lend to one queue, and it is
+ * served while any does. It also puts the page in the browser's pool
+ * (`joinPool`). Nothing is written to any document.
+ *
+ * Call it only once the person has agreed: see the comment above. Where
+ * there are no Web Locks (or no page), nothing is lent, and the function
+ * returned does nothing; `poolHere` says whether a pool can run here at all.
+ * Throws for a url that is no queue's.
+ * @param {string} queueUrl
+ * @returns {() => void}  how to stop lending
+ */
+export function lend(queueUrl) {
+  if (!isQueueKey(queueUrl)) {
+    throw new Error(`${String(queueUrl)} is not a queue's automerge: url`);
+  }
+  const locks = /** @type {any} */ (globalThis).navigator?.locks;
+  if (!locks || typeof BroadcastChannel !== 'function') {
+    return () => {};
+  }
+  const channel = new BroadcastChannel(LEND_CHANNEL);
+  const changed = () => {
+    try {
+      channel.postMessage({ queue: queueUrl });
+    } catch {
+      // nobody to tell: whoever runs the pool looks again within a lapse
+    }
+  };
+  /** @type {() => void} */ let release = () => {};
+  const held = new Promise((resolve) => (release = () => resolve(undefined)));
+  locks
+    .request(`${LEND_LOCK}${queueUrl}`, { mode: 'shared' }, () => {
+      changed();
+      return held;
+    })
+    .then(changed, () => {})
+    .finally(() => channel.close());
+  joinPool();
+  let stopped = false;
+  return () => {
+    if (!stopped) {
+      stopped = true;
+      release();
+    }
+  };
+}
+
 /**
  * Has work done, as the comment above says: asks the queue `ownQueue` gives
  * (as `run`), making it if there is none, then puts the page in its
- * browser's pool (`joinPool`), and waits for the task. Its key and needs are
+ * browser's pool (`joinPool`), and waits for the task. With `queue`, that
+ * queue is asked and not the person's own: one that several people serve,
+ * whose url a shared document keeps (see `lend`). Nothing else differs. Its key and needs are
  * checked, and so is where its code is, before anything is written. Code
  * that cannot travel is asked with the need `pool:<this browser's pool id>`
  * (where no pool has started yet, the id is made here, as the pool's host
@@ -1134,13 +1257,14 @@ export function poolHere() {
  * nowhere to keep the list of queues, or that list not found), or that code
  * only this machine can reach cannot be asked where this browser keeps no
  * pool id. `onProgress` hears every change of the task, as `run`'s does.
- * Work that no pool serving the queue can take waits there.
+ * Work that no pool serving the queue can take waits there. Aborting `until`
+ * gives up the waiting and leaves the task going (NOT_WAITED_FOR, as `run`).
  * @param {any} repo  the Repo the page's account is in
  * @param {Ask} request
- * @param {{ onProgress?: (view: TaskView) => void, signal?: AbortSignal }} [options]
+ * @param {{ onProgress?: (view: TaskView) => void, signal?: AbortSignal, until?: AbortSignal, queue?: string }} [options]
  * @returns {Promise<unknown>}
  */
-export async function doWork(repo, request, { onProgress, signal } = {}) {
+export async function doWork(repo, request, { onProgress, signal, until, queue } = {}) {
   if (signal?.aborted) {
     throw new Error(CANCELLED);
   }
@@ -1156,7 +1280,7 @@ export async function doWork(repo, request, { onProgress, signal } = {}) {
   if (stays && !poolIdsKeptHere()) {
     throw noPoolId();
   }
-  const own = await unlessStopped(ownQueue(repo), signal);
+  const own = queue ?? (await unlessStopped(ownQueue(repo), signal));
   let needs = request.needs ?? [];
   let near = request.near ?? browserPoolIdHere() ?? undefined;
   if (stays) {
@@ -1170,7 +1294,7 @@ export async function doWork(repo, request, { onProgress, signal } = {}) {
     near = request.near ?? pool;
   }
   joinPool();
-  return run(repo, own, { ...request, needs, near }, onProgress, signal);
+  return run(repo, own, { ...request, needs, near }, onProgress, signal, until);
 }
 
 /** The scheme of a url, as a person reads it (`http`, `file`), or `this kind of` for one that is not a url. */
@@ -1222,12 +1346,20 @@ function unlessStopped(promise, signal) {
  *
  * The account is the page's (`accountDocHandle`), read when watching starts.
  * Returns how to stop; nothing is left behind once it is called.
+ *
+ * With `queue`, the work under the key on that queue is followed, and not on
+ * the person's own: as `watch` follows it, which says nothing until it has
+ * the queue's document.
  * @param {any} repo  the Repo the page's account is in
  * @param {string} key
  * @param {(view: TaskView) => void} onChange
+ * @param {{ queue?: string }} [options]
  * @returns {() => void}
  */
-export function watchWork(repo, key, onChange) {
+export function watchWork(repo, key, onChange, { queue } = {}) {
+  if (queue) {
+    return watch(repo, queue, key, onChange);
+  }
   let stopped = false;
   const account = /** @type {any} */ (globalThis).accountDocHandle;
   /** @type {string | null} */ let storageUrl = null;
@@ -1383,11 +1515,17 @@ export function watchWork(repo, key, onChange) {
  * own, if this Repo holds its document (see `queuesHere`).
  * True if any task was stopped; false when there is none to stop: no queue
  * of theirs here, nothing under the key, or tasks that had ended already.
+ * With `queue`, the work under the key on that queue is stopped, as `cancel`
+ * stops it.
  * @param {any} repo  the Repo the page's account is in
  * @param {string} key
+ * @param {{ queue?: string }} [options]
  * @returns {Promise<boolean>}
  */
-export async function stopWork(repo, key) {
+export async function stopWork(repo, key, { queue } = {}) {
+  if (queue) {
+    return cancel(repo, queue, key).catch(() => false);
+  }
   const queues = await queuesHere(repo);
   const stopped = await Promise.all(queues.map((url) => cancel(repo, url, key).catch(() => false)));
   return stopped.some(Boolean);

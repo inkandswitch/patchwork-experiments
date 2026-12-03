@@ -88,7 +88,7 @@ import type { AutomergeUrl, Repo } from '@automerge/automerge-repo/slim';
 import { getAllRegistries } from '@inkandswitch/patchwork-plugins';
 import { getAccountDocUrl, getContactUrl, getTaskQueues } from '../helpers';
 import { browserLabels, onLabelsChange } from './pool-labels';
-import { storageUrlOf } from '../task-client.js';
+import { LEND_CHANNEL, LEND_LOCK, storageUrlOf } from '../task-client.js';
 import { pipe } from '../pipe';
 import { BEAT_MS, LAPSE_MS } from '../task-rules.js';
 import { browserPoolId, browserPoolName, forgetPoolLeft, notePoolLeft, poolWasLeft } from './pool-id';
@@ -110,6 +110,17 @@ export const BUILD_CHANNEL = 'patchwork-tasks-build';
 
 /** The shared Web Lock a host holds while it wants the pool, with its build after it. */
 export const WANTS_LOCK = 'patchwork-tasks-wants-';
+
+/** The queues pages of this origin lend this browser to now (`lend` in task-client.js): each holds a shared lock named for one. */
+async function lentQueues(): Promise<ServedQueues> {
+  try {
+    const { held = [] } = await navigator.locks.query();
+    const urls = held.map((lock) => lock.name ?? '').filter((name) => name.startsWith(LEND_LOCK)).map((name) => name.slice(LEND_LOCK.length));
+    return [...new Set(urls)].sort() as ServedQueues;
+  } catch {
+    return [];
+  }
+}
 
 /** Whether a host of a newer build than this one wants the pool now: it holds, or waits for, its WANTS_LOCK. */
 async function newerWants(): Promise<boolean> {
@@ -196,6 +207,8 @@ export interface PoolHostStatus {
    * in task-rules.js). Reloading the page to a newer build is what mends it.
    */
   outdated?: boolean;
+  /** How many queues pages of this browser lend its pool to just now, beside those the account lists (`lend` in task-client.js). */
+  lent?: number;
 }
 
 /** What a page where nothing has started a pool host is. */
@@ -317,7 +330,13 @@ type Drain = 'let go' | 'nothing served' | 'newer build';
 class BrowserPoolHost implements PoolHost {
   private current: PoolHostStatus = NOT_STARTED;
   private readonly listeners = new Set<(status: PoolHostStatus) => void>();
+  /** The queues the pool serves: those the account lists and those pages lend this browser to. */
   private queues: ServedQueues = [];
+  /** The queues the account's task storage lists, once read. */
+  private listed: ServedQueues = [];
+  /** The queues pages of this origin lend this browser to (`lookForLent`). */
+  private lent: ServedQueues = [];
+  private lendLook: ReturnType<typeof setInterval> | undefined;
   /** Whether `queues` has been read from the account (an account that names no storage is read as serving nothing). */
   private known = false;
   private following = false;
@@ -348,6 +367,9 @@ class BrowserPoolHost implements PoolHost {
     // Another host's wants have changed: is one of a newer build among them?
     this.builds.onmessage = () => void this.lookForNewer();
     void this.lookForNewer();
+    // A page has begun or stopped lending this browser to a queue.
+    new BroadcastChannel(LEND_CHANNEL).onmessage = () => void this.lookForLent();
+    void this.lookForLent();
 
     // A page that is frozen without being left (the browser freezes some
     // background tabs to save power) freezes its workers too, the pool's
@@ -484,14 +506,42 @@ class BrowserPoolHost implements PoolHost {
     void load();
   }
 
-  private setQueues(queues: ServedQueues) {
-    if (this.known && JSON.stringify(queues) === JSON.stringify(this.queues)) {
+  /** What the account's task storage lists has been read, or has changed. */
+  private setQueues(listed: ServedQueues) {
+    const first = !this.known;
+    this.known = true;
+    this.listed = listed;
+    this.serveAll(first);
+  }
+
+  /** Serves what the account lists and what pages lend to, if that is not what is served already. */
+  private serveAll(anyway = false) {
+    const queues = [...new Set([...this.listed, ...this.lent])] as ServedQueues;
+    if (!anyway && JSON.stringify(queues) === JSON.stringify(this.queues)) {
       return;
     }
-    this.known = true;
     this.queues = queues;
     this.tell({ type: 'serve', queues });
     this.decide();
+  }
+
+  /**
+   * Reads which queues pages of this origin lend this browser to, and serves
+   * them beside the account's. A page says when its lending changes; one
+   * that is closed says nothing, its lock just goes, so while anything is
+   * lent this looks again every lapse.
+   */
+  private async lookForLent() {
+    const lent = await lentQueues();
+    if (JSON.stringify(lent) === JSON.stringify(this.lent)) {
+      return;
+    }
+    this.lent = lent;
+    clearInterval(this.lendLook);
+    this.lendLook = lent.length > 0 ? setInterval(() => void this.lookForLent(), LAPSE_MS) : undefined;
+    if (this.known) {
+      this.serveAll();
+    }
   }
 
   private tell(message: ToPoolWorker) {
@@ -609,6 +659,7 @@ class BrowserPoolHost implements PoolHost {
       state: this.state(),
       busy: this.held ? this.busy : 0,
       outdated: this.held && this.outdated ? true : undefined,
+      lent: this.lent.length > 0 ? this.lent.length : undefined,
       problem: this.failure?.problem,
       retryAt: this.failure?.retryAt,
     });

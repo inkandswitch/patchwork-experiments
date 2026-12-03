@@ -93,6 +93,10 @@ Use three functions. Each takes the page's Repo, `window.repo`:
   `running`, `stalled`, `stopping`, `succeeded`, `failed`, `cancelled`.
 - `tasks.stopWork(repo, key)` stops the work under a key.
 
+`doWork` also takes `until`, an AbortSignal that stops the waiting and leaves
+the task going (it rejects with "The task is no longer waited for; it goes
+on"); `signal` stops the task itself.
+
 `importUrl` says where the task's code is: a `data:` URL (above), or, for a
 file in your own package, `tasks.inSamePackage(import.meta.url, "task.js")`. The
 path is relative to the package root, not to the module calling it. It names the
@@ -230,10 +234,37 @@ under the key runs the work again.
 - A label the person gave one of their machines, for what only they know about
   it (`["gpu"]`, `["near-the-database"]`): in the queue browser under "This
   browser has", or `--has` on a Node machine.
-- To ask a queue other than the person's own, call
-  `tasks.run(repo, queueUrl, { importUrl, input, key, needs }, onProgress, signal)`,
-  which takes the same request plus the queue's url. Only do this when the
-  person gave you that queue.
+- To ask a queue other than the person's own, give all three its url as
+  `queue`: `tasks.doWork(repo, request, { queue })`,
+  `tasks.watchWork(repo, key, onChange, { queue })`,
+  `tasks.stopWork(repo, key, { queue })`. Only do this when the person gave you
+  that queue, or for work shared among the people who have one document open
+  (below).
+
+## Sharing work among the people who have a document open
+
+Work that several people want done together (every scenario of a model, each
+person's machine computing some) goes to a queue of its own, whose url the
+shared document keeps. Each page showing the document asks that queue, and
+lends its browser to it while it is open:
+
+    const stopLending = tasks.lend(queueUrl)       // this browser serves the queue from now on
+    tasks.doWork(repo, request, { queue: queueUrl })
+    // when the tool closes:
+    stopLending()
+
+- Lending lasts until `stopLending()` is called or the page goes. Nothing is
+  written to the person's account, and their other browsers are not involved.
+- **Ask the person first.** A browser that serves a queue runs whatever code
+  those who can write the queue put there. Lend only after they have said yes,
+  in the tool's own words ("Lend this browser to this sheet's work?").
+- Work is taken by whichever pool has a free slot, so a machine that finishes
+  quickly takes more. Nothing has to be divided among people ahead of time.
+- Give each piece of work a key that is the same for everyone
+  (`` `my-tool:${docUrl}:scenario-${n}` ``): asked by five pages, it runs once.
+- Keep what was computed in the shared document (the task writes it there
+  through `ctx.repo`, or returns it and the tool writes it). The queue forgets
+  a task once it has ended.
 
 ## Checking it
 

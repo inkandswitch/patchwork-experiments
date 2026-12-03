@@ -219,7 +219,8 @@ with those of the run that replaced it. No tool in this tree does this yet;
 ## Having work done from a page
 
 A tool in a page needs three functions of the client (`tasks`, from the registry), each handed the
-site's Repo, and never names a queue:
+site's Repo. They ask the person's own queue; given `{ queue }` as an option, each asks that queue
+in its place (see Sharing work, below):
 
 - `doWork(repo, { importUrl, input, key, needs }, { onProgress, signal })` has the work done by
   asking the person's own queue: `ownQueue` gives it, making it if they have none, and the page
@@ -301,6 +302,24 @@ needed). Its root is the list: each served queue is a key of its own, the queue'
 changes made at once on devices that have not synced all keep: two joins both stand. `servedOf`,
 `ownQueueOf`, `setServed` and `ownQueue` in `src/task-client.js` are the only code that knows this.
 To serve a queue, open it in the Task Queue Browser and press Join queue; there you can also Leave.
+A tool does the same with `joinQueue(repo, queueUrl)` and `leaveQueue(repo, queueUrl)`.
+
+**Sharing work.** Whoever serves a queue runs the code its tasks name, so serving someone else's
+queue is a person's choice, and there are two ways to make it. To join it is to serve it from
+every browser of theirs, from then on: it is written in their account. To lend to it is to serve
+it from this browser for as long as a page there says so: `lend(queueUrl)` returns how to stop,
+and stops by itself when its page goes. The page holds a shared Web Lock named for the queue,
+which the tab that runs the pool reads (and looks for again every lapse, since a closed tab says
+nothing), so it works from any tab, writes nothing to any document, and leaves the person's
+other browsers alone. This is for work that the people who have one document open want done
+together: the document keeps a queue's url, each page asks that queue
+(`doWork(repo, request, { queue })`, with `watchWork` and `stopWork` given the same option) and
+lends while it is shown, once its person has said yes. Whichever pool has a free slot takes the
+next piece, so nothing is divided among people ahead of time, and a key that is the same for
+everyone makes a piece asked by five pages run once.
+
+`doWork` and `run` also take `until`, a signal that stops the waiting and nothing else: the task
+goes on, and can be followed again under its key.
 
 **Being a good guest.** A browser that serves a queue is lending someone's computer, and whoever
 is sitting at it comes first. Each browser has a mode, chosen in the queue browser and kept in
@@ -597,7 +616,8 @@ processes and say what they saw, one line per check or measurement:
   list (nothing registers the package itself there), and the titlebar tool. One pool per profile across tabs; a
   closed, navigated, frozen or hidden holder tab; a newer build taking over; cancel of spinning
   code, also code that read and wrote through `ctx.repo`; two run workers at once; a pool worker
-  that errors or dies; `served()` and the queue browser; (51) in polite mode a key pressed in a tab that does not
+  that errors or dies; `served()` and the queue browser; (52) a queue no account lists is served only while a page
+  lends this browser to it, from a tab that does not hold the pool; (51) in polite mode a key pressed in a tab that does not
   hold the pool pauses the pool, a task asked then waits, and back in always mode it runs; (15, 19) what a task writes reaches the
   page's Repo through the pipe; (18) on a fresh account, the badge and the background component make own as
   they mount, with nothing pressed, it is served, the pool starts, and a task asked of it runs,

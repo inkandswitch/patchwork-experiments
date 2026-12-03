@@ -24,6 +24,11 @@ import {
   ask,
   cancel,
   doWork,
+  joinQueue,
+  leaveQueue,
+  lend,
+  LEND_LOCK,
+  NOT_WAITED_FOR,
   findWhenThere,
   inSamePackage,
   joinPool,
@@ -957,6 +962,46 @@ describe('run', () => {
     await vi.advanceTimersByTimeAsync(LAPSE_MS * 2);
     expect(views.length).toBe(count);
     expect(entryOf(queue, 'k')).toBeUndefined();
+  });
+
+  it('with `until` aborted: the waiting stops and hears no more, it rejects saying the task goes on, and the task is left as it is', async () => {
+    const { repo, queue } = world();
+    const views: TaskView[] = [];
+    const until = new AbortController();
+    const settled: { value?: unknown; error?: Error } = {};
+    const promise = run(repo, queue.url, { importUrl: CODE, key: 'k' }, (view) => views.push(view), undefined, until.signal).then(
+      (value) => void (settled.value = value),
+      (error: Error) => void (settled.error = error),
+    );
+    await settle();
+    const task = await repo.find<Task>(entryOf(queue, 'k').taskUrl as AutomergeUrl);
+    take(task, 'r');
+    await settle();
+    expect(views.at(-1)?.state).toBe('running');
+    until.abort();
+    await promise;
+    expect(settled.error?.message).toBe(NOT_WAITED_FOR);
+    // nothing was stopped, and nothing more is heard
+    expect(task.doc()!.runs.map((it) => it.status ?? 'open')).toEqual(['open']);
+    expect(entryOf(queue, 'k').taskUrl).toBe(task.url);
+    const count = views.length;
+    complete(task, 'r', 'succeeded', { result: 1 });
+    await vi.advanceTimersByTimeAsync(LAPSE_MS * 2);
+    expect(views.length).toBe(count);
+    // and asking again under the key waits for that same task
+    expect((await ask(repo, queue.url, { importUrl: CODE, key: 'other' })).taskUrl).not.toBe(task.url);
+  });
+
+  it('with `until` aborted before it is asked for: the task is asked all the same, and nobody waits', async () => {
+    const { repo, queue } = world();
+    const until = new AbortController();
+    until.abort();
+    const error = await run(repo, queue.url, { importUrl: CODE, key: 'k' }, undefined, undefined, until.signal).then(
+      () => null,
+      (it: Error) => it,
+    );
+    expect(error?.message).toBe(NOT_WAITED_FOR);
+    expect(entryOf(queue, 'k')).toBeDefined();
   });
 
   it("rejects with the failing run's last log line", async () => {
@@ -1975,6 +2020,84 @@ describe('doWork', () => {
     const own = storage ? ownQueueOf(storage.doc()) : null;
     return own ? (Object.values(repo.handles).find((handle) => handle.url === own) as DocHandle<Queue> | undefined) : undefined;
   }
+
+  it("with `queue`: that queue is asked and not the person's own, which lists nothing; watchWork and stopWork with it follow and stop the work there", async () => {
+    const { repo, queue: own } = page('an own queue');
+    const shared = repo.create<Queue>({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title: 'Shared', jobs: {} } as any);
+    await settle();
+    g.__work = vi.fn();
+    const views: TaskView[] = [];
+    const settled: { value?: unknown; error?: Error } = {};
+    const promise = doWork(repo, { importUrl: WORK, input: { n: 1 }, key: 'k' }, { queue: shared.url, onProgress: (view) => views.push(view) }).then(
+      (value) => void (settled.value = value),
+      (error: Error) => void (settled.error = error),
+    );
+    await until(() => !!shared.doc()!.jobs.k);
+    expect(shared.doc()!.jobs.k).toBeDefined();
+    expect(own!.doc()!.jobs).toEqual({});
+    // followed there, and not on own
+    const there: TaskView[] = [];
+    const here: TaskView[] = [];
+    const unwatchThere = watchWork(repo, 'k', (view) => there.push(view), { queue: shared.url });
+    const unwatchHere = watchWork(repo, 'k', (view) => here.push(view));
+    await until(() => there.length > 0 && here.length > 0);
+    expect(there.at(-1)?.state).toBe('waiting');
+    expect(here.at(-1)?.state).toBe('missing');
+    // stopped there
+    expect(await stopWork(repo, 'k')).toBe(false);
+    expect(await stopWork(repo, 'k', { queue: shared.url })).toBe(true);
+    await until(() => !!settled.error);
+    expect(settled.error?.message).toBe(CANCELLED);
+    expect(there.at(-1)?.state).toBe('cancelled');
+    expect(g.__work).not.toHaveBeenCalled();
+    unwatchThere();
+    unwatchHere();
+    await promise;
+  });
+
+  it('with `queue` and no account open: asks all the same, since nothing of the person\'s own is needed', async () => {
+    const { repo } = page('no account');
+    const shared = repo.create<Queue>({ title: 'Shared', jobs: {} } as any);
+    const stop = new AbortController();
+    const asked = doWork(repo, { importUrl: WORK, key: 'k' }, { queue: shared.url, signal: stop.signal }).catch((error: Error) => error);
+    await until(() => !!shared.doc()!.jobs.k);
+    expect(shared.doc()!.jobs.k).toBeDefined();
+    stop.abort();
+    expect(((await asked) as Error).message).toBe(CANCELLED);
+  });
+
+  it("joinQueue and leaveQueue: a queue is written into the person's task storage, served by every browser of theirs, and taken out again; own stays", async () => {
+    const { repo, queue: own } = page('an own queue');
+    const other = repo.create<Queue>({ title: 'Theirs', jobs: {} } as any);
+    const storage = await repo.find<any>(storageUrlOf(g.accountDocHandle.doc()) as AutomergeUrl);
+    await joinQueue(repo, other.url);
+    expect(storage.doc()![other.url]).toBe(true);
+    expect(storage.doc()![own!.url]).toBe(true);
+    await joinQueue(repo, other.url);
+    expect(storage.doc()![other.url]).toBe(true);
+    await leaveQueue(repo, other.url);
+    expect(Object.hasOwn(storage.doc()!, other.url)).toBe(false);
+    expect(storage.doc()!.own).toBe(own!.url);
+    await expect(joinQueue(repo, 'not a url')).rejects.toThrow(/not a queue's automerge: url/);
+  });
+
+  it('lend: holds a shared lock named for the queue until told to stop, so whichever page runs the pool can see what is lent; refuses what is no queue', async () => {
+    const queueUrl = generateAutomergeUrl();
+    const lentNow = async () => (await navigator.locks.query()).held!.map((lock) => lock.name).filter((name) => name?.startsWith(LEND_LOCK));
+    expect(await lentNow()).toEqual([]);
+    const stop = lend(queueUrl);
+    const again = lend(queueUrl);
+    await until(() => false, 1);
+    expect(await lentNow()).toEqual([`${LEND_LOCK}${queueUrl}`, `${LEND_LOCK}${queueUrl}`]);
+    stop();
+    stop();
+    await until(() => false, 1);
+    expect(await lentNow()).toEqual([`${LEND_LOCK}${queueUrl}`]);
+    again();
+    await until(() => false, 1);
+    expect(await lentNow()).toEqual([]);
+    expect(() => lend('https://example.invalid/queue')).toThrow(/not a queue's automerge: url/);
+  });
 
   const REFUSED: [Setup, string][] = [
     ['no account', 'Task queues can only be kept from a Patchwork page with your account open.'],

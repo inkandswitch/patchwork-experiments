@@ -566,6 +566,45 @@ describe('a hidden page, and a newer build heard', () => {
     });
   }
 
+  it("a queue a page lends this browser to is served beside the account's, for as long as it is lent, and the status says so", async () => {
+    const LENT = 'automerge:4QvJwDgN9Wfnp9Eb1oNmhS8oWfRc';
+    const p = await page({ [QUEUE]: true });
+    const worker = StandInWorker.made[0];
+    worker.say({ type: 'ready' });
+    const stopLending = locks.other(`patchwork-tasks-lend:${LENT}`);
+    HearingChannel.hear({ queue: LENT });
+    await settle();
+    expect(worker.orders().at(-1)).toEqual({ type: 'serve', queues: [QUEUE, LENT] });
+    worker.say({ type: 'status', busy: 0, outdated: 0 });
+    expect(p.last().lent).toBe(1);
+    stopLending();
+    HearingChannel.hear({ queue: LENT });
+    await settle();
+    expect(worker.orders().at(-1)).toEqual({ type: 'serve', queues: [QUEUE] });
+    worker.say({ type: 'status', busy: 0, outdated: 0 });
+    expect(p.last().lent).toBeUndefined();
+    p.release();
+    p.unwatch();
+  });
+
+  it('a queue lent while the account lists none: the pool starts for it alone, and stops being wanted when the lending ends', async () => {
+    const LENT = 'automerge:4QvJwDgN9Wfnp9Eb1oNmhS8oWfRc';
+    const p = await page({});
+    expect(p.last().state).toBe('serves nothing');
+    const stopLending = locks.other(`patchwork-tasks-lend:${LENT}`);
+    HearingChannel.hear({ queue: LENT });
+    await settle();
+    expect(StandInWorker.made).toHaveLength(1);
+    expect(StandInWorker.made[0].orders()).toEqual([{ type: 'start', queues: [LENT] }]);
+    StandInWorker.made[0].say({ type: 'ready' });
+    stopLending();
+    HearingChannel.hear({ queue: LENT });
+    await settle();
+    expect(p.last().state).toBe('winding down');
+    p.release();
+    p.unwatch();
+  });
+
   it('a host that wants the pool says so with a lock named for its build, for as long as it does', async () => {
     const p = await page({});
     expect(locks.shared()).toEqual([]);
