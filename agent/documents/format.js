@@ -120,9 +120,21 @@ export function shape(value, depth = 0) {
   const type = typeof value
   if (type !== "object") return type === "string" ? `string(${value.length})` : type
   if (depth >= 3) return "object"
-  const entries = Object.entries(value).map(([k, v]) => `${k}: ${shape(v, depth + 1)}`)
+  const keys = Object.keys(value)
+  // A map keyed by ids (a register's entries, a folder's files) is a few
+  // fields repeated per key: its shape is how many keys, what they look
+  // like, and one value's shape — not every key with its value again.
+  if (keys.length > SHAPE_KEYS) {
+    const named = keys.slice(0, SHAPE_NAMED).map((k) => JSON.stringify(k)).join(", ")
+    return `{ ${keys.length} keys (${named}, …): ${shape(value[keys[0]], depth + 1)} each, as the first }`
+  }
+  const entries = keys.map((k) => `${k}: ${shape(value[k], depth + 1)}`)
   return `{ ${entries.join(", ")} }`
 }
+
+/** Past this many keys an object's shape is summarized; that many are named. */
+export const SHAPE_KEYS = 24
+const SHAPE_NAMED = 5
 
 /**
  * The error for a call that names no document in a session attached to none.
