@@ -1,6 +1,8 @@
 import { Plugin } from '@inkandswitch/patchwork-plugins';
 import {
   POOL_COMPONENT_ID,
+  POOL_SETTINGS_DATATYPE_ID,
+  POOL_SETTINGS_TOOL_ID,
   QUEUE_DATATYPE_ID,
   QUEUE_TOOL_ID,
   TASKS_LIBRARY,
@@ -27,6 +29,24 @@ export const plugins: Plugin<any>[] = [
     // that framework's own pool, and opening it here would offer to lend it this one.
     supportedDatatypes: [QUEUE_DATATYPE_ID],
     load: async () => (await import('./task-queue-tool')).TaskQueueTool,
+  },
+  {
+    // A pool's settings: made by a pool with no page of its own (one on
+    // Cloudflare), never from the list of new documents.
+    type: 'patchwork:datatype',
+    id: POOL_SETTINGS_DATATYPE_ID,
+    name: 'Task Pool (experimental)',
+    icon: 'Cpu',
+    unlisted: true,
+    load: async () => (await import('./pool-settings')).PoolSettingsDatatype,
+  },
+  {
+    type: 'patchwork:tool',
+    id: POOL_SETTINGS_TOOL_ID,
+    name: 'Task Pool Settings (experimental)',
+    icon: 'Cpu',
+    supportedDatatypes: [POOL_SETTINGS_DATATYPE_ID],
+    load: async () => (await import('./pool-settings-tool')).PoolSettingsTool,
   },
   {
     type: 'patchwork:tool',

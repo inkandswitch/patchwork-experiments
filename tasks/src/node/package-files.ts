@@ -35,7 +35,7 @@ interface AnyRepo {
 
 const FIND_TIMEOUT_MS = 60_000;
 
-const within = <T>(promise: Promise<T>, what: string) =>
+export const within = <T>(promise: Promise<T>, what: string) =>
   Promise.race([
     promise,
     new Promise<never>((_, reject) =>
@@ -55,7 +55,7 @@ const wanted = (path: string, top: string) =>
  * package's folder doc is one of two shapes: a flat map from path to file
  * (pushwork's `directory`), or a tree of `docs` lists (a Patchwork `folder`).
  */
-async function listFiles(repo: AnyRepo, root: any, top: string): Promise<Map<string, string>> {
+export async function listFiles(repo: AnyRepo, root: any, top: string): Promise<Map<string, string>> {
   const files = new Map<string, string>();
   if (Array.isArray(root?.docs)) {
     const walk = async (folder: any, base: string) => {
@@ -85,7 +85,7 @@ async function listFiles(repo: AnyRepo, root: any, top: string): Promise<Map<str
 }
 
 /** A file doc's content, as bytes: text, text that is never edited (a build's output), or bytes. */
-function bytesOf(content: unknown): Uint8Array {
+export function bytesOf(content: unknown): Uint8Array {
   if (typeof content === 'string') {
     return Buffer.from(content, 'utf8');
   }

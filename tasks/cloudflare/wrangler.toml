@@ -1,0 +1,37 @@
+# The task system's pool on Cloudflare (src/cloudflare/host.ts).
+#   pnpm build:cloudflare        # from the package, into dist-cloudflare/
+#   wrangler dev | wrangler deploy   # from here
+# Set the key as a secret, never here: `wrangler secret put POOL_KEY`
+# (and in .dev.vars for wrangler dev).
+name = "patchwork-task-pool"
+main = "../dist-cloudflare/host.js"
+base_dir = "../dist-cloudflare"
+no_bundle = true
+find_additional_modules = true
+rules = [
+  { type = "ESModule", globs = ["**/*.mjs"], fallthrough = false },
+  { type = "CompiledWasm", globs = ["**/*.wasm"], fallthrough = false },
+  { type = "Data", globs = ["**/*.bin"], fallthrough = false },
+]
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+preview_urls = false
+
+[vars]
+SLOTS = "4"
+
+[[worker_loaders]]
+binding = "LOADER"
+
+[[durable_objects.bindings]]
+name = "POOLS"
+class_name = "TaskPool"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["TaskPool"]
+
+# which deploy a pool runs, written into its settings: a running pool can outlive a deploy
+[version_metadata]
+binding = "CF_VERSION"

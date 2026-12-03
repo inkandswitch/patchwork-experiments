@@ -16,7 +16,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc -p tsconfig.json",
     "build:node": "node scripts/build-node.mjs",
-    "host": "node dist-node/host.mjs"
+    "host": "node dist-node/host.mjs",
+    "build:cloudflare": "node scripts/build-cloudflare.mjs"
   },
   "keywords": [],
   "author": "Ink & Switch",

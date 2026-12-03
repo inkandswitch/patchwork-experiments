@@ -42,3 +42,10 @@ export const WAIT_TASK_PATH = 'dist/tasks/wait.js';
 
 /** How the peer id of a worker's Repo starts: its host's Repo offers such a peer nothing (pipe.ts). */
 export const WORKER_PEER = 'task-worker-';
+
+/**
+ * A pool's settings document (pool-settings.ts), and the tool that shows it:
+ * which queues a pool with no page of its own serves (one on Cloudflare).
+ */
+export const POOL_SETTINGS_DATATYPE_ID = 'task-pool-settings-next';
+export const POOL_SETTINGS_TOOL_ID = 'task-pool-settings-next-view';

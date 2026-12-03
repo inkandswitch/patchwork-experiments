@@ -368,6 +368,28 @@ A host needs at least one `--queue` or `--new-queue`. SIGINT or SIGTERM stops it
 told `stopping`, their threads ended at most five seconds later, and each run recorded lost, to be
 taken again. What a run that has ended wrote reaches the sync server as the host's Repo syncs it.
 
+**On Cloudflare** (`src/cloudflare/`, a spike). `pnpm build:cloudflare`, then `wrangler dev` or
+`wrangler deploy` in `cloudflare/` (Dynamic Workers need the Workers Paid plan; set `POOL_KEY`
+with `wrangler secret put POOL_KEY`, or in `cloudflare/.dev.vars`). Each `/pools/<name>` is a
+pool of its own: a Durable Object running the same `Pool` with a Repo of its own (memory only;
+its id, settings url and last queues in the object's storage, an alarm every 30 s bringing it back after the
+runtime lets it go). Each task's code runs in a Durable Object facet loaded from a Dynamic
+Worker made of `run-worker.ts`, Automerge's and Subduction's wasm, and the task's own files
+(read through the pool's Repo before the facet starts, as a Node host writes them to disk), with
+no network at all: its Repo's pipe, bridged over RPC, is the only thing it reaches. Bare
+names resolve as on a Node host (Automerge, its Repo, the plugin registry), but no installed
+package loads yet. It has `cloudflare`, `isolate` and `pool:<its id>`, and four slots
+(`SLOTS`). What it serves is a document, its settings (`src/pool-settings.ts`, opened in
+Patchwork with the Task Pool Settings tool): it makes the document as it first starts and serves
+whatever queues it lists, a key each, from then on; whoever has the document's url configures the
+pool. It writes what it is (where, labels, slots, build) into the same document. `GET
+/pools/<name>`, with `Authorization: Bearer <POOL_KEY>`, says where that document is, and `DELETE` forgets the pool (it stops, keeps nothing and wakes no more); there is no
+other route. It keeps the queues the document last listed, so it serves them as it starts, before
+or without reaching the sync server, and an alarm wakes it every 30 s so it is always there to hear
+the document change. A stop aborts the facet, which ends code
+that is waiting on something but not a loop that never yields. `probes/cloudflare-run.mjs`
+checks it end to end.
+
 ## Offline and partition
 
 A browser's pool and its run workers start with nothing fetched from the network. Their code, and

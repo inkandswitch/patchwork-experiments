@@ -5,3 +5,7 @@ node_modules
 .env
 .pushwork
 dist-node
+dist-cloudflare
+cloudflare/.dev.vars
+cloudflare/.wrangler
+.pool-key
