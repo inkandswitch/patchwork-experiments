@@ -1,4 +1,5 @@
 import {describe, expect, it} from "vitest"
+import * as Automerge from "@automerge/automerge"
 import {keptLogs, lastRunFrom, MAX_LINES, saveLastRun, worthSaving} from "./lastRun"
 
 const run = (over: Partial<Parameters<typeof lastRunFrom>[0]> = {}) =>
@@ -44,5 +45,17 @@ describe("the last run kept in the document", () => {
 		expect(saveLastRun(handle, run({logs: ["ECHO: cad_pack_volume_L = 44"]}))).toBe(true)
 		expect(writes).toBe(2)
 		expect(doc.lastRun.logs).toEqual(["ECHO: cad_pack_volume_L = 44"])
+	})
+
+	it("writes once with parts, read back from a real document (whose maps come back with their keys sorted)", () => {
+		const parts = [{label: "cell", chain: ["cell:3", "cube:1"], triangles: 12, box: [[0, 0, 0], [1, 1, 1]] as [number[], number[]]}]
+		let doc = Automerge.from<any>({source: ""})
+		let writes = 0
+		const handle = {doc: () => doc, change: (fn: (d: any) => void) => (writes++, (doc = Automerge.change(doc, fn)))}
+		expect(saveLastRun(handle, run({parts}))).toBe(true)
+		expect(Object.keys(doc.lastRun.parts[0])).not.toEqual(Object.keys(parts[0]))
+		expect(saveLastRun(handle, run({parts, heads: ["h9"], at: new Date(5000)}))).toBe(false)
+		expect(saveLastRun(handle, run({parts: [{...parts[0], triangles: 14}]}))).toBe(true)
+		expect(writes).toBe(2)
 	})
 })

@@ -82,7 +82,17 @@ export function worthSaving(prev: Partial<LastRun> | null | undefined, next: Las
 	if (prev.input !== next.input || prev.ok !== next.ok) return true
 	const before = prev.logs ?? []
 	if (before.length !== next.logs.length || before.some((line, i) => String(line) !== next.logs[i])) return true
-	return JSON.stringify(prev.parts ?? null) !== JSON.stringify(next.parts ?? null)
+	return partsKey(prev.parts) !== partsKey(next.parts)
+}
+
+/**
+ * The parts as a string that ignores key order: a run read back out of the
+ * document comes with its keys sorted (Automerge's maps do), the fresh one in
+ * the order summarize() built it, and comparing those as JSON said every run
+ * with parts was new, so every render wrote again.
+ */
+function partsKey(parts: readonly PartSummary[] | null | undefined): string {
+	return JSON.stringify(parts?.map(p => [p.label, [...p.chain], p.triangles, [[...p.box[0]], [...p.box[1]]]]) ?? null)
 }
 
 /** Save a run in the document if it says something new. Returns whether it wrote. */
