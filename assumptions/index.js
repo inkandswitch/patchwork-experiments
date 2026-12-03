@@ -111,8 +111,8 @@ export const plugins = [
         register: REGISTER,
         ids: { type: "array", items: { type: "string" }, description: "Only these entry ids." },
         prefix: { type: "string", description: "Only ids starting with this, e.g. 'cell_'." },
-        detail: { type: "boolean", description: "With `ids`: the full basis (claims, quotes and how they were read; the formula with values in), its inputs and outputs, its uses and judgements." },
-        page: { type: "number", description: "Which page of 40 entries, from 1." },
+        detail: { type: "boolean", description: "With `ids`: the full basis (claims, quotes and how they were read; the formula with values in), its inputs and outputs, its uses and judgements. Five entries a page." },
+        page: { type: "number", description: "Which page, from 1: of 40 entries, or of 5 with `detail`." },
         structure: { type: "string", description: "The register's structure instead of its entries, as the Structure lens draws it. \"all\": the map of groups (an id's first word) in flow order, what each reads and how many links, and the stale paths. A group's name (\"pack\"): its entries, given and computed, what each reads and what reads it. An entry's id: its inputs and outputs." },
       },
     },
@@ -241,7 +241,7 @@ export const plugins = [
     where: "worker",
     risk: "edit",
     description:
-      "Where entries are used: with `id`, every use of that entry — in the register (formulas, checks, model inputs) and in the folder's documents, as model code or prose, with line excerpts. Without, the use flags, prose disagreements, constants in model code and drifted copies. Rescans changed documents and saves the scan.",
+      "Where entries are used: with `id`, every use of that entry — in the register (formulas, checks, model inputs) and in the folder's documents, as model code or prose, with line excerpts. Without, how many of each flag, then drifted copies, constants in model code, prose disagreements and use flags, 40 a page. Rescans changed documents and saves the scan.",
     input_schema: {
       type: "object",
       required: ["register"],
@@ -249,6 +249,7 @@ export const plugins = [
         register: REGISTER,
         id: { type: "string", description: "Only this entry, with all its uses." },
         folder: { type: "string", description: "Search this folder instead of the register's own scope." },
+        page: { type: "number", description: "Without `id`: which page of 40 flags, from 1." },
       },
     },
     async load() {

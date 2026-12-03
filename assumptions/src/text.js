@@ -443,10 +443,14 @@ export function structureText(doc, evaluation, target = "") {
 
 export const PAGE = 40
 
+/** How many entries' detail one read gives: one can run to a few thousand characters. */
+export const DETAIL_PAGE = 5
+
 /**
  * What assumptions_read returns. With no filter: the summary, judgements,
  * problems, and one line per group. With `prefix` or `ids`: figure lines,
- * PAGE at a time; with `detail`, the five sections for each id.
+ * PAGE at a time; with `detail`, the five sections for each id, DETAIL_PAGE
+ * ids at a time.
  */
 export function readText(doc, evaluation, extraProblems = [], { ids = null, prefix = null, detail = false, page = 1 } = {}) {
   const entries = doc.entries ?? {}
@@ -456,7 +460,10 @@ export function readText(doc, evaluation, extraProblems = [], { ids = null, pref
   lines.push(...problemLines(problems, ids || prefix ? 8 : 20))
 
   if (ids?.length && detail) {
-    for (const id of ids) lines.push(detailText(id, doc, evaluation, problems), "")
+    const start = (Math.max(1, page) - 1) * DETAIL_PAGE
+    for (const id of ids.slice(start, start + DETAIL_PAGE)) lines.push(detailText(id, doc, evaluation, problems), "")
+    const rest = ids.length - start - DETAIL_PAGE
+    if (rest > 0) lines.push(`…${rest} more in detail, ${DETAIL_PAGE} at a time: ask for \`page\`: ${Math.max(1, page) + 1}`)
     return lines.join("\n").trimEnd()
   }
   let chosen = null
