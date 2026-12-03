@@ -18,7 +18,7 @@
 //   error   a solver error (an STL OpenFOAM can't read) fails the run and its
 //           task once, and nothing runs it again
 //   stop    SIGTERM to the host mid-run: the run doc says the machine stopped
-//           and the run is recorded lost; started again on the same state,
+//           and the run is recorded interrupted; started again on the same state,
 //           the host takes the task again and its code fails it without a
 //           second solve
 //
@@ -221,12 +221,12 @@ try {
     const d = await until(() => isTerminal(run.doc().status) && run.doc(), 30_000, "the run doc to say the machine stopped");
     check("stop: the run doc says the machine stopped", d.status === "failed" && d.error === MACHINE_STOPPED, { status: d.status, error: d.error });
     const lost = await taskWhen(taskUrl, 1, 30_000, "the run to be recorded");
-    check("stop: its run is recorded lost (to be taken again)", lost.runs.length === 1 && lost.runs[0].status === "lost", lost.runs);
+    check("stop: its run is recorded interrupted: its host was stopped, which is no strike against the task (to be taken again)", lost.runs.length === 1 && lost.runs[0].status === "interrupted", lost.runs);
     check("stop: no solver process is left", foamProcesses().length === 0, foamProcesses());
     say("  starting the host again on the same state");
     current = startHost(["--queue", queueUrl]);
     const t = await taskWhen(taskUrl, 2, 120_000, "the task to be taken again and end");
-    check("stop: taken again, the task fails without a second solve", taskState(t, allHeard) === "failed" && t.runs[0].status === "lost" && t.runs[1].status === "failed" && (t.runs[1].logs ?? []).some((l) => /interrupted/.test(l.message)), t.runs);
+    check("stop: taken again, the task fails without a second solve", taskState(t, allHeard) === "failed" && t.runs[0].status === "interrupted" && t.runs[1].status === "failed" && (t.runs[1].logs ?? []).some((l) => /interrupted/.test(l.message)), t.runs);
     const after = run.doc();
     check("stop: the run doc still says the machine stopped, and its solve never started again", after.status === "failed" && after.error === MACHINE_STOPPED && after.startedAt === startedAt, { status: after.status, error: after.error, startedAt: [startedAt, after.startedAt] });
     say(`  (for a run doc that hadn't said how it ended, the guard writes: ${NOT_RESTARTED})`);
