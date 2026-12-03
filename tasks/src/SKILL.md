@@ -196,6 +196,10 @@ under the key runs the work again.
   `@automerge/automerge-repo`, `@inkandswitch/patchwork-plugins`, ...). A Node
   machine allows fewer bare names (only Automerge's and the plugin registry), so
   keep `task.js` and what it imports free of other packages if it may run there.
+  A Node machine handed code it cannot load for being what it is (a bare name it
+  lacks, a url that is not a package file or a `data:` URL) declines the task,
+  which then waits for another pool; say `needs: ["browser"]` and it is never
+  tried there.
   Do not import your `tool.js` or anything that touches the DOM. Put shared logic
   in a third file that both import.
 - **Pass urls, not contents.** Give the task document urls and small values,
@@ -204,7 +208,9 @@ under the key runs the work again.
 - **Assume it can run twice.** A run on a machine that goes silent is taken again
   elsewhere (at least once). Write results so that a second run is harmless:
   overwrite one value, keyed by `ctx.run`, rather than appending to a list. A
-  throw is final: the task fails once and is not retried.
+  throw is final: the task fails once and is not retried. Closing or reloading
+  the tab that runs the pool stops its runs, and the next pool starts them again
+  from the beginning: nothing is kept of a run that did not finish.
 - **Secrets** (an API key) go in the input under `keys` (`input.keys.openai`).
   The queue browser hides them, but anyone who can read the queue can read them.
 
@@ -218,6 +224,12 @@ under the key runs the work again.
   `["unix"]`): a Node machine of theirs (`node dist-node/host.mjs --has …`).
   Until one is serving, the work waits on the queue, and the queue browser shows
   what it is waiting for. Tell the person so. Do not treat waiting as failure.
+- `needs: ["ram:16"]`: a machine with at least that much memory, in gigabytes.
+  A pool has `ram:<n>` for every size up to its own; a browser says a rounded
+  amount with a ceiling (16 in Chrome), so more than that means a Node machine.
+- A label the person gave one of their machines, for what only they know about
+  it (`["gpu"]`, `["near-the-database"]`): in the queue browser under "This
+  browser has", or `--has` on a Node machine.
 - To ask a queue other than the person's own, call
   `tasks.run(repo, queueUrl, { importUrl, input, key, needs }, onProgress, signal)`,
   which takes the same request plus the queue's url. Only do this when the
@@ -250,7 +262,7 @@ under the key runs the work again.
 |---|---|
 | `document is not defined` / `HTMLElement` in the task | `task.js` or something it imports touches the DOM. Move that code out of the task's import graph. |
 | "Failed to resolve module specifier" when the package loads | A bare import in `index.js`. Get the client inside the tool's render function. |
-| Stays `waiting` | No pool serving the queue has the `needs`, or Tasks is not installed in this browser (`tasks.poolHere()` is false). |
+| Stays `waiting` | No pool serving the queue has the `needs`; or Tasks is not installed in this browser (`tasks.poolHere()` is false); or this browser is set not to take tasks just now (the queue browser's "This browser takes tasks" says so, and why). |
 | Only ever runs in this browser, or fails with "…only on this machine…" | `importUrl` is not a package url (an `http`, `blob` or `file` url can't reach the person's other machines). Use a `data:` URL or `tasks.inSamePackage(import.meta.url, "task.js")`. |
 | `inSamePackage` returns null | The module was not loaded from a package. Check that the tool is installed from its folder document. |
 | A second click does nothing | The first task under that key has not ended. That is the dedupe working. Stop it, or put what changed into the key. |

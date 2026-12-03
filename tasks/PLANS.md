@@ -268,8 +268,8 @@ that one machine serves.
 - **What package management will own.** Two devices with different versions of a package
   installed run different code for the same task. A plugin whose package imports another
   package's files by automerge url loads only where that package is on the device. Packages the
-  site serves over http (its own list, beside the account's) are not in a pool's registry: the
-  snapshot carries only packages kept in automerge, and a Node host cannot import https at all;
+  site serves over http (its own list, beside the account's) reach a browser pool's registry
+  like any other (the snapshot carries their urls); a Node host cannot import https at all, and
   what a headless host's equivalent of the site's list is has not been decided. A host imports
   each new version of a package and never unloads the old one, so a long-lived host grows with
   every update. A Node host materialises only the entry's top-level directory, so a plugin whose
