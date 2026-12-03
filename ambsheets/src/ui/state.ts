@@ -2,6 +2,7 @@
 
 import { createContext, createEffect, createMemo, createSignal, onCleanup, untrack, useContext } from 'solid-js';
 import type { AmbsheetDoc, AmbsheetHandle } from '../datatype';
+import type { Host } from '../host';
 import { moveRefs, shiftAddr, type StructuralEdit } from '../lang/rewrite';
 import { MAX_COLS, addrOf, valueKey, type Pos, type RawValue } from '../lang/values';
 import { cellText, compileSheet, type AmbInfo, type CellInfo } from '../model/compile';
@@ -15,11 +16,14 @@ import {
   type Summary,
   type View,
 } from '../model/analysis';
-import { canCountExactly, type ExactCount } from '../model/exact';
+import { keepCount, keptCount, sheetName, worthKeeping } from '../model/answers';
+import { BLOCK, blocksOf, canCountExactly, type ExactCount } from '../model/exact';
 import type { Focus } from '../model/focus';
 import { decodeFilters, encodeFilters, filtersSignature } from '../model/savedFilters';
 import { createAssist } from './assistState';
 import { createBackend } from './backend';
+import { cellsOf, countPiece, focusPiece, focusSize, samplePiece, sampleSize } from '../model/pieces';
+import { SharedWork } from '../model/share';
 import { History, type Change } from '../model/history';
 import { checkEdit } from '../model/structure';
 import {
@@ -75,7 +79,7 @@ const FOCUS_TARGET = 20_000;
 
 export type SheetState = ReturnType<typeof createSheetState>;
 
-export function createSheetState(handle: AmbsheetHandle) {
+export function createSheetState(handle: AmbsheetHandle, host: Host) {
   // --- the document ---
 
   const [doc, setDoc] = createSignal<AmbsheetDoc | undefined>(handle.doc(), { equals: false });
@@ -128,6 +132,9 @@ export function createSheetState(handle: AmbsheetHandle) {
   const settings = (): EvalSettings => ({ mode: mode(), samples: samples(), seed: seed() });
 
   const compiled = createMemo(() => compileSheet(data()));
+  /** What answers about this sheet are filed under in the document, and the answers that are there. */
+  const sheetId = createMemo(() => sheetName(cellsOf(data())));
+  const answers = createMemo(() => doc()?.answers);
 
   const [run, setRun] = createSignal<Run>(
     new Evaluation(untrack(compiled), untrack(settings)).run,
@@ -135,12 +142,57 @@ export function createSheetState(handle: AmbsheetHandle) {
   const [focus, setFocus] = createSignal<Focus | null>(null);
   const [exact, setExact] = createSignal<ExactCount | null>(null);
   // The work is done by a backend: in a worker when there is one (see backend.ts).
-  const backend = createBackend({ onRun: setRun, onFocus: setFocus, onExact: setExact });
-  onCleanup(() => backend.dispose());
+  //
+  // Sampling, searching for scenarios that match the filters, and counting them exactly
+  // can also be shared with whoever the host has to help: the other cores of this
+  // machine, and in Patchwork the other people who have the sheet open (see host.ts,
+  // pool.ts and sharing.ts). Each is watched as it goes on here, and pieces of it are
+  // asked for when there is a lot left to do; what comes back is added to it. Where
+  // there is nobody to share with, nothing is ever asked for.
+  const sharing = host.sharing(handle, doc);
+  const sharedRun = new SharedWork(sharing.env, (found) => backend.addToRun(found));
+  const sharedFocus = new SharedWork(sharing.env, (found) => backend.addToFocus(found));
+  /** How many blocks the count that is going on is of. Its k-th piece is the k-th block from the last. */
+  let blocks = 0;
+  const sharedExact = new SharedWork(sharing.env, (found, k) =>
+    backend.addToExact(blocks - 1 - k, { checked: found.n, matching: found.matching ?? 0 }),
+  );
+  const backend = createBackend({
+    onRun(run) {
+      setRun(run);
+      if (run.mode === 'montecarlo') sharedRun.seen(run);
+    },
+    onFocus(focus) {
+      setFocus(focus);
+      sharedFocus.seen(focus);
+    },
+    onExact(count) {
+      setExact(count);
+      sharedExact.seen({ n: count.checked, helped: count.helped, target: count.cardinality, done: count.done });
+      // (a long count is kept in the document, for next time and for everyone: model/answers.ts)
+      if (worthKeeping(count)) handle.change((d) => keepCount(d, untrack(sheetId), count));
+    },
+  });
+  onCleanup(() => {
+    sharedRun.end(false);
+    sharedFocus.end(false);
+    sharedExact.end(false);
+    backend.dispose();
+  });
   // Any change to the cells or to the settings starts the evaluation over. The first
   // slice of work happens right here, so small sheets are up to date immediately; bigger
   // ones keep publishing results as they go.
-  createEffect(() => backend.evaluate(compiled(), data(), settings()));
+  createEffect((before: typeof data extends () => infer D ? D | null : never) => {
+    const [sheet, cells, how] = [compiled(), data(), settings()];
+    const size = sampleSize(sheet.columns.length);
+    let text: ReturnType<typeof cellsOf> | null = null;
+    // When it is the cells that changed, the pieces that were asked for are of a sheet
+    // that no longer exists, for everyone: they are stopped. (Other samples of the same
+    // sheet, or more of them, leave what others may be waiting for alone.)
+    sharedRun.begin(size, (k) => samplePiece((text ??= cellsOf(cells)), how.seed, k, size), cells !== before);
+    backend.evaluate(sheet, cells, how);
+    return cells;
+  }, null);
 
   function setEvaluation(changes: { mode?: EvalMode; samples?: number }) {
     handle.change((d) => {
@@ -218,13 +270,23 @@ export function createSheetState(handle: AmbsheetHandle) {
     return count < FOCUS_BELOW;
   });
 
+  /** What the search that is going on (if one is) is a search of: the sheet, and the filters. */
+  let sought: [unknown, unknown] = [null, null];
   createEffect(() => {
     const [r, pinned, target, randomSeed] = [run(), filters(), Math.min(samples(), FOCUS_TARGET), seed()];
     backend.stopFocus();
+    // (a search of another sheet, or for other filters, is no good to anyone any more)
+    sharedFocus.end(r.compiled !== sought[0] || pinned !== sought[1]);
+    sought = [r.compiled, pinned];
     setFocus(null);
     if (!scarce()) return;
     // (a short wait, so that dragging a slider doesn't start a search at every step)
-    const timer = setTimeout(() => backend.focus(r.compiled, pinned, { target, seed: randomSeed }), 150);
+    const timer = setTimeout(() => {
+      const size = focusSize(r.compiled.columns.length);
+      const cells = cellsOf(untrack(data));
+      sharedFocus.begin(size, (k) => focusPiece(cells, pinned, randomSeed, k, size), false);
+      backend.focus(r.compiled, pinned, { target, seed: randomSeed });
+    }, 150);
     onCleanup(() => clearTimeout(timer));
   });
 
@@ -232,15 +294,43 @@ export function createSheetState(handle: AmbsheetHandle) {
   //
   // A sheet that is being sampled, but has few enough scenarios to visit them all, gets
   // the true number that match the filters counted in the background (see exact.ts).
+  // How many scenarios are few enough depends on how many hands there are to count
+  // them: the count goes through its blocks from the first, and whoever is helping is
+  // asked for blocks from the last. A count that someone's machine has already done, of
+  // this sheet with these filters, is in the document, and is not done again.
 
+  /**
+   * Whether the sheet's scenarios are few enough to count, for the hands there are. (Who
+   * is helping is read again whenever that changes: a count that is too much for this
+   * machine is begun when help turns up, and given up when the help it needed goes.)
+   */
+  const countable = createMemo(() => {
+    sharing.on(), sharing.machines();
+    return canCountExactly(compiled(), 1 + sharing.env.slots());
+  });
 
+  /** What the count that is going on (if one is) is a count of: the sheet, and the filters. */
+  let counted: [unknown, unknown] = [null, null];
   createEffect(() => {
     const [r, pinned] = [run(), filters()];
+    const wanted = r.done && r.mode === 'montecarlo' && [...pinned.keys()].some((id) => id in r.columns);
+    const kept = wanted ? keptCount(answers(), sheetId(), pinned, r.compiled.cardinality) : null;
+    const same = r.compiled === counted[0] && pinned === counted[1];
+    // (the count that has just come to its end here is the answer that is now kept: it stands)
+    if (kept && same && untrack(exact)?.done) return;
     backend.stopExact();
-    setExact(null);
-    const relevant = [...pinned.keys()].some((id) => id in r.columns);
-    if (!r.done || r.mode !== 'montecarlo' || !relevant || !canCountExactly(r.compiled)) return;
-    const timer = setTimeout(() => backend.exact(r.compiled, pinned), 300);
+    sharedExact.end(!same);
+    counted = [r.compiled, pinned];
+    setExact(kept);
+    if (!wanted || kept || !countable()) return;
+    const timer = setTimeout(() => {
+      const [cells, patterns] = [cellsOf(untrack(data)), blocksOf(r.compiled)];
+      blocks = patterns.length;
+      // (a count of more than one block is seconds of work, for certain: help is asked for from the start)
+      const make = (k: number) => (k < blocks ? countPiece(cells, pinned, patterns[blocks - 1 - k]) : null);
+      sharedExact.begin(BLOCK, make, false, blocks > 1);
+      backend.exact(r.compiled, pinned);
+    }, 300);
     onCleanup(() => clearTimeout(timer));
   });
 
@@ -501,6 +591,7 @@ export function createSheetState(handle: AmbsheetHandle) {
     run,
     mode,
     samples,
+    sharing,
     setEvaluation,
     resample: () => setSeed(Math.random()),
     sampleMore: () => backend.sampleMore(samples()),

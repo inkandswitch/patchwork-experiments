@@ -18,8 +18,17 @@ importers:
         specifier: ^1.9.11
         version: 1.9.20
     devDependencies:
+      '@automerge/automerge':
+        specifier: 3.5.0
+        version: 3.5.0
       '@automerge/automerge-repo':
         specifier: ^2.5.6
+        version: 2.5.6
+      '@automerge/automerge-repo-network-broadcastchannel':
+        specifier: 2.5.6
+        version: 2.5.6
+      '@automerge/automerge-repo-storage-indexeddb':
+        specifier: 2.5.6
         version: 2.5.6
       '@inkandswitch/patchwork-bootloader':
         specifier: ^0.9.8
@@ -44,6 +53,12 @@ importers:
         version: 3.2.7(@types/debug@4.1.13)(@types/node@20.19.43)
 
 packages:
+
+  '@automerge/automerge-repo-network-broadcastchannel@2.5.6':
+    resolution: {integrity: sha512-eHE8edlYRfwFnQ1JBKuAyxqKg7TNVFbloe5QgbM1CH8khAunLdeYJcpAAxWkPEU1iQOUjU5oLowDm7BQbsfEJw==}
+
+  '@automerge/automerge-repo-storage-indexeddb@2.5.6':
+    resolution: {integrity: sha512-3349orECq2Mj3mo9q6f9ZeXwDkP3lAm6KaivP5+znUpv6Ze+IraE36DdL5GVdzIm+cXej0yWSOCQOalnTMPcQg==}
 
   '@automerge/automerge-repo@2.5.6':
     resolution: {integrity: sha512-ZXM6TOAwm192g3+zIxYvlB+Z3O00NP+psErOwvbSype8fFO+dhc8tB/jPwfZJqmn1ULUz5w7gssKEynwcYFRSA==}
@@ -1108,6 +1123,18 @@ packages:
     resolution: {integrity: sha512-a4UGQaWPH59mOXUYnAG2ewncQS4i4F43Tv3JoAM+s2VDAmS9NsK8GpDMLrCHPksFT7h3K6TOoUNn2pb7RoXx4g==}
 
 snapshots:
+
+  '@automerge/automerge-repo-network-broadcastchannel@2.5.6':
+    dependencies:
+      '@automerge/automerge-repo': 2.5.6
+    transitivePeerDependencies:
+      - supports-color
+
+  '@automerge/automerge-repo-storage-indexeddb@2.5.6':
+    dependencies:
+      '@automerge/automerge-repo': 2.5.6
+    transitivePeerDependencies:
+      - supports-color
 
   '@automerge/automerge-repo@2.5.6':
     dependencies:

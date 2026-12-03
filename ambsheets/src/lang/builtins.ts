@@ -19,11 +19,19 @@ function flatten(args: RawValue[]): BasicRawValue[] {
 
 const notNull = <T>(x: T | null): x is T => x != null;
 
+/**
+ * A result that isn't a number anyone can use (the square root of -1, e to the 1000th)
+ * is an error, as it is in other spreadsheets. Left as NaN or infinity it would go on
+ * into averages, ranges and charts, none of which can do anything with it.
+ */
+const finite = (x: RawValue): RawValue =>
+  typeof x === 'number' && !Number.isFinite(x) ? new ASError('#NUM!', 'the result is not a finite number') : x;
+
 function arithmetic(symbol: string, fn: (x: number, y: number) => RawValue): Builtin {
   return ([x, y]) =>
     typeof x !== 'number' || typeof y !== 'number'
       ? new ASError('#VALUE!', `${symbol} expects numeric operands`)
-      : fn(x, y);
+      : finite(fn(x, y));
 }
 
 function numeric(name: string, arity: number, fn: (...xs: number[]) => number): Builtin {
@@ -33,7 +41,7 @@ function numeric(name: string, arity: number, fn: (...xs: number[]) => number): 
           '#VALUE!',
           `${name}() expects ${arity} numeric argument${arity === 1 ? '' : 's'}`,
         )
-      : fn(...(args as number[]));
+      : finite(fn(...(args as number[])));
 }
 
 const sum: Builtin = (xs) =>

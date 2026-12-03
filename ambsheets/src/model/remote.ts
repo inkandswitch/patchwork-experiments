@@ -17,26 +17,47 @@
 import { ASError } from '../lang/values';
 import type { Filters } from './analysis';
 import { compileSheet, type CompiledSheet } from './compile';
-import { ExactEvaluation, type ExactCount } from './exact';
+import type { ConditionedStatus } from '../engine/amb-engine';
+import { ExactEvaluation, type ExactCount, type Tally } from './exact';
 import { FocusEvaluation, type Focus, type FocusSettings } from './focus';
-import { Evaluation, type CellAnalysis, type EvalSettings, type Run } from './run';
+import { Evaluation, type CellAnalysis, type EvalSettings, type Run, type Scenarios } from './run';
 
-type Rows = Record<string, any[]>;
+export type Rows = Record<string, any[]>;
 
 export type ToWorker =
   /** A new version of the sheet. `run` says whether to evaluate it, or just to be ready for the rest. */
   | { type: 'sheet'; sheet: number; data: unknown; settings: EvalSettings; run: boolean }
   | { type: 'sampleMore'; sheet: number; count: number }
+  /** Scenarios that were drawn somewhere else, for the run (see Evaluation.add)... */
+  | { type: 'addToRun'; sheet: number; found: Found }
+  /** ...and ones that were found somewhere else, for the search (see FocusEvaluation.add). */
+  | { type: 'addToFocus'; job: number; found: Found }
   | { type: 'focus'; sheet: number; job: number; filters: Filters; settings: FocusSettings }
   | { type: 'stopFocus' }
   | { type: 'exact'; sheet: number; job: number; filters: Filters }
+  /** A block that was counted somewhere else, for the count (see ExactEvaluation.add). */
+  | { type: 'addToExact'; job: number; block: number; tally: Tally }
   | { type: 'stopExact' }
   /** "Are you there?" (Answered with a pong.) */
   | { type: 'ping' };
 
-type RunState = Pick<Run, 'mode' | 'requested' | 'reason' | 'n' | 'target' | 'done' | 'msPerScenario'>;
+type RunState = Pick<Run, 'mode' | 'requested' | 'reason' | 'n' | 'helped' | 'target' | 'done' | 'msPerScenario'>;
 type FocusState = Omit<Focus, 'columns' | 'filters'>;
-type WireAnalysis = Record<string, { histogram?: [any, number][]; stats?: CellAnalysis['stats'] }>;
+export type WireAnalysis = Record<string, { histogram?: [any, number][]; stats?: CellAnalysis['stats'] }>;
+
+/**
+ * Scenarios as they travel: `n` rows, with the analysis of them (a run's) or how the
+ * search for them went (a focus's). This is also what a piece of work done on another
+ * machine comes back as (see pieces.ts). A piece that counted scenarios comes back with
+ * no rows: how many it checked (`n`), and how many of them matched.
+ */
+export interface Found {
+  n: number;
+  rows: Rows;
+  analysis?: WireAnalysis;
+  status?: ConditionedStatus;
+  matching?: number;
+}
 
 export type FromWorker =
   /** Rows `from` onwards of the run (everything before was sent earlier), and its state. */
@@ -64,7 +85,7 @@ function decode(value: any): any {
 }
 
 /** Rows `from` to `to` of some columns, ready to send. */
-function slice(columns: Rows, from: number, to: number): Rows {
+export function slice(columns: Rows, from: number, to: number): Rows {
   const rows: Rows = {};
   for (const key in columns) {
     const column = columns[key];
@@ -81,6 +102,38 @@ function append(columns: Rows, from: number, rows: Rows): void {
     column.length = from; // (drop anything that this batch replaces)
     for (const value of rows[key]) column.push(decode(value));
   }
+}
+
+/** A run's analysis, ready to send. */
+export function sendAnalysis(run: Pick<Run, 'compiled' | 'analysis'>): WireAnalysis {
+  const analysis: WireAnalysis = {};
+  for (const { id } of run.compiled.subjects) {
+    const subject = run.analysis[id];
+    if (!subject) continue;
+    analysis[id] = {
+      stats: subject.stats,
+      histogram: subject.histogram && [...subject.histogram].map(([value, count]) => [encode(value), count]),
+    };
+  }
+  return analysis;
+}
+
+function receiveAnalysis(sent: WireAnalysis): Record<string, CellAnalysis> {
+  const analysis: Record<string, CellAnalysis> = {};
+  for (const [id, subject] of Object.entries(sent)) {
+    analysis[id] = {
+      stats: subject.stats,
+      histogram: subject.histogram && new Map(subject.histogram.map(([value, count]) => [decode(value), count])),
+    };
+  }
+  return analysis;
+}
+
+/** Scenarios that arrived, as the evaluation they are added to wants them. */
+export function received(found: Found): Scenarios & { status?: ConditionedStatus } {
+  const columns: Rows = {};
+  append(columns, 0, found.rows);
+  return { n: found.n, columns, analysis: receiveAnalysis(found.analysis ?? {}), status: found.status };
 }
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -136,6 +189,16 @@ export class EvaluationServer {
         }
         this.evaluation.work.extend(message.count);
         break;
+      case 'addToRun':
+        if (message.sheet !== this.sheet || !this.evaluation) return;
+        this.evaluation.work.add(received(message.found));
+        break;
+      case 'addToFocus': {
+        const { status, ...found } = received(message.found);
+        if (message.job !== this.focus?.id || !status) return;
+        this.focus.work.add({ ...found, status });
+        break;
+      }
       case 'focus':
         if (message.sheet !== this.sheet || !this.compiled) return;
         this.focus = {
@@ -156,6 +219,10 @@ export class EvaluationServer {
           sent: 0,
           reported: 0,
         };
+        break;
+      case 'addToExact':
+        if (message.job !== this.exact?.id) return;
+        this.exact.work.add(message.block, message.tally);
         break;
       case 'stopExact':
         this.exact = null;
@@ -181,23 +248,14 @@ export class EvaluationServer {
       const { run } = evaluation.work;
       evaluation.work.advance(SLICE_MS);
       if (run.done || now() - evaluation.reported >= REPORT_RUN_MS) {
-        const analysis: WireAnalysis = {};
-        for (const { id } of run.compiled.subjects) {
-          const subject = run.analysis[id];
-          if (!subject) continue;
-          analysis[id] = {
-            stats: subject.stats,
-            histogram: subject.histogram && [...subject.histogram].map(([value, count]) => [encode(value), count]),
-          };
-        }
-        const { mode, requested, reason, n, target, done, msPerScenario } = run;
+        const { mode, requested, reason, n, helped, target, done, msPerScenario } = run;
         this.post({
           type: 'run',
           sheet: evaluation.id,
-          state: { mode, requested, reason, n, target, done, msPerScenario },
+          state: { mode, requested, reason, n, helped, target, done, msPerScenario },
           from: evaluation.sent,
           rows: slice(run.columns, evaluation.sent, n),
-          analysis,
+          analysis: sendAnalysis(run),
         });
         evaluation.sent = n;
         evaluation.reported = now();
@@ -206,7 +264,9 @@ export class EvaluationServer {
     }
 
     const focus = this.focus;
-    if (focus && (!focus.work.focus.done || focus.reported === 0)) {
+    // (A search can also be finished by what was found elsewhere, between two rounds:
+    // there is then no work left, but there is still that to report.)
+    if (focus && (!focus.work.focus.done || focus.sent < focus.work.focus.n || focus.reported === 0)) {
       focus.work.advance(SLICE_MS);
       const { columns: _c, filters: _f, ...state } = focus.work.focus;
       if (state.done || now() - focus.reported >= REPORT_FOCUS_MS) {
@@ -224,12 +284,15 @@ export class EvaluationServer {
     }
 
     const exact = this.exact;
-    if (exact && (!exact.work.count.done || exact.reported === 0)) {
+    // (A count has no rows to send. `sent` is 1 once its end has been reported: it too can
+    // be finished between two rounds, by a block that was counted elsewhere.)
+    if (exact && exact.sent === 0) {
       exact.work.advance(SLICE_MS);
       const { filters: _f, ...count } = exact.work.count;
       if (count.done || now() - exact.reported >= REPORT_EXACT_MS) {
         this.post({ type: 'exact', job: exact.id, count });
         exact.reported = now();
+        if (count.done) exact.sent = 1;
       }
       busy ||= !count.done;
     }
@@ -282,6 +345,16 @@ export class RemoteEvaluator {
     this.send({ type: 'sampleMore', sheet: this.sheet, count });
   }
 
+  /** Hands the worker scenarios that were drawn somewhere else, for the run it is evaluating. */
+  addToRun(found: Found): void {
+    this.send({ type: 'addToRun', sheet: this.sheet, found });
+  }
+
+  /** Hands the worker scenarios that were found somewhere else, for the search it is on. */
+  addToFocus(found: Found): void {
+    if (this.focusJob) this.send({ type: 'addToFocus', job: this.focusJob.id, found });
+  }
+
   focus(filters: Filters, settings: FocusSettings): void {
     this.focusJob = { id: ++this.jobs, filters, columns: {} };
     this.send({ type: 'focus', sheet: this.sheet, job: this.focusJob.id, filters, settings });
@@ -297,6 +370,11 @@ export class RemoteEvaluator {
     this.send({ type: 'exact', sheet: this.sheet, job: this.exactJob.id, filters });
   }
 
+  /** Hands the worker a block that was counted somewhere else, for the count it is on. */
+  addToExact(block: number, tally: Tally): void {
+    if (this.exactJob) this.send({ type: 'addToExact', job: this.exactJob.id, block, tally });
+  }
+
   stopExact(): void {
     if (this.exactJob) this.send({ type: 'stopExact' });
     this.exactJob = null;
@@ -309,13 +387,7 @@ export class RemoteEvaluator {
       case 'run': {
         if (message.sheet !== this.sheet || !this.compiled) return; // (about an older version)
         append(this.columns, message.from, message.rows);
-        const analysis: Record<string, CellAnalysis> = {};
-        for (const [id, subject] of Object.entries(message.analysis)) {
-          analysis[id] = {
-            stats: subject.stats,
-            histogram: subject.histogram && new Map(subject.histogram.map(([value, count]) => [decode(value), count])),
-          };
-        }
+        const analysis = receiveAnalysis(message.analysis);
         this.callbacks.onRun({ ...message.state, compiled: this.compiled, columns: this.columns, analysis });
         break;
       }

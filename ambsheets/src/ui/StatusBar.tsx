@@ -2,7 +2,7 @@
 // how many scenarios the filters let through, and the controls for changing it.
 
 import { For, Show } from 'solid-js';
-import { printCount, printNumber, printShare } from '../lang/values';
+import { printCount, printNumber, printPercent, printShare } from '../lang/values';
 import { EXHAUSTIVE_MAX_FORCED, type EvalMode } from '../model/run';
 import { useSheet } from './state';
 
@@ -27,7 +27,10 @@ export function StatusBar() {
     const r = run();
     const total = r.compiled.cardinality;
     if (sampling()) {
-      return `${printNumber(r.n)} sample${r.n === 1 ? '' : 's'} of ${printCount(total)} scenarios`;
+      return (
+        `${printNumber(r.n)} sample${r.n === 1 ? '' : 's'} of ${printCount(total)} scenarios` +
+        (r.helped > 0 ? ` · ${printNumber(r.helped)} drawn ${s.sharing.credit()}` : '')
+      );
     }
     if (!r.done) return `${printNumber(r.n)} of ${printCount(total)} scenarios`;
     return total === 1 ? '1 scenario' : `all ${printCount(total)} scenarios`;
@@ -56,6 +59,7 @@ export function StatusBar() {
       return {
         text:
           `About ${printShare(focus.probability)} scenarios match the filters · ${printNumber(s.passing())} of them shown` +
+          (focus.helped > 0 ? ` · ${printNumber(focus.helped)} found ${s.sharing.credit()}` : '') +
           (focus.acceptance < 0.02 ? ' · little variety' : ''),
         title:
           `Too few of the sampled scenarios match, so these were sought out (${printNumber(focus.evaluations)} scenarios tried, in ${focus.levels} steps). ` +
@@ -64,8 +68,7 @@ export function StatusBar() {
       };
     }
     if (!s.filtering()) return null;
-    const share = ((s.passing() / Math.max(1, run().n)) * 100).toFixed(1);
-    return { text: `${printNumber(s.passing())} match the filters (${share}%)` };
+    return { text: `${printNumber(s.passing())} match the filters (${printPercent(s.passing(), run().n)})` };
   };
 
   /** The true number of matching scenarios, when it can be (or is being) counted. */
@@ -105,7 +108,10 @@ export function StatusBar() {
         {(exactly) => (
           <span
             class="exactly"
-            title="This sheet is being sampled, but it has few enough scenarios to check them all. This is the true number that match the filters, counted in the background."
+            title={
+              'This sheet is being sampled, but it has few enough scenarios to check them all. This is the true number that match the filters, counted in the background.' +
+              (s.exact()?.helped ? ` (${printNumber(s.exact()!.helped)} of them were checked ${s.sharing.credit()}.)` : '')
+            }
           >
             {exactly()}
           </span>
@@ -149,6 +155,7 @@ export function StatusBar() {
       <span class="reason">{run().reason}</span>
 
       <span class="controls">
+        <Sharing />
         <Show when={sampling() && s.filters().size > 0}>
           <button
             data-on={s.focusEnabled() ? '' : undefined}
@@ -195,5 +202,35 @@ export function StatusBar() {
         </span>
       </span>
     </footer>
+  );
+}
+
+/**
+ * The control for sharing this sheet's work with the other people who have it open. It
+ * is only there where the host has such a thing: in Patchwork, where the Tasks package is
+ * installed (see sharing.ts).
+ */
+function Sharing() {
+  const { sharing } = useSheet();
+  const machines = () => {
+    const n = sharing.machines();
+    return n === 0 ? 'nobody is working yet' : n === 1 ? '1 machine' : `${n} machines`;
+  };
+  return (
+    <Show when={sharing.available()}>
+      <button
+        class="sharing"
+        data-on={sharing.on() ? '' : undefined}
+        title={
+          sharing.problem() ??
+          (sharing.on()
+            ? 'The work of sampling this sheet is shared with the others who have it open and have turned this on. While it is open here, this browser does pieces of their work too. Click to stop.'
+            : 'Share the work of sampling this sheet with the others who have it open and turn this on: they draw scenarios for you, and while the sheet is open here, this browser draws some for them. Nothing is shared until you click.')
+        }
+        onClick={() => (sharing.on() ? sharing.turnOff() : sharing.turnOn())}
+      >
+        {sharing.on() ? `Sharing the work · ${machines()}` : 'Share the work'}
+      </button>
+    </Show>
   );
 }

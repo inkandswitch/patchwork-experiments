@@ -5,7 +5,7 @@
 // which of its values are still possible.
 
 import { For, Index, Show, createMemo, createSignal } from 'solid-js';
-import { printNumber, printValue } from '../lang/values';
+import { printNumber, printPercent, printValue } from '../lang/values';
 import type { Subject } from '../model/compile';
 import { isRangeValued, type Summary, type ValueCount } from '../model/analysis';
 import { RangeSlider } from './RangeSlider';
@@ -92,9 +92,7 @@ function ValueCheckbox(props: { addr: string; value: ValueCount; n: number }) {
   const s = useSheet();
   // Exact counts when every scenario was checked; shares of the sample otherwise.
   const share = () =>
-    s.run().mode === 'montecarlo'
-      ? `${((props.value.count / Math.max(1, props.n)) * 100).toFixed(1)}%`
-      : printNumber(props.value.count);
+    s.run().mode === 'montecarlo' ? printPercent(props.value.count, props.n) : printNumber(props.value.count);
 
   return (
     <label class="value-option" data-out={props.value.passing === 0 ? '' : undefined}>
@@ -112,7 +110,11 @@ function ValueCheckbox(props: { addr: string; value: ValueCount; n: number }) {
 /** For cells with too many distinct values to list: filter on a range of numbers. */
 function RangeFilter(props: { addr: string; summary: Summary }) {
   const s = useSheet();
-  const stats = () => props.summary.stats;
+  // (a range that isn't finite can't be laid out along a slider)
+  const stats = () => {
+    const stats = props.summary.stats;
+    return stats && Number.isFinite(stats.min) && Number.isFinite(stats.max) ? stats : null;
+  };
   const filter = () => {
     const f = s.filters().get(props.addr);
     return f?.kind === 'range' ? f : null;

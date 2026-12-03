@@ -26,6 +26,8 @@ export interface Focus extends Sample, ConditionedStatus {
   /** The filters these scenarios satisfy. */
   filters: Filters;
   target: number;
+  /** How many of the `n` scenarios were found somewhere else and added (see FocusEvaluation.add). */
+  helped: number;
   /** True once there are enough scenarios, or the search has failed. */
   done: boolean;
 }
@@ -93,6 +95,10 @@ export class FocusEvaluation {
   private readonly sampler: ReturnType<NonNullable<CompiledSheet['engine']>['conditionedSampler']> | null;
   private readonly keys: string[] = [];
   private readonly checks: [string, Filter][];
+  /** How the searches somewhere else that have found scenarios went, taken together (see add). */
+  private elsewhere: ConditionedStatus | null = null;
+  /** How many searches that is. */
+  private searches = 0;
 
   constructor(compiled: CompiledSheet, filters: Filters, settings: FocusSettings) {
     const conditions = compiled.engine ? conditionsFor(compiled, filters) : null;
@@ -114,6 +120,7 @@ export class FocusEvaluation {
       filters,
       columns,
       n: 0,
+      helped: 0,
       target: settings.target,
       done: this.sampler === null,
       phase: this.sampler ? 'searching' : 'failed',
@@ -147,8 +154,47 @@ export class FocusEvaluation {
       if (now() - start >= budgetMs) break;
     }
 
-    Object.assign(focus, sampler.status);
-    focus.done = focus.n >= focus.target || focus.phase === 'failed';
+    this.settle();
+  }
+
+  /**
+   * Adds matching scenarios that were found somewhere else (by a search of the same
+   * filters from a different seed: see pieces.ts) to a focus that is still going. Each
+   * search is a chain of its own, so these also bring variety that one chain lacks.
+   * `status` is how that search went. Until the search here has found its own way to the
+   * filters, what those searches say is what there is to say about how many scenarios
+   * match: the average of their estimates (each is rough, being from a small population;
+   * the error given for the average assumes they are equally so).
+   */
+  add(found: Sample & { status: ConditionedStatus }): void {
+    const { focus, keys } = this;
+    if (focus.done || !this.sampler || found.status.phase !== 'sampling') return;
+    const n = Math.min(found.n, focus.target - focus.n);
+    if (n <= 0) return;
+    for (const key of keys) {
+      const [from, to] = [found.columns[key] ?? [], focus.columns[key]];
+      for (let i = 0; i < n; i++) to.push(from[i]);
+    }
+    focus.n += n;
+    focus.helped += n;
+    const [before, k] = [this.elsewhere, ++this.searches];
+    this.elsewhere = {
+      ...found.status,
+      probability: before ? before.probability + (found.status.probability - before.probability) / k : found.status.probability,
+      relativeError: Math.max(found.status.relativeError, before ? before.relativeError * Math.sqrt(k - 1) : 0) / Math.sqrt(k),
+      evaluations: (before?.evaluations ?? 0) + found.status.evaluations,
+      produced: (before?.produced ?? 0) + found.status.produced,
+    };
+    this.settle();
+  }
+
+  /** Brings the focus up to date with the search. */
+  private settle(): void {
+    const { focus } = this;
+    const here = this.sampler!.status;
+    Object.assign(focus, here.phase !== 'sampling' && this.elsewhere ? this.elsewhere : here);
+    // (a search that failed here is over, whatever was found elsewhere)
+    focus.done = focus.n >= focus.target || here.phase === 'failed';
   }
 }
 
@@ -178,6 +224,11 @@ export class Focuser {
     this.evaluation = new FocusEvaluation(compiled, filters, settings);
     this.lastPublished = 0;
     this.timer = setTimeout(this.step, 0);
+  }
+
+  /** Adds scenarios that were found somewhere else to the current search (see FocusEvaluation.add). */
+  add(found: Sample & { status: ConditionedStatus }): void {
+    this.evaluation?.add(found);
   }
 
   stop(): void {
