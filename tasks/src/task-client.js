@@ -271,6 +271,9 @@ export async function cancel(repo, queueUrl, key) {
  * to name nothing while the task is still wanted and unheard, it is listed
  * again (see `mayRelist`).
  *
+ * With `only`, it follows `from` and never the key: for a task its queue no
+ * longer lists (see queue-history.js), whose key may name another by now.
+ *
  * It reports nothing until it has the queue's document, asking for it again
  * every two seconds: what the key names can only be read there, and
  * `missing` from here always means the queue said so. A page that must say
@@ -279,7 +282,7 @@ export async function cancel(repo, queueUrl, key) {
  * @param {string} queueUrl
  * @param {string} key
  * @param {(view: TaskView) => void} onChange
- * @param {{ keep?: boolean, from?: string }} [options]
+ * @param {{ keep?: boolean, from?: string, only?: boolean }} [options]
  * @returns {() => void}
  */
 export function watch(repo, queueUrl, key, onChange, options = {}) {
@@ -368,7 +371,7 @@ export function watch(repo, queueUrl, key, onChange, options = {}) {
   };
 
   const follow = () => {
-    const listed = entryAt(queue?.doc(), key);
+    const listed = options.only ? null : entryAt(queue?.doc(), key);
     if (listed) {
       last = listed.taskUrl;
     }

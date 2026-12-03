@@ -427,6 +427,11 @@
   white-space: nowrap;
 }
 
+.tq-task-when {
+  flex: none;
+  font-size: 0.8125rem;
+}
+
 .tq-task-detail {
   display: flex;
   flex-direction: column;

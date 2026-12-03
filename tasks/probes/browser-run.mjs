@@ -1242,10 +1242,23 @@ try {
     await E.waitFor(stateIs(key, "cancelled", "failed", "succeeded"), GRACE_MS + 10_000);
     const last = await E.js(`probe.last(${J(key)})`);
     const run = seen.tasks.find((t) => t.runs.length > 0)?.runs[0] ?? "";
+    // ended, the queue lists it no longer, and its browser shows it under Recent, from the queue's history
+    const isPast = "probe.queueView()?.past.some((t) => /eleven/.test(t.row))";
+    await E.waitFor(isPast, 10_000).catch(() => {});
+    const after = await E.js("probe.queueView()");
+    const past = after.past.find((t) => /eleven/.test(t.row));
     check(
-      "11 the queue browser marks this browser's pool, names a run's pool, and its Stop stops the task",
-      seen.serving.some((line) => /Chrome on macOS \(\w{4}\)this browser/.test(line)) && /run by Chrome on macOS \(\w{4}\): openthis browser/.test(run) && pressed && last.state === "cancelled",
-      `serving ${J(seen.serving)}; run line ${J(run)}; Stop pressed ${pressed}; then ${J(await E.js(`probe.states(${J(key)})`))}, runs ${J(runsOf(last))}`,
+      "11 the queue browser marks this browser's pool, names a run's pool, and its Stop stops the task; ended, the task is under Recent as stopped, first, with no Stop, and listed no more",
+      seen.serving.some((line) => /Chrome on macOS \(\w{4}\)this browser/.test(line)) &&
+        /run by Chrome on macOS \(\w{4}\): openthis browser/.test(run) &&
+        pressed &&
+        last.state === "cancelled" &&
+        !!past &&
+        /stopped/.test(past.row) &&
+        !past.stop &&
+        after.past[0] === past &&
+        !after.tasks.some((t) => /eleven/.test(t.row)),
+      `serving ${J(seen.serving)}; run line ${J(run)}; Stop pressed ${pressed}; then ${J(await E.js(`probe.states(${J(key)})`))}, runs ${J(runsOf(last))}; recent ${J(after.past.slice(0, 3))} of ${after.past.length}; listed ${J(after.tasks.map((t) => t.row))}`,
     );
   }
 

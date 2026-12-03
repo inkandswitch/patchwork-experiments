@@ -234,7 +234,7 @@ const probe = {
     queueView = null;
   },
 
-  /** What the queue browser shows: the pools heard serving, its line for this browser's pool, and each task row with its runs. */
+  /** What the queue browser shows: the pools heard serving, its line for this browser's pool, each listed task's row with its runs, and the rows of what it lately listed. */
   queueView() {
     const view = document.querySelector('#queue-view');
     if (!view) return null;
@@ -247,7 +247,12 @@ const probe = {
         const line = view.querySelector('.tq-pool-here');
         return line ? { state: line.dataset.poolState, text: line.textContent } : null;
       })(),
-      tasks: [...view.querySelectorAll('details.tq-task')].map((details) => ({
+      // what the queue no longer lists, read from its history: each row's words, and whether it can be stopped
+      past: [...view.querySelectorAll('.tq-past details.tq-task')].map((details) => ({
+        row: details.querySelector('summary')?.textContent,
+        stop: !!details.querySelector('summary button'),
+      })),
+      tasks: [...view.querySelectorAll('details.tq-task')].filter((details) => !details.closest('.tq-past')).map((details) => ({
         row: details.querySelector('summary')?.textContent,
         runs: [...details.querySelectorAll('.tq-runs li')].map((li) => li.textContent),
         stop: !!details.querySelector('summary button'),

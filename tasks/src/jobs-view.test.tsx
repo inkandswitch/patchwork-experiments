@@ -3,7 +3,8 @@
 // the queue has what it needs, shows a task's code on request, and never
 // shows what an input keeps under `keys`.
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as Automerge from '@automerge/automerge';
 import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import type { Queue } from './datatype';
@@ -19,8 +20,8 @@ vi.mock('./task-client.js', async (importOriginal) => ({
   ask: async () => ({}),
   cancel: async () => true,
   // every task reads waiting, as one nobody has taken does
-  watch: (_repo: unknown, _queueUrl: string, key: string, onChange: (view: unknown) => void) => {
-    watched.push(key);
+  watch: (_repo: unknown, _queueUrl: string, key: string, onChange: (view: unknown) => void, options?: { from?: string; only?: boolean }) => {
+    watched.push(options?.only ? `${key} (only ${options.from})` : key);
     onChange({ key, state: 'waiting', taskUrl: `automerge:${key}`, importUrl: 'data:text/javascript,', input: null, progress: null, logs: [], result: undefined, error: null, runs: [], ...views[key] });
     return () => unwatched.push(key);
   },
@@ -49,6 +50,58 @@ describe('the queue view', () => {
     expect(unwatched).toEqual(['a']);
     dispose();
     expect(unwatched).toEqual(['a', 'b']);
+  });
+});
+
+describe('what a queue lately listed', () => {
+  beforeEach(() => {
+    watched.length = 0;
+    unwatched.length = 0;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    for (const key of Object.keys(views)) {
+      delete views[key];
+    }
+  });
+
+  it('is shown under what it lists, read from its history: each task followed for itself, with no way to stop it, and read again as the queue changes', () => {
+    vi.useFakeTimers();
+    let doc = Automerge.from<Queue>({ jobs: { a: entry(1), b: entry(2) } });
+    doc = Automerge.change(doc, (queue) => {
+      delete queue.jobs.a;
+    });
+    views.a = { state: 'succeeded', result: 'done' };
+    const [queue, setQueue] = createSignal<Queue>(doc);
+    const element = document.createElement('div');
+    const dispose = render(() => <JobsSection handle={{ url: 'automerge:queue' } as any} queue={queue()} />, element);
+    expect(watched).toEqual(['b', 'a (only automerge:task1)']);
+    const past = element.querySelector('.tq-past')!;
+    expect(past.querySelectorAll('.tq-task')).toHaveLength(1);
+    expect(past.textContent).toContain('done');
+    expect(past.querySelector('button')).toBeNull();
+    // the listed task is not among them, and can be stopped
+    expect(element.querySelectorAll('.tq-task')).toHaveLength(2);
+    expect(element.querySelector('.tq-section:not(.tq-past) .tq-task button')?.textContent).toBe('Stop');
+
+    setQueue(Automerge.change(doc, (it) => {
+      delete it.jobs.b;
+    }));
+    // not at once: a burst of changes is one reading
+    expect(past.querySelectorAll('.tq-task')).toHaveLength(1);
+    vi.advanceTimersByTime(600);
+    expect(past.querySelectorAll('.tq-task')).toHaveLength(2);
+    // the row that was there is the row that is there
+    expect(watched).toEqual(['b', 'a (only automerge:task1)', 'b (only automerge:task2)']);
+    expect(unwatched).toEqual(['b']);
+    dispose();
+  });
+
+  it('is not shown for a queue that never stopped listing anything', () => {
+    const element = document.createElement('div');
+    const dispose = render(() => <JobsSection handle={{ url: 'automerge:queue' } as any} queue={Automerge.from<Queue>({ jobs: { a: entry(1) } })} />, element);
+    expect(element.querySelector('.tq-past')).toBeNull();
+    dispose();
   });
 });
 

@@ -423,7 +423,13 @@ the queue's document, what is heard on the queue's channel), and never starting 
   into the task as a `data:` URL), links to the file when a browser can open it, and has Show
   code, which loads the source (a `data:` URL decoded where it stands, anything else with
   `fetch`, which the site's service worker answers for a package's files) and shows up to about
-  200 KB of it. Nothing is loaded until a person asks, and once per opening.
+  200 KB of it. Nothing is loaded until a person asks, and once per opening. Under what is
+  listed, **Recent** shows the last 20 tasks the queue stopped listing, latest first, each as
+  it stands in its own document: how it ended, its result or what went wrong, its records and
+  its log. A queue keeps no list of what has ended; these are read from the history of the
+  queue's document (`src/queue-history.js`), which has every entry that was ever deleted or
+  written over. Reading them costs about 10 ms on a history of 10,000 changes, so it is done at
+  most twice a second while the queue changes.
 
 **On a machine.** `pnpm build:node`, then `node dist-node/host.mjs` with:
 

@@ -135,7 +135,7 @@ const beat = (task: DocHandle<any>, run: string, more: Record<string, unknown> =
 const line = (message: string) => ({ timestampMillis: 0, message });
 
 /** A watcher that keeps every view it is given. */
-function follow(repo: Repo, queueUrl: AutomergeUrl, key: string, options?: { keep?: boolean; from?: string }) {
+function follow(repo: Repo, queueUrl: AutomergeUrl, key: string, options?: { keep?: boolean; from?: string; only?: boolean }) {
   const views: TaskView[] = [];
   const stop = watch(repo, queueUrl, key, (view) => views.push(view), options);
   return {
@@ -565,6 +565,26 @@ describe('watch', () => {
     expect(watcher.states()).not.toContain('missing');
     expect(watcher.last).toMatchObject({ state: 'waiting', taskUrl: task.url });
     watcher.stop();
+  });
+
+  it('with `only`, follows the task it was given and never the key: its ending is reported though the key names another task by then', async () => {
+    const { repo, queue } = world();
+    const first = listed(repo, queue, 'k', [opened('r')]);
+    const watcher = follow(repo, queue.url, 'k', { from: first.url, only: true });
+    const byKey = follow(repo, queue.url, 'k', { from: first.url });
+    await settle();
+    // the key is asked for again, over the first: a watcher of the key moves on
+    const second = repo.create<Task>({ importUrl: CODE, input: 'second', key: 'k', runs: [] });
+    queue.change((it) => listTask(it, 'k', { taskUrl: second.url, askedAt: Date.now() }, first.url));
+    await settle();
+    expect(byKey.last.taskUrl).toBe(second.url);
+    expect(watcher.last.taskUrl).toBe(first.url);
+    complete(first, 'r', 'succeeded', { result: 'done' });
+    await settle();
+    expect(watcher.last).toMatchObject({ state: 'succeeded', taskUrl: first.url, result: 'done' });
+    expect(watcher.views.map((view) => view.taskUrl)).not.toContain(second.url);
+    watcher.stop();
+    byKey.stop();
   });
 
   it("hears a new task afresh when the key moves to it: what was heard of the first task's runs does not count for the second, even under the same run names", async () => {
