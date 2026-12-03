@@ -237,6 +237,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* (the range a filter picks out, between the ends of a chart's axis) */
+.ambsheet .range-labels .picked {
+  color: var(--ambsheet-accent);
+}
+
 /* ---------- range slider ---------- */
 
 .ambsheet .range-slider {
@@ -489,6 +494,11 @@
   color: var(--ambsheet-muted);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+/* (no scenario matches the filters: what is shown is what the cell could be without them) */
+.ambsheet .cell-spread[data-out] {
+  color: var(--ambsheet-faint);
 }
 
 .ambsheet .cell-editor {
@@ -1195,4 +1205,45 @@
   background: var(--ambsheet-accent-soft);
   border-color: var(--ambsheet-accent);
   position: relative;
+}
+
+/* ---------- on a narrow screen ---------- */
+
+/* There is no room for three columns side by side on a phone, so they are stacked: the
+   sheet, then the selected cell's details, then the filters, each scrolling by itself.
+   The status bar takes as many lines as it needs. */
+@media (max-width: 700px) {
+  .ambsheet {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 5fr) minmax(0, 4fr) minmax(0, 3fr) auto;
+  }
+
+  .ambsheet .filters {
+    order: 1;
+    border-right: none;
+    border-top: 1px solid var(--ambsheet-border);
+  }
+
+  .ambsheet .details {
+    border-left: none;
+    border-top: 1px solid var(--ambsheet-border);
+  }
+
+  .ambsheet .status {
+    order: 2;
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .ambsheet .status .reason {
+    display: none;
+  }
+
+  .ambsheet .status .controls {
+    flex-wrap: wrap;
+  }
+
+  .ambsheet .formula-bar .address {
+    width: 3.5em;
+  }
 }

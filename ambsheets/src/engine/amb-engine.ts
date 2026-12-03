@@ -510,6 +510,39 @@ export class AmbEngine<ATs = any, FTs = any> {
     return new Sampler(genScenarios(0, {}), filterSets);
   }
 
+  /**
+   * Every scenario there is, one after another (in the exhaustive sampler's order), for
+   * whoever means to look at only a few cells of each: a formula is computed when it is
+   * first read (see scenarioFns), and no analysis is kept. That makes a scenario several
+   * times cheaper to visit than the exhaustive sampler does. Every amb has to be finite.
+   */
+  *scenarios(): Generator<Scenario<ATs, FTs>, void> {
+    const ambDict = this.makeAmbDict(new AmbFactory(Math.random));
+    const ambs = entries(ambDict) as [string, Amb<any>][];
+    if (!ambs.every(([_, amb]) => amb instanceof FiniteAmb)) {
+      throw new Error('only an engine whose ambs are all finite has scenarios to go through');
+    }
+    const finite = ambs.map(([_, amb]) => amb as FiniteAmb<any>);
+    const { lazy } = this.scenarioFns(ambDict);
+    // An odometer: the last amb turns fastest, and a turn that comes round moves the one before it.
+    const current = finite.map((amb) => amb.nextExhaustive());
+    for (let turned = 0; turned >= 0; ) {
+      const values: Record<string, any> = {};
+      for (let idx = 0; idx < ambs.length; idx++) {
+        values[ambs[idx][0]] = current[idx];
+      }
+      yield lazy(values as Partial<Scenario<ATs, FTs>>);
+      for (turned = finite.length - 1; turned >= 0; turned--) {
+        const amb = finite[turned];
+        if ((current[turned] = amb.nextExhaustive()) !== undefined) {
+          break;
+        }
+        amb.rewind();
+        current[turned] = amb.nextExhaustive();
+      }
+    }
+  }
+
   private computeFormulasFn(
     ambDict: Ambs<ATs>
   ): (scenario: Partial<Scenario<ATs, FTs>>) => Scenario<ATs, FTs> {

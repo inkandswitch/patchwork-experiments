@@ -1,0 +1,33 @@
+<!doctype html>
+<!--
+  A stand-in for a Patchwork page, for probes/share-run.mjs: as much of the site as
+  ambsheets and the Tasks package need between them. The harness serves the two built
+  packages at /ambsheets and /dist, and the site's modules at /vendor under the names
+  the site's import map gives them (as ../../tasks/probes/browser-run does).
+-->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>ambsheets sharing probe</title>
+    <script type="importmap">
+      {
+        "imports": {
+          "@automerge/automerge": "/vendor/automerge-slim.js",
+          "@automerge/automerge/slim": "/vendor/automerge-slim.js",
+          "@automerge/automerge-repo": "/vendor/automerge-repo-slim.js",
+          "@automerge/automerge-repo/slim": "/vendor/automerge-repo-slim.js",
+          "@automerge/automerge-repo-storage-indexeddb": "/vendor/automerge-repo-storage-indexeddb.js",
+          "@automerge/automerge-repo-network-messagechannel": "/vendor/automerge-repo-network-messagechannel.js",
+          "@automerge/automerge-subduction/slim": "/vendor/automerge-subduction-slim.js",
+          "solid-js": "/vendor/solid-js.js",
+          "solid-js/web": "/vendor/solid-js-web.js",
+          "solid-js/store": "/vendor/solid-js-store.js",
+          "@inkandswitch/patchwork-plugins": "/vendor/patchwork-plugins.js",
+          "@inkandswitch/patchwork-filesystem": "/vendor/patchwork-filesystem.js"
+        }
+      }
+    </script>
+    <script type="module" src="/probe/page.js"></script>
+  </head>
+  <body></body>
+</html>

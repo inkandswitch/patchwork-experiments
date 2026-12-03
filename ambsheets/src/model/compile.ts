@@ -20,6 +20,7 @@ import * as d3 from 'd3-random';
 import { AmbEngine } from '../engine/amb-engine';
 import { builtins } from '../lang/builtins';
 import { DISTRIBUTIONS, checkArgs } from './distributions';
+import type { Pattern } from './patterns';
 import {
   isAmbNode,
   parseCell,
@@ -857,11 +858,13 @@ function expandAmbParts(parts: AmbPart[]): BasicRawValue[] | ASError {
 
 type AmbFactory = Parameters<ConstructorParameters<typeof AmbEngine<any, any>>[0]>[0];
 
-function makeAmb(factory: AmbFactory, spec: AmbSpec) {
+function makeAmb(factory: AmbFactory, spec: AmbSpec, only: Pattern[number] = '*') {
   switch (spec.kind) {
     case 'discrete':
-    case 'pick':
-      return factory.oneOf(Array.from({ length: ambSize(spec) }, (_, i) => i));
+    case 'pick': {
+      const [from, to] = only === '*' ? [0, ambSize(spec)] : only;
+      return factory.oneOf(Array.from({ length: to - from }, (_, i) => from + i));
+    }
     case 'normal':
       return factory.normal(spec.mean, spec.stdev);
     case 'uniform':
@@ -873,9 +876,9 @@ function makeAmb(factory: AmbFactory, spec: AmbSpec) {
   }
 }
 
-function makeEngine(ambs: AmbInfo[], cells: CellInfo[]): AmbEngine<any, any> {
+function makeEngine(ambs: AmbInfo[], cells: CellInfo[], pattern: Pattern = []): AmbEngine<any, any> {
   return new AmbEngine<any, any>(
-    (factory) => Object.fromEntries(ambs.map((amb) => [amb.key, makeAmb(factory, amb.spec)])),
+    (factory) => Object.fromEntries(ambs.map((amb, i) => [amb.key, makeAmb(factory, amb.spec, pattern[i])])),
     Object.fromEntries([
       ...cells.map((info) => [info.addr, info.fn!]),
       // (ambs inside formulas have formulas of their own: see compileAmb)
@@ -883,6 +886,13 @@ function makeEngine(ambs: AmbInfo[], cells: CellInfo[]): AmbEngine<any, any> {
     ]),
   );
 }
+
+/**
+ * An engine for the scenarios of a sheet that fit a pattern (see patterns.ts), and no
+ * others: each amb has only the choices that the pattern leaves it.
+ */
+export const engineWithin = (compiled: CompiledSheet, pattern: Pattern): AmbEngine<any, any> =>
+  makeEngine(compiled.ambs, compiled.varying, pattern);
 
 /**
  * All the values a varying cell takes, for deambify(). This runs a little model of its

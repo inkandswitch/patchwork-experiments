@@ -8,6 +8,7 @@ import { summarize, viewOf, type Filter, type Filters } from '../src/model/analy
 import { compileSheet } from '../src/model/compile';
 import type { ExactCount } from '../src/model/exact';
 import type { Focus } from '../src/model/focus';
+import { cellsOf, focusPiece, workOut } from '../src/model/pieces';
 import { EvaluationServer, RemoteEvaluator } from '../src/model/remote';
 import { DEFAULT_SETTINGS, evaluate, type EvalSettings, type Run } from '../src/model/run';
 import { BUDGET, sheet } from './sheet';
@@ -139,5 +140,24 @@ describe('evaluating in a worker', () => {
     server.dispose();
     expect(focuses.length).toBe(seenFocuses);
     expect(counts.length).toBe(seenCounts);
+  });
+
+  test('a search that is finished by what was found elsewhere says that it is', async () => {
+    // Three thousand-sided dice that come to 2995 or more: 56 throws in a billion. The
+    // search here has found nothing yet when a piece arrives with all that was wanted.
+    // There is then no more work for the worker to do, and it still has to report what
+    // it was given.
+    const data = sheet({ A1: '{1 to 1000}', A2: '{1 to 1000}', A3: '{1 to 1000}', A4: '=A1 + A2 + A3 >= 2995' });
+    const { client, focuses, until, server } = connect();
+    const filters: Filters = new Map([['A4', only(true)]]);
+    client.setSheet(compileSheet(data), data, DEFAULT_SETTINGS, false);
+    client.focus(filters, { target: 300, seed: 0.5 });
+    await until(() => focuses.length > 0);
+    expect(focuses.at(-1)!.done).toBe(false);
+    client.addToFocus(workOut(focusPiece(cellsOf(data), filters, 0.5, 0, 300)));
+    await until(() => focuses.at(-1)?.done === true);
+    server.dispose();
+    expect(focuses.at(-1)).toMatchObject({ n: 300, helped: 300 });
+    expect(focuses.at(-1)!.columns.A4).toHaveLength(300);
   });
 });

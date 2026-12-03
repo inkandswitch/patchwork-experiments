@@ -4,17 +4,20 @@
 
 import { For, Index, Show, createMemo, createSignal } from 'solid-js';
 import { examples } from '../examples';
-import { isError, posOf, printNumber, printValue } from '../lang/values';
+import { isError, posOf, printNumber, printPercent, printValue } from '../lang/values';
 import { ambLabel, ambSize, displayName, options, type AmbInfo, type CellInfo } from '../model/compile';
 import {
   aggregate,
+  density,
   histogram,
   isRangeValued,
   lineChart,
   pivot,
   tableDimensions,
   type Aggregation,
+  type Bin,
   type Filter,
+  type Histogram,
   type NumberSummary,
   type Summary,
 } from '../model/analysis';
@@ -128,11 +131,12 @@ function Section(props: { title: string; children: any }) {
 function Viewers(props: { info: CellInfo; summary: Summary }) {
   const s = useSheet();
   const values = () => props.summary.values;
+  // The histogram is of the cell's numbers, whatever else it is in other scenarios (an
+  // error, say, when its formula divides by something that can be 0).
+  const chart = createMemo(() => histogram(s.view(), props.info.addr));
   const numeric = () => {
     const vs = values();
-    return vs === null
-      ? props.summary.stats !== null
-      : vs.filter((v) => typeof v.value === 'number').length > 1;
+    return vs === null ? chart() !== null : vs.filter((v) => typeof v.value === 'number').length > 1;
   };
   // the choices this cell depends on (other than the cell itself, if it is one)
   const dependencies = () =>
@@ -188,7 +192,7 @@ function Viewers(props: { info: CellInfo; summary: Summary }) {
       </Show>
       <Show when={numeric()}>
         <Section title="Histogram">
-          <HistogramViewer info={props.info} />
+          <HistogramViewer info={props.info} data={chart()} />
         </Section>
       </Show>
       <Show when={showTable()}>
@@ -209,7 +213,7 @@ function Viewers(props: { info: CellInfo; summary: Summary }) {
 function useShare() {
   const s = useSheet();
   return (count: number, n: number) =>
-    s.run().mode === 'montecarlo' ? `${((count / Math.max(1, n)) * 100).toFixed(1)}%` : `×${printNumber(count)}`;
+    s.run().mode === 'montecarlo' ? printPercent(count, n) : `×${printNumber(count)}`;
 }
 
 /** One little pile of cards per distinct value. Hover to preview a filter, click to pin it. */
@@ -248,83 +252,106 @@ function Stacks(props: { info: CellInfo; summary: Summary }) {
 const CHART_WIDTH = 300;
 const CHART_HEIGHT = 96;
 
-function HistogramViewer(props: { info: CellInfo }) {
+function HistogramViewer(props: { info: CellInfo; data: Histogram | null }) {
   const s = useSheet();
   const addr = () => props.info.addr;
-  const data = createMemo(() => histogram(s.view(), addr()));
-  const tallest = () => Math.max(1, ...data()!.bins.map((bin) => bin.count));
-  // When the matching scenarios are a sample of their own (see focus.ts), their counts
-  // say nothing about how common they are, so their bars get a scale of their own.
-  const tallestPassing = () =>
-    data()!.separate ? Math.max(1, ...data()!.bins.map((bin) => bin.passing)) : tallest();
-  const barWidth = () => CHART_WIDTH / data()!.bins.length;
-  const height = (count: number, most = tallest()) => (count / most) * CHART_HEIGHT;
+  const data = () => props.data!;
+
+  // Across: the bins side by side, each as wide as what it covers.
+  const left = () => data().bins[0].x0;
+  const right = () => data().bins[data().bins.length - 1].x1;
+  const x = (value: number) => ((value - left()) / (right() - left())) * CHART_WIDTH;
+  const percentAcross = (value: number) => (x(value) / CHART_WIDTH) * 100;
+  // Up: the densest bin's bar is as tall as the chart. When the matching scenarios are a
+  // sample of their own (see focus.ts), their counts say nothing about how common they
+  // are, so their bars get a scale of their own.
+  const height = (bin: Bin, count: number, peak: number) =>
+    peak > 0 ? (density(bin, count) / peak) * CHART_HEIGHT : 0;
 
   const rangeFilter = () => {
     const f = s.filters().get(addr());
     return f?.kind === 'range' ? f : null;
   };
-  const lo = () => Math.max(data()!.min, rangeFilter()?.min ?? -Infinity);
-  const hi = () => Math.min(data()!.max, rangeFilter()?.max ?? Infinity);
+  const lo = () => Math.max(data().min, rangeFilter()?.min ?? -Infinity);
+  const hi = () => Math.min(data().max, rangeFilter()?.max ?? Infinity);
+  /** How many scenarios the chart leaves out, because the cell isn't a number in them. */
+  const leftOut = () => s.run().n - data().all.count;
 
   const hoverBin = (i: number) => {
-    const bin = data()!.bins[i];
-    const last = i === data()!.bins.length - 1;
+    const bin = data().bins[i];
+    const last = i === data().bins.length - 1;
     const filter: Filter = { kind: 'range', min: bin.x0, max: bin.x1, maxExclusive: !last };
     s.setHover(new Map([[addr(), filter]]));
   };
 
   return (
-    <Show when={data()} fallback={<div class="hint">No numbers to chart.</div>}>
+    <Show when={props.data} fallback={<div class="hint">No numbers to chart.</div>}>
       <div class="histogram">
         <svg
           viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
           preserveAspectRatio="none"
           onMouseLeave={() => s.setHover(null)}
         >
-          <Index each={data()!.bins}>
-            {(bin, i) => (
-              <g onMouseEnter={() => hoverBin(i)}>
-                {/* a full-height (invisible) target, so short bars are easy to point at */}
-                <rect class="target" x={i * barWidth()} y="0" width={barWidth()} height={CHART_HEIGHT} />
-                <rect
-                  class="bar"
-                  x={i * barWidth() + 0.5}
-                  y={CHART_HEIGHT - height(bin().count)}
-                  width={Math.max(0.5, barWidth() - 1)}
-                  height={height(bin().count)}
-                />
-                <rect
-                  class="bar passing"
-                  x={i * barWidth() + 0.5}
-                  y={CHART_HEIGHT - height(bin().passing, tallestPassing())}
-                  width={Math.max(0.5, barWidth() - 1)}
-                  height={height(bin().passing, tallestPassing())}
-                />
-              </g>
-            )}
+          <Index each={data().bins}>
+            {(bin, i) => {
+              const width = () => x(bin().x1) - x(bin().x0);
+              const all = () => height(bin(), bin().count, data().peak.all);
+              const passing = () => height(bin(), bin().passing, data().peak.passing);
+              return (
+                <g onMouseEnter={() => hoverBin(i)}>
+                  {/* a full-height (invisible) target, so short bars are easy to point at */}
+                  <rect class="target" x={x(bin().x0)} y="0" width={width()} height={CHART_HEIGHT} />
+                  <rect
+                    class="bar"
+                    x={x(bin().x0) + 0.5}
+                    y={CHART_HEIGHT - all()}
+                    width={Math.max(0.5, width() - 1)}
+                    height={all()}
+                  />
+                  <rect
+                    class="bar passing"
+                    x={x(bin().x0) + 0.5}
+                    y={CHART_HEIGHT - passing()}
+                    width={Math.max(0.5, width() - 1)}
+                    height={passing()}
+                  />
+                </g>
+              );
+            }}
           </Index>
         </svg>
-        <RangeSlider
-          min={data()!.min}
-          max={data()!.max}
-          lo={lo()}
-          hi={hi()}
-          onChange={(min, max) =>
-            s.setFilter(addr(), min <= data()!.min && max >= data()!.max ? null : { kind: 'range', min, max })
-          }
-        />
-        <div class="range-labels">
-          <span>{printNumber(lo())}</span>
-          <span>{printNumber(hi())}</span>
+        {/* The slider runs from the smallest number to the largest. Those are the ends of
+            the chart, unless the numbers are on a grid: then they are in the middle of the
+            first bar and of the last, and the slider is set in to be under them. */}
+        <div style={{ 'margin-left': percentAcross(data().min) + '%', 'margin-right': 100 - percentAcross(data().max) + '%' }}>
+          <RangeSlider
+            min={data().min}
+            max={data().max}
+            lo={lo()}
+            hi={hi()}
+            whole={data().whole}
+            onChange={(min, max) =>
+              s.setFilter(addr(), min <= data().min && max >= data().max ? null : { kind: 'range', min, max })
+            }
+          />
+          {/* The ends of the axis, whatever the filter: under a chart, numbers at the ends read as its extent. */}
+          <div class="range-labels">
+            <span>{printNumber(data().min)}</span>
+            <Show when={rangeFilter()}>
+              <span class="picked">
+                {printNumber(lo())} to {printNumber(hi())}
+              </span>
+            </Show>
+            <span>{printNumber(data().max)}</span>
+          </div>
         </div>
-        <StatsTable all={data()!.all} passing={data()!.passing} focused={data()!.separate} />
+        <StatsTable all={data().all} passing={data().passing} focused={data().separate} leftOut={leftOut()} />
       </div>
     </Show>
   );
 }
 
-function StatsTable(props: { all: NumberSummary; passing: NumberSummary | null; focused: boolean }) {
+function StatsTable(props: { all: NumberSummary; passing: NumberSummary | null; focused: boolean; leftOut: number }) {
   const s = useSheet();
   const rows: [string, (stats: NumberSummary) => number][] = [
     ['Count', (stats) => stats.count],
@@ -353,11 +380,14 @@ function StatsTable(props: { all: NumberSummary; passing: NumberSummary | null; 
           )}
         </For>
       </tbody>
-      <Show when={s.run().mode === 'montecarlo'}>
+      <Show when={s.run().mode === 'montecarlo' || props.leftOut > 0}>
         <caption>
-          Estimated from {printNumber(s.run().n)} sampled scenarios.
+          <Show when={s.run().mode === 'montecarlo'}>Estimated from {printNumber(s.run().n)} sampled scenarios. </Show>
+          <Show when={props.leftOut > 0}>
+            In {printNumber(props.leftOut)} of {s.run().mode === 'montecarlo' ? 'them' : 'the scenarios'} this cell
+            is not a number; those are left out here.{' '}
+          </Show>
           <Show when={props.focused}>
-            {' '}
             The filtered ones were sought out, and the blue bars are drawn to their own scale: they show where
             matching scenarios fall, not how common they are.
           </Show>

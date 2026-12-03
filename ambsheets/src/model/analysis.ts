@@ -238,6 +238,7 @@ function sortValues(values: ValueCount[], info: { spec: AmbSpec | null }) {
 }
 
 export interface Bin {
+  /** The numbers the bin covers: from x0 up to, but not including, x1. */
   x0: number;
   x1: number;
   count: number;
@@ -249,9 +250,13 @@ export interface NumberSummary extends Stats {
 }
 
 export interface Histogram {
+  /** Side by side, from `bins[0].x0` to the last one's `x1`. Not all need be as wide: see `density`. */
   bins: Bin[];
+  /** The smallest and the largest number there is (among all the scenarios, and the matching ones). */
   min: number;
   max: number;
+  /** True if every number is a whole number. */
+  whole: boolean;
   all: NumberSummary;
   passing: NumberSummary | null;
   /**
@@ -259,81 +264,199 @@ export interface Histogram {
    * `passing` aren't on the same scale, and each should be drawn relative to itself.
    */
   separate: boolean;
+  /**
+   * The density of the densest bin, which is what the tallest bar stands for: of all
+   * the scenarios, and of the matching ones. These are the same unless the matching
+   * scenarios are a sample of their own. Then theirs is of that whole sample, whatever
+   * the mask leaves of it, so that the bars don't rescale under the pointer.
+   */
+  peak: { all: number; passing: number };
 }
 
-/** A histogram of the numbers in a cell (ignoring any other values it has). */
+/**
+ * How tall a bar for `count` scenarios in a bin is: the scenarios per unit of what the
+ * bin covers. With bins that are equally wide that is just the count, scaled. But a bin
+ * that covers more than the others (see `layOut`) would otherwise be taller for it.
+ */
+export const density = (bin: Bin, count: number) => count / (bin.x1 - bin.x0);
+
+/**
+ * A histogram of the numbers in a cell, ignoring any other values it has. (Among them
+ * NaN and the infinities, which have no place on an axis.)
+ */
 export function histogram(view: View, addr: string, numBins = 20): Histogram | null {
   const { all: run, matching, mask } = view;
-  const column = run.columns[addr];
-  const matchingColumn = matching.columns[addr];
-  if (!column || !matchingColumn) return null;
+  if (!run.columns[addr] || !matching.columns[addr]) return null;
   const separate = isFocused(view);
-  const isNumber = (value: unknown): value is number =>
-    typeof value === 'number' && !Number.isNaN(value);
+  const matches = (row: number) => !mask || mask[row] === 1;
+  const numbers = (sample: Sample, each: (value: number, row: number) => void) => {
+    const column = sample.columns[addr];
+    for (let row = 0; row < sample.n; row++) {
+      const value = column[row];
+      if (typeof value === 'number' && Number.isFinite(value)) each(value, row);
+    }
+  };
 
+  // First, what there is: the numbers of all the scenarios, and of the matching ones...
   const all = new Accumulator();
   const passing = new Accumulator();
-  for (let i = 0; i < run.n; i++) {
-    const value = column[i];
-    if (!isNumber(value)) continue;
+  // ...and what the bins have to cover. That is every number of both samples, whether
+  // its scenario matches or not: the mask changes with what the pointer is over, and the
+  // bins mustn't move under the pointer.
+  const span = new Span();
+  numbers(run, (value, row) => {
     all.add(value);
-    if (!separate && (!mask || mask[i])) passing.add(value);
-  }
+    span.add(value);
+    if (!separate && matches(row)) passing.add(value);
+  });
   if (separate) {
-    for (let i = 0; i < matching.n; i++) {
-      const value = matchingColumn[i];
-      if (isNumber(value) && (!mask || mask[i])) passing.add(value);
-    }
+    numbers(matching, (value, row) => {
+      span.add(value);
+      if (matches(row)) passing.add(value);
+    });
   }
   if (all.count === 0) return null;
 
-  // (the matching scenarios may lie outside the range the others happened to cover)
-  const min = Math.min(all.min, passing.min);
-  const max = Math.max(all.max, passing.max);
-  // Whole numbers get bins that each cover the same number of them (2-4, 5-7, ...).
-  // Dividing their range evenly instead would give some bins one number more than
-  // others, which shows up as gaps and spikes that aren't in the data.
-  const whole = all.whole && passing.whole;
-  const width = whole ? Math.ceil((max - min + 1) / numBins) : (max - min) / numBins || 1;
-  const count = whole ? Math.ceil((max - min + 1) / width) : max === min ? 1 : numBins;
-  const bins: Bin[] = Array.from({ length: count }, (_, i) => ({
-    x0: min + i * width,
-    x1: min + (i + 1) * width,
-    count: 0,
-    passing: 0,
-  }));
-  const binOf = (value: number) => bins[Math.min(bins.length - 1, Math.floor((value - min) / width))];
-  for (let i = 0; i < run.n; i++) {
-    const value = column[i];
-    if (!isNumber(value)) continue;
-    const bin = binOf(value);
+  // Then, which bin each of them falls in.
+  const { bins, indexOf } = layOut(span, numBins);
+  /** (per bin, the numbers of the sample that was sought out: all of them, masked or not) */
+  const sought = bins.map(() => 0);
+  numbers(run, (value, row) => {
+    const bin = bins[indexOf(value)];
     bin.count++;
-    if (!separate && (!mask || mask[i])) bin.passing++;
-  }
+    if (!separate && matches(row)) bin.passing++;
+  });
   if (separate) {
-    for (let i = 0; i < matching.n; i++) {
-      const value = matchingColumn[i];
-      if (isNumber(value) && (!mask || mask[i])) binOf(value).passing++;
-    }
+    numbers(matching, (value, row) => {
+      const i = indexOf(value);
+      sought[i]++;
+      if (matches(row)) bins[i].passing++;
+    });
   }
 
-  return { bins, min, max, all: all.summary()!, passing: passing.summary(), separate };
+  const densest = (count: (bin: Bin, i: number) => number) =>
+    bins.reduce((most, bin, i) => Math.max(most, density(bin, count(bin, i))), 0);
+  const peak = densest((bin) => bin.count);
+
+  return {
+    bins,
+    min: span.min,
+    max: span.max,
+    whole: span.whole,
+    all: all.summary()!,
+    passing: passing.summary(),
+    separate,
+    peak: { all: peak, passing: separate ? densest((_, i) => sought[i]) : peak },
+  };
+}
+
+/**
+ * The bins for numbers that span `span`, and which of them a number belongs in.
+ *
+ * Ordinarily that is `numBins` bins, equally wide, from the smallest number to the
+ * largest. But numbers that lie on a grid (whole numbers; or 40, 60, 80; or 0.1, 0.2,
+ * 0.3) get bins that each cover the same number of its points: 2-4, 5-7, ... Dividing
+ * their range evenly instead would give some bins a point more than others, which shows
+ * up as gaps and spikes that aren't in the data. When the points don't divide evenly
+ * among the bins, the last bin takes the ones left over, and is that much wider.
+ *
+ * (Such a bin's edges are halfway between points of the grid, so each point is in the
+ * middle of its share of a bar, and no number is ever right on an edge.)
+ */
+function layOut(span: Span, numBins: number): { bins: Bin[]; indexOf: (value: number) => number } {
+  const { min, max, step } = span;
+  const bin = (x0: number, x1: number): Bin => ({ x0, x1, count: 0, passing: 0 });
+  if (max === min) return { bins: [bin(min - 0.5, min + 0.5)], indexOf: () => 0 };
+
+  if (step > 0) {
+    const pointOf = (value: number) => Math.round((value - min) / step);
+    const points = pointOf(max) + 1;
+    const perBin = Math.ceil(points / numBins);
+    const count = Math.floor(points / perBin);
+    const edge = (i: number) => min + ((i < count ? i * perBin : points) - 0.5) * step;
+    return {
+      bins: Array.from({ length: count }, (_, i) => bin(edge(i), edge(i + 1))),
+      indexOf: (value) => Math.min(count - 1, Math.floor(pointOf(value) / perBin)),
+    };
+  }
+
+  const width = (max - min) / numBins;
+  const edge = (i: number) => (i < numBins ? min + i * width : max);
+  return {
+    bins: Array.from({ length: numBins }, (_, i) => bin(edge(i), edge(i + 1))),
+    indexOf: (value) => Math.min(numBins - 1, Math.floor((value - min) / width)),
+  };
+}
+
+/** Numbers on a grid with more points than this are binned like any others: it would make no visible difference. */
+const MAX_GRID_POINTS = 10_000;
+
+/** What some numbers span, and the grid they lie on, if they lie on one. */
+class Span {
+  min = Infinity;
+  max = -Infinity;
+  /** True as long as every number has been a whole number. */
+  whole = true;
+  /**
+   * How far apart the points of the grid are: the largest step that all the numbers so
+   * far are a whole number of steps apart by. 0 when they aren't on a grid, and until
+   * there are two different numbers to tell by.
+   */
+  step = 0;
+  /** One of the numbers, which the others' distances are measured from. */
+  private origin: number | null = null;
+  private onGrid = true;
+
+  add(value: number) {
+    if (value < this.min) this.min = value;
+    if (value > this.max) this.max = value;
+    if (this.whole && !Number.isInteger(value)) this.whole = false;
+    if (!this.onGrid) return;
+    if (this.origin === null) {
+      this.origin = value;
+      return;
+    }
+    // Whole numbers are exact. Anything else may be off by floating point's rounding
+    // (3 * 0.1 is not quite 0.3), so a remainder as small as that counts as none.
+    const exact = Number.isInteger(value) && Number.isInteger(this.origin) && Number.isInteger(this.step);
+    const noise = exact ? 0 : 1e-10 * Math.max(Math.abs(value), Math.abs(this.origin));
+    this.step = commonStep(this.step, Math.abs(value - this.origin), noise);
+    // (the points only get more numerous from here, so there is no need to look further)
+    if (this.step > 0 && (this.max - this.min) / this.step >= MAX_GRID_POINTS) {
+      this.onGrid = false;
+      this.step = 0;
+    }
+  }
+}
+
+/**
+ * The largest step that `a` and `b` are both a whole number of: 10 for 20 and 50, 0.1
+ * for 0.3 and 0.5. (Euclid's algorithm, with remainders below `noise` taken for 0.)
+ */
+function commonStep(a: number, b: number, noise: number): number {
+  while (b > noise) [a, b] = [b, a % b];
+  return a;
 }
 
 class Accumulator {
   count = 0;
-  sum = 0;
-  sumOfSquares = 0;
   min = Infinity;
   max = -Infinity;
-  /** True as long as every value has been a whole number. */
-  whole = true;
+  /**
+   * The sums are of each value's distance from the first one, not of the values
+   * themselves: for numbers like 1,000,000,000 ± 1 the squares of the values are too
+   * large for what tells them apart to survive in a sum.
+   */
+  private first = 0;
+  private sum = 0;
+  private sumOfSquares = 0;
 
   add(value: number) {
-    if (this.whole && !Number.isInteger(value)) this.whole = false;
+    if (this.count === 0) this.first = value;
+    const distance = value - this.first;
     this.count++;
-    this.sum += value;
-    this.sumOfSquares += value * value;
+    this.sum += distance;
+    this.sumOfSquares += distance * distance;
     if (value < this.min) this.min = value;
     if (value > this.max) this.max = value;
   }
@@ -342,7 +465,7 @@ class Accumulator {
     if (this.count === 0) return null;
     const avg = this.sum / this.count;
     const variance = Math.max(0, this.sumOfSquares / this.count - avg * avg);
-    return { count: this.count, avg, min: this.min, max: this.max, stdev: Math.sqrt(variance) };
+    return { count: this.count, avg: this.first + avg, min: this.min, max: this.max, stdev: Math.sqrt(variance) };
   }
 }
 

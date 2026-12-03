@@ -120,4 +120,163 @@ export const examples: Example[] = [
       ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => ['A' + (i + 3), '{1 to 6}'])),
     },
   },
+  // The three below ask about something that almost never happens, which sampling at
+  // random hardly ever comes across: filtering on it starts a search (model/focus.ts),
+  // and the search is the work that people looking at the sheet can share (model/share.ts).
+  pokerHands(),
+  retirement(),
+  renovation(),
 ];
+
+/** The cells of a row, from a column on: row(4, 'B', ['a', 'b']) is { B4: 'a', C4: 'b' }. */
+function row(n: number, from: string, texts: string[]): Record<string, string> {
+  return Object.fromEntries(texts.map((text, i) => [String.fromCharCode(from.charCodeAt(0) + i) + n, text]));
+}
+
+function pokerHands(): Example {
+  const hand = ['B', 'C', 'D', 'E', 'F'];
+  const ranks = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
+  const deck = ['♠', '♥', '♦', '♣'].flatMap((suit, s) => ranks.map((rank, r) => [rank + suit, r + 2, s + 1]));
+  return {
+    name: 'Poker hands',
+    blurb:
+      'Five cards off a shuffled deck. A straight flush is 1 hand in 64,974, so a sample has none: filter on "Straight flush?" to have them found.',
+    cells: {
+      A1: 'Poker: five cards off the top of a shuffled deck',
+      A3: 'Deck',
+      B3: 'deck = permutation(H2:H53)',
+      A5: 'Card',
+      ...row(5, 'B', hand.map((_, i) => `=INDEX(deck, ${i + 1})`)),
+      A6: 'Rank',
+      ...row(6, 'B', hand.map((col) => `=VLOOKUP(${col}5, H2:J53, 2)`)),
+      A7: 'Rank, ace low',
+      ...row(7, 'B', hand.map((col) => `=IF(${col}6 = 14, 1, ${col}6)`)),
+      A8: 'Suit',
+      ...row(8, 'B', hand.map((col) => `=VLOOKUP(${col}5, H2:J53, 3)`)),
+      // 5 in all when the five ranks differ, 7 with one pair, 9 with two, 11 with three
+      // of a kind, 13 for a full house, 17 with four of a kind
+      A9: 'Cards of its rank',
+      ...row(9, 'B', hand.map((col) => '=' + hand.map((other) => `IF(${col}6 = ${other}6, 1, 0)`).join(' + '))),
+      A10: 'Suit of the first?',
+      ...row(10, 'B', hand.map((col) => `=IF(${col}8 = B8, 1, 0)`)),
+      A12: 'Alike',
+      B12: 'alike = SUM(B9:F9)',
+      A13: 'Suited',
+      B13: 'suited = SUM(B10:F10)',
+      A14: 'Spread',
+      B14: 'spread = MIN(MAX(B6:F6) - MIN(B6:F6), MAX(B7:F7) - MIN(B7:F7))',
+      A15: 'Hand',
+      B15: '=IF(AND(alike = 5, spread = 4, suited = 5), "Straight flush", IF(alike = 17, "Four of a kind", IF(alike = 13, "Full house", IF(suited = 5, "Flush", IF(AND(alike = 5, spread = 4), "Straight", IF(alike = 11, "Three of a kind", IF(alike = 9, "Two pair", IF(alike = 7, "One pair", "High card"))))))))',
+      A17: 'Four of a kind?',
+      B17: '=alike = 17',
+      // A search for something rare needs to be told when it is getting warmer (see
+      // "Filters that hardly anything matches" in the README): this counts the cards off
+      // suit, the pairs, and the gaps.
+      A18: 'Away from a straight flush',
+      B18: 'away = (5 - suited) + (alike - 5) / 2 + ABS(spread - 4)',
+      A19: 'Straight flush?',
+      B19: '=away = 0',
+      H1: 'Card',
+      I1: 'Rank',
+      J1: 'Suit',
+      ...Object.assign({}, ...deck.map((card, i) => row(i + 2, 'H', card.map(String)))),
+    },
+  };
+}
+
+function retirement(): Example {
+  const [first, last] = [10, 45]; // the rows for ages 65 to 100
+  return {
+    name: 'Will the money last?',
+    blurb:
+      'Retiring at 65 on the 4% rule, with a different market every year. About one future in six is broke by 100. Filter on "Broke by 80?" for the one in two thousand that nobody plans for.',
+    cells: {
+      A1: 'Will the money last?',
+      A3: 'Savings at 65',
+      B3: 'savings = 1000000',
+      A4: 'Spending per year',
+      B4: 'spending = 40000',
+      A5: 'Return above inflation',
+      B5: 'each year: normal(5%, 11%)',
+      A6: 'Broke by 80?',
+      B6: `=B${first + 15} <= 0`,
+      A7: 'Broke by 100?',
+      B7: `=B${last} <= 0`,
+      A8: 'Over time',
+      B8: `path = A${first}:B${last}`,
+      A9: 'Age',
+      B9: 'Balance',
+      C9: 'Return',
+      [`A${first}`]: '65',
+      [`B${first}`]: '=savings',
+      ...Object.assign(
+        {},
+        ...Array.from({ length: last - first }, (_, i) => {
+          const n = first + 1 + i;
+          return row(n, 'A', [String(66 + i), `=MAX(0, (B${n - 1} - spending) * (1 + C${n}))`, '=normal(0.05, 0.11)']);
+        }),
+      ),
+    },
+  };
+}
+
+function renovation(): Example {
+  // [what, materials: at least, most likely, at most; days of work: the same three]
+  type Quote = [string, [number, number, number], [number, number, number] | null];
+  const quotes: Quote[] = [
+    ['Demolition', [500, 800, 1500], [2, 3, 6]],
+    ['Framing and drywall', [1500, 2200, 4000], [4, 6, 11]],
+    ['Plumbing', [2000, 3000, 6000], [4, 6, 12]],
+    ['Electrical', [1500, 2500, 5000], [4, 6, 11]],
+    ['Cabinets', [10000, 14000, 23000], [2, 3, 5]],
+    ['Countertops', [3500, 5000, 9000], [1, 1.5, 3]],
+    ['Appliances', [6000, 8500, 14500], [0.5, 1, 2]],
+    ['Flooring', [2000, 3200, 6000], [2, 3, 6]],
+    ['Tile', [800, 1500, 3200], [2, 3, 6]],
+    ['Paint', [300, 500, 1000], [1.5, 2.5, 5]],
+    ['Permits and design', [2000, 3000, 6000], null],
+  ];
+  // [what, how likely, what it costs]: what may be found once the walls are open
+  const surprises: [string, number, number][] = [
+    ['Rot under the sink', 15, 6000],
+    ['Old wiring to replace', 10, 9000],
+    ['Asbestos to remove', 5, 12000],
+  ];
+  const q = 5; // the first quote's row
+  const s = q + quotes.length + 1; // the first surprise's
+  const end = s + surprises.length;
+  const triangular = (three: number[]) => `=triangular(${three.join(', ')})`;
+  return {
+    name: 'Kitchen renovation',
+    blurb:
+      'Eleven quotes, each a range of materials and of days, and three things that may be behind the walls. Filter on "Over $115k?" to see what it takes to go a third over budget.',
+    cells: {
+      A1: 'Kitchen renovation',
+      A2: 'A day of work',
+      B2: 'day = 650',
+      ...row(4, 'A', ['Quotes', 'Materials', 'Days', 'Cost']),
+      ...Object.assign(
+        {},
+        ...quotes.map(([what, materials, days], i) =>
+          row(q + i, 'A', [what, triangular(materials), days ? triangular(days) : '0', `=B${q + i} + C${q + i} * day`]),
+        ),
+      ),
+      [`A${s - 1}`]: 'If we find',
+      ...Object.assign(
+        {},
+        ...surprises.map(([what, chance, cost], i) => ({
+          [`A${s + i}`]: what,
+          [`D${s + i}`]: `={${cost}: ${chance}%, 0: ${100 - chance}%}`,
+        })),
+      ),
+      [`A${end + 1}`]: 'TOTAL',
+      [`D${end + 1}`]: `total = SUM(D${q}:D${end - 1})`,
+      [`A${end + 2}`]: 'Budget',
+      [`D${end + 2}`]: 'budget = 85000',
+      [`A${end + 3}`]: 'Within budget?',
+      [`D${end + 3}`]: '=total <= budget',
+      [`A${end + 4}`]: 'Over $115k?',
+      [`D${end + 4}`]: '=total > 115000',
+    },
+  };
+}
