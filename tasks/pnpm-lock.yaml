@@ -41,6 +41,9 @@ importers:
       '@inkandswitch/patchwork-plugins':
         specifier: ^1.2.9
         version: 1.2.9(@automerge/automerge-repo@2.6.0-subduction.20(supports-color@5.5.0))(@automerge/automerge@3.2.6)(@inkandswitch/patchwork-filesystem@0.2.23(@automerge/automerge-repo@2.6.0-subduction.20(supports-color@5.5.0))(@automerge/automerge@3.2.6)(supports-color@5.5.0))(supports-color@5.5.0)
+      es-module-lexer:
+        specifier: ^3.0.5
+        version: 3.0.5
       es-module-shims:
         specifier: 1.6.2
         version: 1.6.2
@@ -969,6 +972,9 @@ packages:
 
   es-module-lexer@1.7.0:
     resolution: {integrity: sha512-jEQoCwk8hyb2AZziIOLhDqpm5+2ww5uIE6lkO/6jcOCusfk6LhMHpXXfBLXTZ7Ydyt0j4VoUQv6uGNYbdW+kBA==}
+
+  es-module-lexer@3.0.5:
+    resolution: {integrity: sha512-RNq2lKJw53c7z9QRHeiKeA6Ez0oikOqiBGdmxQhKDxEiOX1g5QJR4IoFVwicn8uCZcRWNrXC3NZaJihgK7aEbg==}
 
   es-module-shims@1.6.2:
     resolution: {integrity: sha512-VISkM/sF/TlQzFY3WlyCXj3Fkv7+L3pErEFmrDHj0URx54EMY9GpSbW3CE04ZqWk6qrC/YsRDBTu9QvU2n0dZw==}
@@ -2316,6 +2322,8 @@ snapshots:
   entities@6.0.1: {}
 
   es-module-lexer@1.7.0: {}
+
+  es-module-lexer@3.0.5: {}
 
   es-module-shims@1.6.2: {}
 

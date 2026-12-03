@@ -159,7 +159,38 @@ await check(8, "a cancel stops it", async () => {
   return states.join(" → ");
 });
 
-await check(9, "a queue taken out of its settings is no longer served", async () => {
+await check(9, "code importing another package's file is linked with it", async () => {
+  const file = (content) => repo.create({ content }).url;
+  const lib = repo.create({
+    "package.json": file('{ "name": "scratch-lib", "type": "module" }'),
+    "lib/index.js": file("export { shout } from './shout.js';\n"),
+    "lib/shout.js": file("export const shout = (text) => text.toUpperCase() + '!';\n"),
+  });
+  const app = repo.create({
+    "package.json": file('{ "name": "scratch-app", "type": "module" }'),
+    "dist/task.js": file(`import { shout } from '/${encodeURIComponent(lib.url)}/lib/index.js';\nexport default (input) => shout(input);\n`),
+  });
+  const got = await within(60000, run(repo, Q, { importUrl: `/${encodeURIComponent(app.url)}/dist/task.js`, input: "linked" }), "the two-package task");
+  if (got !== "LINKED!") throw new Error(`got ${JSON.stringify(got)}`);
+  return `${got} (shout() came from a second package)`;
+});
+
+await check(10, "code naming what only a page's import map has is declined, not failed", async () => {
+  const { taskUrl } = await ask(repo, Q, { importUrl: code("import { render } from 'solid-js/web'; export default () => typeof render;") });
+  const task = await findWhenThere(repo, taskUrl);
+  const t = Date.now();
+  for (;;) {
+    const runs = task.doc()?.runs ?? [];
+    const declined = runs.find((record) => record.status === "declined");
+    if (declined) return `run by ${String(declined.pool).slice(0, 8)} declined; the task waits for a pool that can load it`;
+    const ended = runs.find((record) => ["failed", "succeeded"].includes(record.status));
+    if (ended) throw new Error(`it ${ended.status}`);
+    if (Date.now() - t > 30000) throw new Error(`no declined run in 30 s (runs: ${JSON.stringify(runs.map((r) => r.status))})`);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+});
+
+await check(11, "a queue taken out of its settings is no longer served", async () => {
   settings.change((doc) => delete doc.queues[Q]);
   const seen = await until(30000, (seen) => !seen.queues.includes(Q), "the pool letting the queue go");
   return `${seen.busy} busy of ${seen.slots}, serving ${seen.queues.length} queues`;

@@ -18,6 +18,7 @@
 // the runtime let it go) is noticed by a ping every few seconds while a run is
 // out, and said as the worker's exit, which the pool records as a lost run.
 
+import { cannotLoadHere } from '../import-url';
 import { RpcTarget } from 'cloudflare:workers';
 import type { Executor, Job, RunWorker, StopReason, WorkerEvents } from '../pool';
 import type { FromRunWorker, PluginsHere, ToRunWorker } from '../run-worker';
@@ -88,15 +89,24 @@ export class CloudflareExecutor implements Executor {
       if (ping) clearInterval(ping);
       ping = null;
     };
+    // An abort under way: the next load waits for it, or it would abort the facet loaded after it.
+    let aborting: Promise<void> = Promise.resolve();
     const unload = (reason: string) => {
       if (loaded) {
         loaded.heard = false;
         loaded.end();
-        try {
-          facets.abort(name, new Error(reason));
-        } catch {
-          // gone already
-        }
+        // Not now: this is often reached from inside the facet's own call to the pool (its run's end, heard
+        // over RPC), and aborting a facet mid-call crashes workerd ("Promise callback destroyed itself").
+        aborting = new Promise((done) =>
+          setTimeout(() => {
+            try {
+              facets.abort(name, new Error(reason));
+            } catch {
+              // gone already
+            }
+            done();
+          }, 0),
+        );
         loaded = null;
       }
     };
@@ -111,6 +121,7 @@ export class CloudflareExecutor implements Executor {
     };
 
     const load = async (id: string, workerCode: WorkerCode) => {
+      await aborting;
       const { port, end } = this.options.link();
       const worker = loader.get(id, async () => workerCode);
       const facet = facets.get(name, async () => ({ class: worker.getDurableObjectClass('RunWorker') }));
@@ -146,6 +157,11 @@ export class CloudflareExecutor implements Executor {
           job = null;
           events.threw(message.message);
           break;
+        case 'declined':
+          stopPinging();
+          job = null;
+          events.declined(message.message);
+          break;
       }
     };
 
@@ -168,8 +184,10 @@ export class CloudflareExecutor implements Executor {
           try {
             made = await code(given.importUrl);
           } catch (error: any) {
-            // code that cannot be had fails its task, as a module that will not import does elsewhere
-            hear({ type: 'threw', message: `its code could not be read: ${error?.message ?? error}` });
+            // code this pool can't load whatever it is (a name only a page's import map has) is declined, so the
+            // task waits for a pool that can; code that can't be had at all fails its task, as elsewhere
+            const message = `its code could not be linked: ${error?.message ?? error}`;
+            hear(cannotLoadHere(error) ? { type: 'declined', message } : { type: 'threw', message });
             return;
           }
           if (loaded && loaded.id !== made.id) {
