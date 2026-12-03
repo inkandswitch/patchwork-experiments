@@ -29,12 +29,11 @@ import {
   ending,
   endingRun,
   entryAt,
-  fnv1a,
   type FinalStatus,
   gone,
+  interrupted,
   type Heard,
   Hearing,
-  HOLD_MS,
   holder,
   isFinished,
   isHeard,
@@ -55,13 +54,13 @@ import {
   type Named,
   named,
   orphans,
-  preferenceHash,
-  preferred,
-  ranked,
   type Queue,
   recordsOf,
   type Run,
   type RunStatus,
+  RULES,
+  rulesLabels,
+  rulesNeed,
   satisfies,
   settles,
   stopReason,
@@ -73,6 +72,13 @@ import {
   type TaskState,
   waitingWork,
 } from './task-rules.js';
+import {
+  fnv1a,
+  HOLD_MS,
+  preferenceHash,
+  preferred,
+  ranked,
+} from './task-advice.js';
 
 // Building tasks
 
@@ -92,7 +98,7 @@ interface Spec {
 
 const NAMED: Named[] = ['this', 'other', 'none'];
 const STATES: TaskState[] = ['waiting', 'running', 'stalled', 'stopping', 'succeeded', 'failed', 'cancelled'];
-const STATUSES: RunStatus[] = ['succeeded', 'failed', 'cancelled', 'lost', 'yielded'];
+const STATUSES: RunStatus[] = ['succeeded', 'failed', 'cancelled', 'lost', 'interrupted', 'yielded', 'declined'];
 const FINALS: FinalStatus[] = ['succeeded', 'failed', 'cancelled'];
 
 const openKind = (kind: Kind) => kind === 'heard' || kind === 'unheard';
@@ -1337,7 +1343,7 @@ describe('(2) two lost, an unheard open run, a concurrent claim, and the restart
     });
   }
 
-  it('two pools recording their third loss at once: both write failed; the first in the list is the ending', () => {
+  it('two pools recording their third loss at once: the earlier, with the later still open after it, writes lost; the later writes failed, and is the ending', () => {
     const lost = (id: string, index: number) => ({ ...makeRun({ kind: 'lost', pool: 'P' }, index), id });
     const base = A.from<Task>(
       makeTask([lost('l1', 0), lost('l2', 1), { id: 'A', pool: 'P', start: 2 }, { id: 'B', pool: 'Q', start: 3 }]),
@@ -1346,8 +1352,8 @@ describe('(2) two lost, an unheard open run, a concurrent claim, and the restart
     const record = (id: string, digit: string) =>
       A.change(replica(base, digit), (task) => endRun(task, id, { status: gone(task, id, 'this'), logs: [{ timestampMillis: 0, message: LOST_TOO_OFTEN }], end: 4 }));
     for (const merged of syncBoth(record('A', 'a'), record('B', 'b'))) {
-      expect(merged.runs.map((run) => run.status)).toEqual(['lost', 'lost', 'failed', 'failed']);
-      expect(endingRun(merged)?.id).toBe('A');
+      expect(merged.runs.map((run) => run.status)).toEqual(['lost', 'lost', 'lost', 'failed']);
+      expect(endingRun(merged)?.id).toBe('B');
       expect(taskError(merged, allHeard)).toBe(LOST_TOO_OFTEN);
     }
   });
@@ -2157,6 +2163,109 @@ describe('isHeard', () => {
   });
 });
 
+describe('Hearing', () => {
+  const clockAt = (start: number) => {
+    const clock = { t: start, now: () => clock.t };
+    return clock;
+  };
+
+  it('keeps the first sight: seeing a run again does not restart its lapse', () => {
+    const clock = clockAt(0);
+    const hearing = new Hearing(clock);
+    hearing.saw([{ id: 'r' }]);
+    clock.t = LAPSE_MS - 1;
+    hearing.saw([{ id: 'r' }]);
+    clock.t = LAPSE_MS;
+    expect(hearing.heard('r')).toBe(false);
+  });
+
+  it('counts a run heard from for LAPSE_MS after the last word, whenever it was first seen', () => {
+    const clock = clockAt(0);
+    const hearing = new Hearing(clock);
+    hearing.saw([{ id: 'r' }]);
+    clock.t = 50_000;
+    expect(hearing.heard('r')).toBe(false);
+    hearing.heardFrom('r');
+    clock.t = 50_000 + LAPSE_MS - 1;
+    expect(hearing.heard('r')).toBe(true);
+    clock.t = 50_000 + LAPSE_MS;
+    expect(hearing.heard('r')).toBe(false);
+  });
+
+  it('counts a word that came before the run was seen in a document', () => {
+    const clock = clockAt(0);
+    const hearing = new Hearing(clock);
+    hearing.heardFrom('r');
+    clock.t = 5_000;
+    hearing.saw([{ id: 'r' }]);
+    clock.t = LAPSE_MS;
+    // the last word, not the later first sight, is what counts
+    expect(hearing.heard('r')).toBe(false);
+  });
+
+  it('takes a run asked about but never shown as seen when first asked', () => {
+    const clock = clockAt(0);
+    const hearing = new Hearing(clock);
+    clock.t = 7_000;
+    expect(hearing.heard('r')).toBe(true);
+    clock.t = 7_000 + LAPSE_MS;
+    expect(hearing.heard('r')).toBe(false);
+  });
+
+  it('keeps each run apart', () => {
+    const clock = clockAt(0);
+    const hearing = new Hearing(clock);
+    hearing.saw([{ id: 'a' }]);
+    clock.t = LAPSE_MS;
+    hearing.saw([{ id: 'a' }, { id: 'b' }]);
+    expect(hearing.heard('a')).toBe(false);
+    expect(hearing.heard('b')).toBe(true);
+  });
+
+  it('shares nothing with another Hearing: a copy of a task, followed with its own, is not heard by what the original says', () => {
+    // One per task followed: a copy carries the original's run names.
+    const clock = clockAt(0);
+    const original = new Hearing(clock);
+    const copy = new Hearing(clock);
+    original.saw([{ id: 'r' }]);
+    clock.t = LAPSE_MS;
+    copy.saw([{ id: 'r' }]);
+    original.heardFrom('r');
+    clock.t = 2 * LAPSE_MS - 1;
+    expect(original.heard('r')).toBe(true);
+    expect(copy.heard('r')).toBe(true); // first seen by the copy's Hearing at LAPSE_MS
+    clock.t = 2 * LAPSE_MS;
+    original.heardFrom('r');
+    expect(original.heard('r')).toBe(true);
+    expect(copy.heard('r')).toBe(false);
+    // and what one forgets, or is asked first, the other does not
+    copy.forget('r');
+    expect(original.heard('r')).toBe(true);
+    expect(copy.heard('only asked of the copy')).toBe(true);
+    expect([...original.firstSeen.keys()]).toEqual(['r']);
+    expect(original.firstSeen).not.toBe(copy.firstSeen);
+    expect(original.lastHeard).not.toBe(copy.lastHeard);
+  });
+
+  it('reads the clock it was given, and Date by default', () => {
+    const hearing = new Hearing();
+    expect(hearing.clock).toBe(Date);
+    hearing.saw([{ id: 'r' }]);
+    expect(hearing.heard('r')).toBe(true);
+  });
+
+  it('forgets a run: seen again, it starts afresh', () => {
+    const clock = clockAt(0);
+    const hearing = new Hearing(clock);
+    hearing.saw([{ id: 'r' }]);
+    hearing.heardFrom('r');
+    clock.t = LAPSE_MS;
+    hearing.forget('r');
+    hearing.saw([{ id: 'r' }]);
+    expect(hearing.heard('r')).toBe(true);
+  });
+});
+
 // Merges on real Automerge
 
 describe('merges', () => {
@@ -2724,7 +2833,7 @@ describe('preferred', () => {
     }
   });
 
-  it('ranks exactly the pools with a free slot (never one that says it has no slots), near first if it is one, then by the hash, highest first; preferred is the first', () => {
+  it('ranks every pool that is taking (never one that says it has no slots), free or full alike: near first if it is there, then by the hash, highest first; preferred is the first of them with a free slot', () => {
     const pools = ['A', 'B', 'C', 'D'];
     const byHashAll = (taskUrl: string, names: string[]) =>
       [...names].sort((a, b) => preferenceHash(taskUrl, b) - preferenceHash(taskUrl, a) || (a < b ? -1 : 1));
@@ -2735,12 +2844,13 @@ describe('preferred', () => {
           const state = Math.floor(states / 3 ** i) % 3;
           return state === 0 ? free(pool) : state === 1 ? full(pool) : { pool, slots: 0, busy: 0 };
         });
+        const taking = set.filter((it) => it.slots > 0).map((it) => it.pool);
         const freeOnes = set.filter((it) => it.busy < it.slots).map((it) => it.pool);
         for (const near of [null, 'A', 'D', 'E']) {
           const order = ranked(taskUrl, near, set);
-          const rest = byHashAll(taskUrl, freeOnes.filter((pool) => pool !== near));
-          expect(order, `${JSON.stringify(set)} near ${near}`).toEqual(near !== null && freeOnes.includes(near) ? [near, ...rest] : rest);
-          expect(preferred(taskUrl, near, set)).toBe(order[0] ?? null);
+          const rest = byHashAll(taskUrl, taking.filter((pool) => pool !== near));
+          expect(order, `${JSON.stringify(set)} near ${near}`).toEqual(near !== null && taking.includes(near) ? [near, ...rest] : rest);
+          expect(preferred(taskUrl, near, set)).toBe(order.find((pool) => freeOnes.includes(pool)) ?? null);
         }
       }
     }
@@ -2760,7 +2870,9 @@ describe('preferred', () => {
   });
 
   it('ranks a pool named twice once', () => {
-    expect(ranked(TASK, null, [free('A'), free('A'), full('B')])).toEqual(['A']);
+    expect(ranked(TASK, null, [free('A'), free('A'), full('B')]).sort()).toEqual(['A', 'B']);
+    expect(ranked(TASK, null, [full('A'), free('A'), free('B')]).sort()).toEqual(['A', 'B']);
+    expect(preferred(TASK, null, [full('A'), full('A'), full('B')])).toBeNull();
   });
 });
 
@@ -2872,5 +2984,97 @@ describe('settles', () => {
 
   it('a beat or more, but cancelled: false', () => {
     check(CASES.filter((it) => it.reason === 'cancelled'), NOWS.filter((now) => now - HELD >= BEAT_MS), () => false);
+  });
+});
+
+describe('a run its pool no longer has: lost, interrupted, declined', () => {
+  const closed = (id: string, pool: string, status: RunStatus, index: number): Run => ({ id, pool, start: index, end: index, status, result: null, logs: [] });
+  const open = (id: string, pool: string, index: number): Run => ({ id, pool, start: index });
+
+  it('interrupted: a run its pool ended on purpose is interrupted, whatever the task has lost before', () => {
+    for (const losses of [0, 1, 2, 5]) {
+      const task = makeTask([...Array.from({ length: losses }, (_, i) => closed(`l${i}`, 'P', 'lost', i)), open('R', 'P', 9)]);
+      expect(interrupted(task, 'R', 'this'), `${losses} losses`).toBe('interrupted');
+    }
+  });
+
+  it('interrupted: what the run would have been stopped for comes first, as for gone', () => {
+    expect(interrupted(makeTask([open('R', 'P', 0), { id: 's', start: 1, end: 1, status: 'cancelled' }]), 'R', 'this')).toBe('cancelled');
+    expect(interrupted(makeTask([closed('e', 'Q', 'succeeded', 0), open('R', 'P', 1)]), 'R', 'this')).toBe('yielded');
+    expect(interrupted(makeTask([open('R', 'P', 0)]), 'R', 'other')).toBe('yielded');
+    expect(interrupted(makeTask([open('R', 'P', 0)]), 'R', 'none')).toBe('interrupted');
+  });
+
+  it('an interrupted run ends nothing and is no loss: the task is wanted, waiting, and may be taken by the same pool', () => {
+    const task = makeTask([closed('a', 'P', 'interrupted', 0), closed('b', 'P', 'interrupted', 1), closed('c', 'P', 'interrupted', 2)]);
+    expect(lostCount(task)).toBe(0);
+    expect(isWanted(task)).toBe(true);
+    expect(taskState(task, allHeard)).toBe('waiting');
+    expect(mayClaim(task, 'P', 'this', allHeard)).toBe(true);
+    // and the next real loss is its first
+    expect(gone(makeTask([...task.runs, open('R', 'P', 3)]), 'R', 'this')).toBe('lost');
+  });
+
+  it('gone: the last loss a task may have ends it only when no run taken after it is open', () => {
+    const two = [closed('l1', 'P', 'lost', 0), closed('l2', 'P', 'lost', 1)];
+    expect(gone(makeTask([...two, open('R', 'P', 2)]), 'R', 'this')).toBe('failed');
+    // a later run is open: it has the task, and this record must not make it give way
+    expect(gone(makeTask([...two, open('R', 'P', 2), open('later', 'Q', 3)]), 'R', 'this')).toBe('lost');
+    // a later run that is over, or a stop, holds nothing
+    expect(gone(makeTask([...two, open('R', 'P', 2), closed('later', 'Q', 'yielded', 3)]), 'R', 'this')).toBe('failed');
+    // an open run before it is not "after": that one's own pool says how it went
+    expect(gone(makeTask([...two, open('earlier', 'Q', 2), open('R', 'P', 3)]), 'R', 'this')).toBe('failed');
+  });
+
+  it('gone: with a later run open, the earlier run recorded lost lets the later one carry on and end the task itself', () => {
+    const two = [closed('l1', 'P', 'lost', 0), closed('l2', 'P', 'lost', 1)];
+    const task = makeTask([...two, open('R', 'P', 2), open('later', 'Q', 3)]);
+    endRun(task, 'R', { status: gone(task, 'R', 'this'), end: 4 });
+    expect(stopReason(task, 'later', 'this', hearing('later'))).toBeNull();
+    expect(ending(task, hearing('later'))).toBeNull();
+    endRun(task, 'later', { status: 'succeeded', result: 1, end: 5 });
+    expect(ending(task, allHeard)).toBe('succeeded');
+    // and had the later run been lost too, its own pool records the failure
+    const again = makeTask([...two, closed('R', 'P', 'lost', 2), open('later', 'Q', 3)]);
+    expect(gone(again, 'later', 'this')).toBe('failed');
+  });
+
+  it('declined: ends nothing, is no loss, and keeps only the pool that declined from taking the task again', () => {
+    const task = makeTask([closed('d', 'P', 'declined', 0)]);
+    expect(isWanted(task)).toBe(true);
+    expect(lostCount(task)).toBe(0);
+    expect(ending(task, allHeard)).toBeNull();
+    expect(taskState(task, allHeard)).toBe('waiting');
+    expect(mayClaim(task, 'P', 'this', allHeard)).toBe(false);
+    expect(mayClaim(task, 'Q', 'this', allHeard)).toBe(true);
+    // every pool that tried declined: it waits, wanted, for one that can load it
+    const both = makeTask([closed('d', 'P', 'declined', 0), closed('e', 'Q', 'declined', 1)]);
+    expect(mayClaim(both, 'P', 'this', allHeard)).toBe(false);
+    expect(mayClaim(both, 'Q', 'this', allHeard)).toBe(false);
+    expect(mayClaim(both, 'R', 'this', allHeard)).toBe(true);
+    expect(isWanted(both)).toBe(true);
+  });
+});
+
+describe('the number of the rules, as needs and labels', () => {
+  it('the first rules need nothing and have no label: every pool has them', () => {
+    expect(rulesNeed(1)).toEqual([]);
+    expect(rulesLabels(1)).toEqual([]);
+    expect(satisfies(['browser', ...rulesLabels(1)], rulesNeed(1))).toBe(true);
+  });
+
+  it('a pool has every rules number up to its own, so it takes what was asked under older rules and never what was asked under newer', () => {
+    expect(rulesLabels(3)).toEqual(['rules:2', 'rules:3']);
+    expect(rulesNeed(3)).toEqual(['rules:3']);
+    for (let pool = 1; pool <= 4; pool++) {
+      for (let asked = 1; asked <= 4; asked++) {
+        expect(satisfies(['node', ...rulesLabels(pool)], ['node', ...rulesNeed(asked)]), `pool on ${pool}, asked under ${asked}`).toBe(pool >= asked);
+      }
+    }
+  });
+
+  it('with no number given, they are those of these rules', () => {
+    expect(rulesNeed()).toEqual(rulesNeed(RULES));
+    expect(rulesLabels()).toEqual(rulesLabels(RULES));
   });
 });

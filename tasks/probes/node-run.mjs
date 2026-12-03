@@ -43,7 +43,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Repo, initSubduction } from "@automerge/automerge-repo-node";
 import { NodeFSStorageAdapter } from "@automerge/automerge-repo-storage-nodefs";
-import { BEAT_MS, GRACE_MS, HOLD_MS, LAPSE_MS, LISTEN_MS, listTask } from "../src/task-rules.js";
+import { BEAT_MS, GRACE_MS, LAPSE_MS, listTask } from "../src/task-rules.js";
+import { HOLD_MS, LISTEN_MS } from "../src/task-advice.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
@@ -351,7 +352,7 @@ try {
     check(5, "a task with a child process, cancelled: the child is gone because the code kills it when ctx.signal aborts", wasAlive && !alive(pid) && goneAfter < GRACE_MS && states.at(-1) === "cancelled", { pid, goneAfterMs: goneAfter, states });
   }
 
-  // 6. SIGTERM mid-run: lost, a clean exit, and a restart runs it again; the guard refuses instead
+  // 6. SIGTERM mid-run: interrupted, a clean exit, and a restart runs it again; the guard refuses instead
   if (want(6)) {
     const plain = runKey(Q, { importUrl: SOLVE, input: { steps: 30, stepMs: 200, tag: "sigterm" }, key: "sigterm" });
     const guarded = runKey(Q, { importUrl: SOLVE, input: { steps: 30, stepMs: 200, guard: true }, key: "guarded" });
@@ -371,7 +372,7 @@ try {
     const refused = await within(60000, guarded, "the guarded task after the restart").then(() => "ran", (e) => e.message);
     const t1 = await taskOf("sigterm");
     const t2 = await taskOf("guarded");
-    check(6, "SIGTERM mid-run: recorded lost, the host exits 0 in time, a restart on the same data dir runs it again, and the guarded task fails rather than run twice", code === 0 && tookMs <= 2 * GRACE_MS + 2000 && recorded?.[0] === "lost" && result?.input === "sigterm" && t1.runs.map((r) => r.status).join() === "lost,succeeded" && t2.runs.map((r) => r.status).join() === "lost,failed" && /interrupted, not re-run/.test(refused), { exit: code, exitedAfterMs: tookMs, seenBeforeRestart: recorded, plain: t1.runs.map((r) => r.status), guarded: t2.runs.map((r) => r.status), guardSaid: refused });
+    check(6, "SIGTERM mid-run: recorded interrupted, the host exits 0 in time, a restart on the same data dir runs it again, and the guarded task fails rather than run twice", code === 0 && tookMs <= 2 * GRACE_MS + 2000 && recorded?.[0] === "interrupted" && result?.input === "sigterm" && t1.runs.map((r) => r.status).join() === "interrupted,succeeded" && t2.runs.map((r) => r.status).join() === "lost,failed" && /interrupted, not re-run/.test(refused), { exit: code, exitedAfterMs: tookMs, seenBeforeRestart: recorded, plain: t1.runs.map((r) => r.status), guarded: t2.runs.map((r) => r.status), guardSaid: refused });
   }
 
   // 7. kill -9 mid-run, restart on the same data dir: the pool records its own dead run lost and runs it again

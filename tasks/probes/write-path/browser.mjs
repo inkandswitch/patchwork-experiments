@@ -9,7 +9,7 @@
 // meet there. It measures and says what it saw; it checks nothing.
 //
 //   (in tasks/, after `pnpm build`)
-//   /Users/pvh/dev/pwx-one/tools/slot.sh chrome -- node probes/write-path/browser.mjs
+//   node probes/write-path/browser.mjs
 //       [--only out,in,ack] [--runs N] [--sizes 10k,1m,…] [--sync wss://…]
 //
 // The Repos are the site's as the page's import map names them, which this
@@ -81,7 +81,7 @@ for (const [name, spec] of Object.entries(vendor)) {
   writeFileSync(join(stubs, `${name}.js`), `export * from ${J(spec)};\n`);
   entryPoints[name] = join(stubs, `${name}.js`);
 }
-entryPoints["task-client"] = join(PKG, "src/task-client.js");
+entryPoints["task-client"] = join(PKG, "src/client.js");
 await build({
   entryPoints,
   outdir: join(root, "vendor"),

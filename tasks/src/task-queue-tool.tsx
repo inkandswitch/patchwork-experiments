@@ -16,6 +16,7 @@ import { JobsSection } from './jobs-view';
 import { readBrowserPoolId } from './browser/pool-id';
 import { NOT_STARTED, watchPoolHost, type PoolHostStatus } from './browser/pool-host';
 import { poolWords } from './pool-words';
+import { HostManners } from './availability-view';
 
 // A queue, as a person sees it: what it lists, how each task stands, which
 // pools are heard serving it (this browser's marked) and what each has, what
@@ -147,6 +148,13 @@ const TaskQueueBrowser = (props: { handle: DocHandle<Queue>; hostRepo: Repo; ele
                 {(pool) => (
                   <li class="tq-run-line">
                     {pool.name || pool.pool.slice(0, 8)}
+                    <Show when={pool.contact}>
+                      {(contact) => (
+                        <span class="tq-whose-pool">
+                          <patchwork-view doc-url={contact()} tool-id="contact-inline" />
+                        </span>
+                      )}
+                    </Show>
                     <Show when={pool.pool === mine()}>
                       <span class="tq-tag">this browser</span>
                     </Show>
@@ -165,6 +173,8 @@ const TaskQueueBrowser = (props: { handle: DocHandle<Queue>; hostRepo: Repo; ele
             {poolWords(here()).long}
           </p>
         </section>
+
+        <HostManners />
 
         <Show when={membership.problem()}>
           <p class="tq-error">{membership.problem()}</p>
@@ -200,7 +210,12 @@ const TaskQueueBrowser = (props: { handle: DocHandle<Queue>; hostRepo: Repo; ele
 };
 
 /** What a pool says it has, less its own `pool:<id>`: the list already names it. */
-const labelsOf = (pool: Serving) => pool.has.filter((label) => label !== `pool:${pool.pool}`);
+const labelsOf = (pool: Serving) => {
+  const labels = pool.has.filter((label) => label !== `pool:${pool.pool}` && !label.startsWith('rules:'));
+  // its memory as one label, the most it has, and not every size up to it
+  const ram = Math.max(0, ...labels.filter((label) => label.startsWith('ram:')).map((label) => Number(label.slice(4)) || 0));
+  return [...labels.filter((label) => !label.startsWith('ram:')), ...(ram > 0 ? [`ram:${ram}`] : [])];
+};
 
 const Stat = (props: { value: number; label: string }) => (
   <div class="tq-stat">

@@ -1,5 +1,5 @@
 import type { Repo } from '@automerge/automerge-repo/slim';
-import { onOrigin } from './import-url';
+import { CannotLoadHere, onOrigin } from './import-url';
 import { mirror } from './registry-snapshot';
 import type { PluginsHere } from './run-worker';
 
@@ -22,8 +22,13 @@ export interface PlaceSettings {
  * site's own service worker, whichever site the URL was made on (see
  * import-url.ts).
  */
-export const importModule = (importUrl: string): Promise<any> =>
-  (self as any).importShim(onOrigin(importUrl, self.location.origin));
+export const importModule = async (importUrl: string): Promise<any> => {
+  if (/^file:/i.test(importUrl)) {
+    // A process on the machine that has the file can: the task is declined here, not failed.
+    throw new CannotLoadHere(`a browser cannot import a file on a machine's disk: ${importUrl.slice(0, 120)}`);
+  }
+  return (self as any).importShim(onOrigin(importUrl, self.location.origin));
+};
 
 /**
  * This worker's plugin registry, the one a task's code gets by importing

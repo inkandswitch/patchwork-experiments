@@ -13,5 +13,7 @@
  * @typedef {import('./task-client.js').Serving} Serving
  */
 export * from './task-client.js';
+export * from './messages.js';
 export * from './task-rules.js';
+export * from './task-advice.js';
 export * from './task-runs.js';

@@ -18,7 +18,7 @@
 // where it loaded from and when it ended); and its sync server, by which
 // what a run worker writes reaches the page.
 //
-//   (in tasks/) /Users/pvh/dev/pwx-one/tools/slot.sh chrome -- \
+//   (in tasks/)
 //     node probes/real-run.mjs <automerge:package url> [--wait 180] [--shell https://…/] [--debug]
 //
 // Nothing here is written anywhere a person would see: the account, its
@@ -36,7 +36,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { browser, checklist } from "./cdp.mjs";
-import { LISTEN_MS } from "../src/task-rules.js";
+import { LISTEN_MS } from "../src/task-advice.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const [pkg] = process.argv.slice(2);
@@ -60,7 +60,7 @@ const CLIENT_URL = "probe-task-client.js";
 const client =
   (
     await build({
-      entryPoints: [resolve(HERE, "../src/task-client.js")],
+      entryPoints: [resolve(HERE, "../src/client.js")],
       bundle: true,
       write: false,
       format: "iife",

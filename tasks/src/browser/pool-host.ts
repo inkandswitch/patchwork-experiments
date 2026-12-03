@@ -26,7 +26,7 @@
 //   see the pool from there (`poolOutOfSight`).
 //
 // - The pool's id is this profile's (pool-id.ts), so the next tab's pool owns
-//   the runs the last one started and records those it lost.
+//   the runs the last one started and records those it never completed.
 // - It serves the queues listed in the task system's tool storage on the
 //   account (`account.toolStorage[TASKS_STORAGE_ID]`, see helpers.ts), and is
 //   told again whenever the account's pointer or that document changes. An
@@ -34,11 +34,15 @@
 // - On `pagehide` or `freeze` it ends its pool at once and lets the lock go,
 //   and on `pageshow` or `resume` asks again. A page kept in the
 //   back/forward cache, or frozen in the background, would otherwise hold
-//   the lock, frozen, for minutes, with its runs unheard. The runs it had
-//   are recorded lost by the next pool, and taken again.
-// - A pool that cannot start is ended and tried again RETRY_MS later. One
-//   that has started is ended only when its worker stops answering
-//   (UNANSWERED_MS); an error it reports is logged, and it goes on.
+//   the lock, frozen, for minutes, with its runs unheard. It notes that it
+//   did so (pool-id.ts), and the runs it had are recorded interrupted by
+//   the next pool, and taken again: leaving a page is not the task's doing,
+//   and counts against no task. A pool that goes without that note (its tab
+//   crashed) leaves runs the next pool records lost.
+// - A pool that cannot start, or has not said it is ready START_MS after it
+//   was started, is ended and tried again RETRY_MS later. One that has
+//   started is ended only when its worker stops answering (UNANSWERED_MS);
+//   an error it reports is logged, and it goes on.
 //
 // The pipe (../pipe.ts). The page that runs the pool joins the site's Repo
 // (the first given to `followAccount`) to the pool's worker, and to each run
@@ -51,17 +55,28 @@
 // Repo offers a worker's Repo (its peer id starts with WORKER_PEER) none of
 // its documents; it gives one what it asks for, as its own access rule says.
 //
-// A newer build. The tab holding the lock runs the build it loaded. Every
-// host says its build on BUILD_CHANNEL when it starts, and answers an
-// older one with its own. A host that hears of a newer build stands down for
-// good: if it is waiting it stops waiting, and if it runs the pool it serves
-// no queue from then on, lets the runs going on end by themselves, and only
-// then stops its pool and lets go of the lock, so the newer build's host gets
-// it. What that costs: tasks asked meanwhile wait until the old pool's runs
-// have ended, however long those take. What it does not defend against: any
-// page of this origin can say a build, so any of them can make every host
-// stand down (they then run nothing until a page is loaded again). That
-// denies service; it runs no code.
+// A newer build. The tab holding the lock runs the build it loaded. A host
+// that wants the pool (it would run it if it had the lock) says so for as
+// long as that is so, by holding a shared Web Lock named for its build
+// (WANTS_LOCK): a lock, so that its word goes when its tab does, with nothing
+// to say goodbye. A host stands aside while a host of a newer build wants
+// the pool: if it is waiting it stops waiting, and if it runs the pool it
+// serves no queue, lets the runs going on end by themselves, and only then
+// stops its pool and lets go of the lock, so the newer build's host gets it.
+// When no newer host wants the pool any more (its tab closed, it serves
+// nothing, its pool will not start), this one asks for the lock again: no
+// tab has to be reloaded for the browser to have a pool. Hosts say on
+// BUILD_CHANNEL when what they want changes, which is when the others look;
+// one standing aside also looks every lapse, since a closed tab says
+// nothing. What that costs: tasks asked meanwhile wait until the old pool's
+// runs have ended, however long those take. What it does not defend against:
+// any page of this origin can hold such a lock, and so make every host stand
+// aside for as long as it does. That denies service; it runs no code.
+//
+// Being a good guest. Every page with a pool host says what it can see of
+// its person (typing here, focus, away) on a channel the pool's worker
+// listens to (host-activity.ts, availability-watch.ts): the pool takes new
+// tasks only while this browser's mode says it may (../availability.ts).
 //
 // The pool's registry. Core fills this page's plugin registry; the page that
 // runs the pool sends its pool's worker that registry's snapshot as the pool
@@ -71,11 +86,14 @@
 
 import type { AutomergeUrl, Repo } from '@automerge/automerge-repo/slim';
 import { getAllRegistries } from '@inkandswitch/patchwork-plugins';
-import { getAccountDocUrl, getTaskQueues } from '../helpers';
-import { storageUrlOf } from '../task-client.js';
+import { getAccountDocUrl, getContactUrl, getTaskQueues } from '../helpers';
+import { browserLabels, onLabelsChange } from './pool-labels';
+import { LEND_CHANNEL, LEND_LOCK, storageUrlOf } from '../task-client.js';
 import { pipe } from '../pipe';
 import { BEAT_MS, LAPSE_MS } from '../task-rules.js';
-import { browserPoolId, browserPoolName } from './pool-id';
+import { browserPoolId, browserPoolName, forgetPoolLeft, notePoolLeft, poolWasLeft } from './pool-id';
+import { AVAILABILITY_CHANNEL } from '../availability';
+import { watchHostActivity } from './host-activity';
 import { followRegistries } from '../registry-snapshot';
 import type { FromPoolWorker, ServedQueues, ToPoolWorker } from './pool-worker';
 
@@ -87,8 +105,35 @@ export const BUILD: number = typeof __TASKS_BUILD__ === 'number' ? __TASKS_BUILD
 /** The Web Lock whose holder runs this browser profile's pool. */
 export const POOL_LOCK = 'patchwork-tasks-pool';
 
-/** Where this origin's pool hosts say which build they are. */
+/** Where this origin's pool hosts say that what they want has changed, so that the others look (`newerWants`). */
 export const BUILD_CHANNEL = 'patchwork-tasks-build';
+
+/** The shared Web Lock a host holds while it wants the pool, with its build after it. */
+export const WANTS_LOCK = 'patchwork-tasks-wants-';
+
+/** The queues pages of this origin lend this browser to now (`lend` in task-client.js): each holds a shared lock named for one. */
+async function lentQueues(): Promise<ServedQueues> {
+  try {
+    const { held = [] } = await navigator.locks.query();
+    const urls = held.map((lock) => lock.name ?? '').filter((name) => name.startsWith(LEND_LOCK)).map((name) => name.slice(LEND_LOCK.length));
+    return [...new Set(urls)].sort() as ServedQueues;
+  } catch {
+    return [];
+  }
+}
+
+/** Whether a host of a newer build than this one wants the pool now: it holds, or waits for, its WANTS_LOCK. */
+async function newerWants(): Promise<boolean> {
+  try {
+    const { held = [], pending = [] } = await navigator.locks.query();
+    return [...held, ...pending].some((lock) => {
+      const name = lock.name ?? '';
+      return name.startsWith(WANTS_LOCK) && Number(name.slice(WANTS_LOCK.length)) > BUILD;
+    });
+  } catch {
+    return false; // no Web Locks here: nobody can say, and no pool runs either
+  }
+}
 
 /**
  * How many runs at once. A run that exhausts its heap crashes the whole tab,
@@ -111,6 +156,14 @@ const RETRY_MS = 60_000;
 const UNANSWERED_MS = 3 * LAPSE_MS;
 
 /**
+ * How long a pool's worker may take to say it is ready. One that hangs
+ * before then (a fetch that never answers, a lock never given) would
+ * otherwise hold the pool's lock for good, and no tab of this browser could
+ * run a pool. As long as a running pool may stay silent.
+ */
+const START_MS = UNANSWERED_MS;
+
+/**
  * - `not started`: nothing in this page has started the pool host, or nothing holds it any more.
  * - `out of sight`: nothing in this page has started one, and the page is a frame that cannot look into the page around it (`poolOutOfSight`), where a pool host may well be running.
  * - `reading`: held, but which queues this browser serves has not been read yet (or cannot be, with no Repo to read it from).
@@ -119,8 +172,8 @@ const UNANSWERED_MS = 3 * LAPSE_MS;
  * - `starting`, `running`: this tab runs the pool.
  * - `letting go`: nothing in this page held the pool; it takes nothing new and finishes what it has (held again meanwhile, it asks for the lock anew once that is done).
  * - `winding down`: the last served queue was left; this tab's pool takes nothing new and finishes what it has (a queue served again meanwhile, it asks for the lock anew once that is done).
- * - `handing over`: a newer build is in another tab; this one's pool takes nothing new and finishes what it has.
- * - `stood down`: a newer build is in another tab, and this one runs nothing from now on.
+ * - `handing over`: a newer build in another tab wants the pool; this one's pool takes nothing new and finishes what it has.
+ * - `stood down`: a newer build in another tab wants the pool, and this one runs nothing while that is so.
  * - `unavailable`: there is no pool here (`problem` says why; `retryAt`, when it tries again, if it will).
  */
 export type PoolHostState =
@@ -148,6 +201,14 @@ export interface PoolHostStatus {
   problem?: string;
   /** When an unavailable pool tries again (ms since the epoch); absent when it will not. */
   retryAt?: number;
+  /**
+   * True while this tab's pool takes nothing from one or more of its queues
+   * because a pool on newer rules, on another machine, serves them (`RULES`
+   * in task-rules.js). Reloading the page to a newer build is what mends it.
+   */
+  outdated?: boolean;
+  /** How many queues pages of this browser lend its pool to just now, beside those the account lists (`lend` in task-client.js). */
+  lent?: number;
 }
 
 /** What a page where nothing has started a pool host is. */
@@ -269,7 +330,13 @@ type Drain = 'let go' | 'nothing served' | 'newer build';
 class BrowserPoolHost implements PoolHost {
   private current: PoolHostStatus = NOT_STARTED;
   private readonly listeners = new Set<(status: PoolHostStatus) => void>();
+  /** The queues the pool serves: those the account lists and those pages lend this browser to. */
   private queues: ServedQueues = [];
+  /** The queues the account's task storage lists, once read. */
+  private listed: ServedQueues = [];
+  /** The queues pages of this origin lend this browser to (`lookForLent`). */
+  private lent: ServedQueues = [];
+  private lendLook: ReturnType<typeof setInterval> | undefined;
   /** Whether `queues` has been read from the account (an account that names no storage is read as serving nothing). */
   private known = false;
   private following = false;
@@ -279,31 +346,30 @@ class BrowserPoolHost implements PoolHost {
   private held: Held | null = null;
   private drain: Drain | null = null;
   private busy = 0;
+  /** Whether this page's pool takes nothing from some queue because a pool on newer rules serves it. */
+  private outdated = false;
   /** Why the last pool could not run, and when it is tried again, while that stands (only while the pool is wanted). */
   private failure: { problem: string; retryAt?: number } | null = null;
   /** Between `pagehide` and `pageshow`, or `freeze` and `resume`. */
   private hidden = false;
-  /** A newer build is here: never run the pool again. */
+  /** A host of a newer build wants the pool (`lookForNewer`): this one runs none while that is so. */
   private standing = false;
+  /** Looks again, while standing aside, for whether the newer host still wants the pool. */
+  private looking: ReturnType<typeof setInterval> | undefined;
+  /** Lets go of this host's word that it wants the pool (its WANTS_LOCK), while it has given it. */
+  private unwant: (() => void) | null = null;
+  private readonly builds = new BroadcastChannel(BUILD_CHANNEL);
   private retry: ReturnType<typeof setTimeout> | undefined;
   /** The site's Repo, which the pool's workers are piped to (the first given to `followAccount`). */
   private siteRepo: Repo | null = null;
 
   constructor() {
-    const channel = new BroadcastChannel(BUILD_CHANNEL);
-    channel.onmessage = ({ data }) => {
-      const build = Number(data?.build);
-      if (!Number.isFinite(build)) {
-        return;
-      }
-      if (build > BUILD) {
-        this.standing = true;
-        this.decide();
-      } else if (build < BUILD) {
-        channel.postMessage({ build: BUILD }); // so that a host of an older build that started later hears of this one
-      }
-    };
-    channel.postMessage({ build: BUILD });
+    // Another host's wants have changed: is one of a newer build among them?
+    this.builds.onmessage = () => void this.lookForNewer();
+    void this.lookForNewer();
+    // A page has begun or stopped lending this browser to a queue.
+    new BroadcastChannel(LEND_CHANNEL).onmessage = () => void this.lookForLent();
+    void this.lookForLent();
 
     // A page that is frozen without being left (the browser freezes some
     // background tabs to save power) freezes its workers too, the pool's
@@ -319,6 +385,12 @@ class BrowserPoolHost implements PoolHost {
         this.decide();
       }
     };
+    // What this browser's person says it has, told to a pool running here when it changes.
+    onLabelsChange(() => this.tell({ type: 'labels', has: browserLabels() }));
+    // What this tab can see of its host (is its person using it?), told to
+    // this browser's pool, in whichever tab that runs (host-activity.ts).
+    const guest = new BroadcastChannel(AVAILABILITY_CHANNEL);
+    watchHostActivity((message) => guest.postMessage(message));
     window.addEventListener('pagehide', away);
     document.addEventListener('freeze', away);
     window.addEventListener('pageshow', back);
@@ -434,14 +506,42 @@ class BrowserPoolHost implements PoolHost {
     void load();
   }
 
-  private setQueues(queues: ServedQueues) {
-    if (this.known && JSON.stringify(queues) === JSON.stringify(this.queues)) {
+  /** What the account's task storage lists has been read, or has changed. */
+  private setQueues(listed: ServedQueues) {
+    const first = !this.known;
+    this.known = true;
+    this.listed = listed;
+    this.serveAll(first);
+  }
+
+  /** Serves what the account lists and what pages lend to, if that is not what is served already. */
+  private serveAll(anyway = false) {
+    const queues = [...new Set([...this.listed, ...this.lent])] as ServedQueues;
+    if (!anyway && JSON.stringify(queues) === JSON.stringify(this.queues)) {
       return;
     }
-    this.known = true;
     this.queues = queues;
     this.tell({ type: 'serve', queues });
     this.decide();
+  }
+
+  /**
+   * Reads which queues pages of this origin lend this browser to, and serves
+   * them beside the account's. A page says when its lending changes; one
+   * that is closed says nothing, its lock just goes, so while anything is
+   * lent this looks again every lapse.
+   */
+  private async lookForLent() {
+    const lent = await lentQueues();
+    if (JSON.stringify(lent) === JSON.stringify(this.lent)) {
+      return;
+    }
+    this.lent = lent;
+    clearInterval(this.lendLook);
+    this.lendLook = lent.length > 0 ? setInterval(() => void this.lookForLent(), LAPSE_MS) : undefined;
+    if (this.known) {
+      this.serveAll();
+    }
   }
 
   private tell(message: ToPoolWorker) {
@@ -496,6 +596,7 @@ class BrowserPoolHost implements PoolHost {
       if (!this.held || why === 'unread') {
         // nothing runs here (and a pool runs only once the list has been read)
       } else if (why === 'hidden') {
+        notePoolLeft();
         this.held.end();
       } else {
         this.drain = why;
@@ -505,7 +606,47 @@ class BrowserPoolHost implements PoolHost {
         }
       }
     }
+    // One whose pool will not start does not hold older builds back while it waits to try again.
+    this.sayWants(typeof why !== 'string' && !this.failure);
     this.show();
+  }
+
+  /**
+   * Says, for as long as it is so, that this host wants the pool: holds its
+   * WANTS_LOCK, and tells the other hosts to look when that changes.
+   */
+  private sayWants(wants: boolean) {
+    if (wants === !!this.unwant || !navigator.locks) {
+      return;
+    }
+    if (!wants) {
+      this.unwant!();
+      this.unwant = null;
+      return;
+    }
+    let release!: () => void;
+    const until = new Promise<void>((resolve) => (release = resolve));
+    this.unwant = release;
+    navigator.locks
+      .request(`${WANTS_LOCK}${BUILD}`, { mode: 'shared' }, () => {
+        this.builds.postMessage({ build: BUILD });
+        return until;
+      })
+      .then(() => this.builds.postMessage({ build: BUILD }))
+      .catch((error) => console.error('tasks: saying this page wants the pool failed', error));
+  }
+
+  /** Stands aside while a host of a newer build wants the pool, and no longer once none does. */
+  private async lookForNewer() {
+    const standing = await newerWants();
+    if (standing === this.standing) {
+      return;
+    }
+    this.standing = standing;
+    clearInterval(this.looking);
+    // A newer host whose tab is closed says nothing: its lock just goes.
+    this.looking = standing ? setInterval(() => void this.lookForNewer(), LAPSE_MS) : undefined;
+    this.decide();
   }
 
   /**
@@ -517,6 +658,8 @@ class BrowserPoolHost implements PoolHost {
     this.set({
       state: this.state(),
       busy: this.held ? this.busy : 0,
+      outdated: this.held && this.outdated ? true : undefined,
+      lent: this.lent.length > 0 ? this.lent.length : undefined,
       problem: this.failure?.problem,
       retryAt: this.failure?.retryAt,
     });
@@ -604,6 +747,7 @@ class BrowserPoolHost implements PoolHost {
       });
       let ended = false;
       let poll: ReturnType<typeof setInterval> | undefined;
+      let startBy: ReturnType<typeof setTimeout> | undefined;
       let unfollow = () => {};
       /** The pipes to this pool's workers, by name, each with how to take it out. */
       const pipes = new Map<string, () => void>();
@@ -621,6 +765,7 @@ class BrowserPoolHost implements PoolHost {
           }
           ended = true;
           clearInterval(poll);
+          clearTimeout(startBy);
           unfollow();
           worker.terminate();
           [...pipes.keys()].forEach(unpipe);
@@ -628,6 +773,7 @@ class BrowserPoolHost implements PoolHost {
             this.held = null;
             this.drain = null;
             this.busy = 0;
+            this.outdated = false;
           }
           release();
         },
@@ -676,12 +822,16 @@ class BrowserPoolHost implements PoolHost {
             break;
           case 'ready':
             held.ready = true;
+            clearTimeout(startBy);
+            // from here on, runs this pool leaves open were not left on purpose
+            forgetPoolLeft();
             unansweredSince = null;
             this.show();
             break;
           case 'status':
             unansweredSince = null;
             this.busy = data.busy;
+            this.outdated = data.outdated > 0;
             this.show();
             break;
           case 'stopped':
@@ -711,12 +861,20 @@ class BrowserPoolHost implements PoolHost {
           name,
           slots: SLOTS,
           queues: this.queues,
+          has: browserLabels(),
+          contact: getContactUrl(),
+          leftOnPurpose: poolWasLeft(),
           importMap: pageImportMap(),
           baseURI: document.baseURI,
           link: link.port2,
         } satisfies ToPoolWorker,
         [link.port2],
       );
+      startBy = setTimeout(() => {
+        if (!held.ready) {
+          failed(`its worker did not start within ${START_MS / 1000} s`);
+        }
+      }, START_MS);
       unfollow = followRegistries({ getAllRegistries }, (snapshot) => worker.postMessage({ type: 'plugins', snapshot } satisfies ToPoolWorker));
       // The status the badge shows, and the pool's sign of life. A hidden
       // page's timers slow to one a minute after five minutes, so silence is

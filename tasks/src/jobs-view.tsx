@@ -2,12 +2,15 @@
 // for one that waits because no pool heard serving the queue has what it
 // needs, what that is), its runs (which pool, this browser's marked, and how
 // each went), and a way to ask for one or stop one. Everything a tool can do
-// through task-client.js a person can do here.
+// through task-client.js a person can do here. Under those, the tasks the
+// queue lately listed and how each went, read from the queue's history
+// (queue-history.js).
 
-import { createSignal, For, onCleanup, Show } from 'solid-js';
+import { createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js';
 import type { AutomergeUrl, DocHandle } from '@automerge/automerge-repo/slim';
 import type { Queue, Run, TaskState } from './datatype';
 import { isFinished, satisfies, waitingWork } from './task-rules.js';
+import { delisted } from './queue-history.js';
 import { ask, cancel, watch, type Ask, type Serving, type TaskView } from './task-client.js';
 import { inSamePackage } from './import-url';
 import { WAIT_TASK_PATH } from './ids';
@@ -16,6 +19,16 @@ import { MAX_SOURCE_CHARS, showValue, TaskCode } from './task-code';
 
 /** How many listed tasks to show. */
 const MAX_JOBS_SHOWN = 20;
+
+/** How many tasks no longer listed to show. */
+const MAX_PAST_SHOWN = 20;
+
+/**
+ * How often, at most, the queue's history is read again while the queue
+ * changes: reading it costs about 10 ms on a long history, and a burst of
+ * tasks changes the queue hundreds of times.
+ */
+const PAST_EVERY_MS = 500;
 
 const MARKS: Record<TaskState, string> = {
   waiting: '·',
@@ -71,6 +84,26 @@ export const JobsSection = (props: {
   // read from the entry, which carries the task's needs, against the pools heard now
   const waitsFor = (key: string) => unmetNeeds(shown().find((work) => work.key === key)?.needs, props.pools ?? [], names);
 
+  // What the queue lately listed, latest first. Rows are kept by task, as
+  // those above are by key: a key can have been asked for many times.
+  const [past, setPast] = createSignal(delisted(props.queue, MAX_PAST_SHOWN));
+  let reading: ReturnType<typeof setTimeout> | undefined;
+  createEffect(
+    on(
+      () => props.queue,
+      () => {
+        reading ??= setTimeout(() => {
+          reading = undefined;
+          setPast(delisted(props.queue, MAX_PAST_SHOWN));
+        }, PAST_EVERY_MS);
+      },
+      { defer: true },
+    ),
+  );
+  onCleanup(() => clearTimeout(reading));
+  const pastUrls = () => past().map((task) => task.taskUrl);
+  const pastTask = (taskUrl: string) => past().find((task) => task.taskUrl === taskUrl);
+
   return (
     <>
       <NewJobForm onAsk={(request) => ask(repo, props.handle.url, request)} />
@@ -98,6 +131,27 @@ export const JobsSection = (props: {
           </div>
         </Show>
       </section>
+      <Show when={past().length > 0}>
+        <section class="tq-section tq-past">
+          <h2 class="tq-section-title">
+            Recent <span class="tq-section-note">the last {past().length} no longer listed</span>
+          </h2>
+          <div class="tq-tasks">
+            <For each={pastUrls()}>
+              {(taskUrl) => (
+                <Job
+                  jobKey={pastTask(taskUrl)?.key ?? ''}
+                  taskUrl={taskUrl as AutomergeUrl}
+                  queueUrl={props.handle.url}
+                  names={names}
+                  waitsFor={null}
+                  delistedAt={pastTask(taskUrl)?.at ?? 0}
+                />
+              )}
+            </For>
+          </div>
+        </section>
+      </Show>
     </>
   );
 };
@@ -105,9 +159,10 @@ export const JobsSection = (props: {
 /**
  * The task under a key, kept current: its document as it changes, and its
  * runs as they are heard. Also since when it has read `stalled`, on this
- * view's clock: since this view first saw it so.
+ * view's clock: since this view first saw it so. With `only`, the task
+ * itself whatever its key names now: one the queue no longer lists.
  */
-function useTask(queueUrl: AutomergeUrl, key: string, taskUrl: AutomergeUrl) {
+function useTask(queueUrl: AutomergeUrl, key: string, taskUrl: AutomergeUrl, only: boolean) {
   const repo = useRepo();
   const [view, setView] = createSignal<TaskView | null>(null);
   const [stalledSince, setStalledSince] = createSignal<number | null>(null);
@@ -120,7 +175,7 @@ function useTask(queueUrl: AutomergeUrl, key: string, taskUrl: AutomergeUrl) {
         setStalledSince((since) => (next.state === 'stalled' ? (since ?? Date.now()) : null));
         setView(() => next);
       },
-      { from: taskUrl },
+      { from: taskUrl, only },
     ),
   );
   return { view, stalledSince };
@@ -133,9 +188,12 @@ const Job = (props: {
   names: PoolNames;
   /** Why it waits, when no pool heard serving the queue has what it needs. */
   waitsFor: string | null;
-  onCancel: () => void;
+  /** Stops it. A task no longer listed has none: its key names nothing, or another task. */
+  onCancel?: () => void;
+  /** When the queue stopped listing it, if it has: the row then follows the task itself, and says when. */
+  delistedAt?: number;
 }) => {
-  const { view, stalledSince } = useTask(props.queueUrl, props.jobKey, props.taskUrl);
+  const { view, stalledSince } = useTask(props.queueUrl, props.jobKey, props.taskUrl, props.delistedAt !== undefined);
   return (
     <Show when={view()?.state !== 'missing' ? view() : null}>
       {(job) => {
@@ -155,13 +213,16 @@ const Job = (props: {
               <span class="tq-task-outcome">
                 <Outcome job={job()} stalledSince={stalledSince()} waitsFor={props.waitsFor} />
               </span>
-              <Show when={!isFinished(state())}>
+              <Show when={props.delistedAt}>
+                {(at) => <span class="tq-muted tq-task-when">{new Date(at()).toLocaleTimeString()}</span>}
+              </Show>
+              <Show when={!isFinished(state()) ? props.onCancel : undefined}>
                 <button
                   class="tq-link"
                   disabled={state() === 'stopping'}
                   onClick={(event) => {
                     event.preventDefault();
-                    props.onCancel();
+                    props.onCancel?.();
                   }}
                 >
                   Stop
@@ -355,6 +416,10 @@ export function unmetNeeds(needs: unknown, pools: Serving[], names: PoolNames): 
   }
   if (pools.some((pool) => satisfies(pool.has, needs))) {
     return null;
+  }
+  const rules = (needs as string[]).filter((need) => need.startsWith('rules:'));
+  if (rules.length > 0 && !pools.some((pool) => satisfies(pool.has, rules))) {
+    return 'waiting: it was asked with a newer version of tasks than any device serving this queue runs';
   }
   const labels = (needs as string[]).filter((need) => !need.startsWith('pool:'));
   const devices = (needs as string[]).filter((need) => need.startsWith('pool:')).map((need) => names.name(need.slice('pool:'.length)));

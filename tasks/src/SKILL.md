@@ -93,6 +93,10 @@ Use three functions. Each takes the page's Repo, `window.repo`:
   `running`, `stalled`, `stopping`, `succeeded`, `failed`, `cancelled`.
 - `tasks.stopWork(repo, key)` stops the work under a key.
 
+`doWork` also takes `until`, an AbortSignal that stops the waiting and leaves
+the task going (it rejects with "The task is no longer waited for; it goes
+on"); `signal` stops the task itself.
+
 `importUrl` says where the task's code is: a `data:` URL (above), or, for a
 file in your own package, `tasks.inSamePackage(import.meta.url, "task.js")`. The
 path is relative to the package root, not to the module calling it. It names the
@@ -196,6 +200,10 @@ under the key runs the work again.
   `@automerge/automerge-repo`, `@inkandswitch/patchwork-plugins`, ...). A Node
   machine allows fewer bare names (only Automerge's and the plugin registry), so
   keep `task.js` and what it imports free of other packages if it may run there.
+  A Node machine handed code it cannot load for being what it is (a bare name it
+  lacks, a url that is not a package file or a `data:` URL) declines the task,
+  which then waits for another pool; say `needs: ["browser"]` and it is never
+  tried there.
   Do not import your `tool.js` or anything that touches the DOM. Put shared logic
   in a third file that both import.
 - **Pass urls, not contents.** Give the task document urls and small values,
@@ -204,7 +212,9 @@ under the key runs the work again.
 - **Assume it can run twice.** A run on a machine that goes silent is taken again
   elsewhere (at least once). Write results so that a second run is harmless:
   overwrite one value, keyed by `ctx.run`, rather than appending to a list. A
-  throw is final: the task fails once and is not retried.
+  throw is final: the task fails once and is not retried. Closing or reloading
+  the tab that runs the pool stops its runs, and the next pool starts them again
+  from the beginning: nothing is kept of a run that did not finish.
 - **Secrets** (an API key) go in the input under `keys` (`input.keys.openai`).
   The queue browser hides them, but anyone who can read the queue can read them.
 
@@ -218,10 +228,43 @@ under the key runs the work again.
   `["unix"]`): a Node machine of theirs (`node dist-node/host.mjs --has …`).
   Until one is serving, the work waits on the queue, and the queue browser shows
   what it is waiting for. Tell the person so. Do not treat waiting as failure.
-- To ask a queue other than the person's own, call
-  `tasks.run(repo, queueUrl, { importUrl, input, key, needs }, onProgress, signal)`,
-  which takes the same request plus the queue's url. Only do this when the
-  person gave you that queue.
+- `needs: ["ram:16"]`: a machine with at least that much memory, in gigabytes.
+  A pool has `ram:<n>` for every size up to its own; a browser says a rounded
+  amount with a ceiling (16 in Chrome), so more than that means a Node machine.
+- A label the person gave one of their machines, for what only they know about
+  it (`["gpu"]`, `["near-the-database"]`): in the queue browser under "This
+  browser has", or `--has` on a Node machine.
+- To ask a queue other than the person's own, give all three its url as
+  `queue`: `tasks.doWork(repo, request, { queue })`,
+  `tasks.watchWork(repo, key, onChange, { queue })`,
+  `tasks.stopWork(repo, key, { queue })`. Only do this when the person gave you
+  that queue, or for work shared among the people who have one document open
+  (below).
+
+## Sharing work among the people who have a document open
+
+Work that several people want done together (every scenario of a model, each
+person's machine computing some) goes to a queue of its own, whose url the
+shared document keeps. Each page showing the document asks that queue, and
+lends its browser to it while it is open:
+
+    const stopLending = tasks.lend(queueUrl)       // this browser serves the queue from now on
+    tasks.doWork(repo, request, { queue: queueUrl })
+    // when the tool closes:
+    stopLending()
+
+- Lending lasts until `stopLending()` is called or the page goes. Nothing is
+  written to the person's account, and their other browsers are not involved.
+- **Ask the person first.** A browser that serves a queue runs whatever code
+  those who can write the queue put there. Lend only after they have said yes,
+  in the tool's own words ("Lend this browser to this sheet's work?").
+- Work is taken by whichever pool has a free slot, so a machine that finishes
+  quickly takes more. Nothing has to be divided among people ahead of time.
+- Give each piece of work a key that is the same for everyone
+  (`` `my-tool:${docUrl}:scenario-${n}` ``): asked by five pages, it runs once.
+- Keep what was computed in the shared document (the task writes it there
+  through `ctx.repo`, or returns it and the tool writes it). The queue forgets
+  a task once it has ended.
 
 ## Checking it
 
@@ -250,7 +293,7 @@ under the key runs the work again.
 |---|---|
 | `document is not defined` / `HTMLElement` in the task | `task.js` or something it imports touches the DOM. Move that code out of the task's import graph. |
 | "Failed to resolve module specifier" when the package loads | A bare import in `index.js`. Get the client inside the tool's render function. |
-| Stays `waiting` | No pool serving the queue has the `needs`, or Tasks is not installed in this browser (`tasks.poolHere()` is false). |
+| Stays `waiting` | No pool serving the queue has the `needs`; or Tasks is not installed in this browser (`tasks.poolHere()` is false); or this browser is set not to take tasks just now (the queue browser's "This browser takes tasks" says so, and why). |
 | Only ever runs in this browser, or fails with "…only on this machine…" | `importUrl` is not a package url (an `http`, `blob` or `file` url can't reach the person's other machines). Use a `data:` URL or `tasks.inSamePackage(import.meta.url, "task.js")`. |
 | `inSamePackage` returns null | The module was not loaded from a package. Check that the tool is installed from its folder document. |
 | A second click does nothing | The first task under that key has not ended. That is the dedupe working. Stop it, or put what changed into the key. |

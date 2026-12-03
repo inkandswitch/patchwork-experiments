@@ -21,6 +21,10 @@
 // this worker hands the latest to every run worker (executor.ts) and
 // discovers nothing itself.
 //
+// It also decides whether the pool takes new tasks just now, from what this
+// browser's tabs say of their person (availability-watch.ts), here because a
+// worker's timers keep time.
+//
 // Its Pool starts only once this worker holds WORKER_LOCK, which it keeps
 // for as long as it lives. The page lets go of the pool's lock as soon as it
 // has called `terminate()` on this worker, but a worker busy in synchronous
@@ -35,8 +39,12 @@ import type { Snapshot } from '../registry-snapshot';
 import { getRepo, setUpImportMap } from '../webworker-lib';
 import { WORKER_PEER } from '../ids';
 import { BrowserExecutor, type RunWorkerLink } from './executor';
+import { watchAvailability } from './availability-watch';
 
 export type ServedQueues = AutomergeUrl[];
+
+/** How long a drained pool's worker waits, done, before it says so and is ended: for its Repo's last changes to cross the pipe. */
+const LAST_WORDS_MS = 500;
 
 /** Held by the pool's worker for its whole life, so that one pool's worker has ended before the next one's Pool starts. */
 export const WORKER_LOCK = 'patchwork-tasks-pool-worker';
@@ -50,6 +58,11 @@ export type ToPoolWorker =
       name: string;
       slots: number;
       queues: ServedQueues;
+      /** What this browser has besides `browser` (pool-labels.ts), and whose it is (their contact document's url), where the page knows. */
+      has: string[];
+      contact: string | null;
+      /** Whether this profile's last pool was ended on purpose (its page left or frozen): the runs it left open are then interrupted, not lost. */
+      leftOnPurpose: boolean;
       /** The page's import map and base URI, which the Repo's modules and a task's bare imports resolve by. */
       importMap: unknown;
       baseURI: string;
@@ -58,12 +71,14 @@ export type ToPoolWorker =
     }
   /** The queues to serve from now on. */
   | { type: 'serve'; queues: ServedQueues }
+  /** What this browser has besides `browser`, from now on. */
+  | { type: 'labels'; has: string[] }
   /** The page's registry, as it is now. */
   | { type: 'plugins'; snapshot: Snapshot }
   | { type: 'status' }
   /**
    * Stop. With `drain`, take nothing new, let the runs going on end by
-   * themselves, then stop; without, stop now, which records each run lost.
+   * themselves, then stop; without, stop now, which records each run interrupted.
    */
   | { type: 'stop'; drain: boolean };
 
@@ -71,7 +86,8 @@ export type ToPoolWorker =
 export type FromPoolWorker =
   | { type: 'ready' }
   | { type: 'failed'; message: string }
-  | { type: 'status'; busy: number }
+  /** How many of its slots are busy, and how many of its queues it takes nothing from because a pool on newer rules serves them. */
+  | { type: 'status'; busy: number; outdated: number }
   | { type: 'stopped' }
   /** The page's end of a new run worker's pipe to the site's Repo, `id` naming it among this pool's pipes. */
   | { type: 'link'; id: number; port: MessagePort }
@@ -98,6 +114,7 @@ let pool: Promise<Pool | null> | null = null;
 let executor: BrowserExecutor | null = null;
 let plugins: Snapshot = [];
 let queues: ServedQueues = [];
+let labels: string[] = [];
 let stopping = false;
 
 scope.onmessage = ({ data }) => {
@@ -105,6 +122,7 @@ scope.onmessage = ({ data }) => {
     case 'start':
       if (!pool) {
         queues = data.queues;
+        labels = data.has;
         pool = start(data).then(
           (started) => {
             say({ type: 'ready' });
@@ -125,12 +143,16 @@ scope.onmessage = ({ data }) => {
         void pool?.then((it) => it?.serve(queues));
       }
       break;
+    case 'labels':
+      labels = data.has;
+      void pool?.then((it) => it?.label(['browser', ...labels]));
+      break;
     case 'plugins':
       plugins = data.snapshot;
       executor?.plugins.set({ snapshot: plugins });
       break;
     case 'status':
-      void (pool ?? Promise.resolve(null)).then((it) => say({ type: 'status', busy: it?.busy ?? 0 }));
+      void (pool ?? Promise.resolve(null)).then((it) => say({ type: 'status', busy: it?.busy ?? 0, outdated: it?.outdated.length ?? 0 }));
       break;
     case 'stop':
       stopping = true;
@@ -152,17 +174,22 @@ async function start(settings: Extract<ToPoolWorker, { type: 'start' }>): Promis
     taskBytes: (taskUrl) => repo.export(taskUrl),
   });
   executor.plugins.set({ snapshot: plugins });
-  return new Pool({
+  const made = new Pool({
     repo: repo as unknown as Docs,
     id: settings.id,
     name: settings.name,
     slots: settings.slots,
-    // what any browser has; work that needs more is left for a machine that has it
-    has: ['browser'],
+    // what any browser has, and what this one has besides; work that needs more is left for a machine that has it
+    has: ['browser', ...labels],
+    contact: settings.contact,
     executor,
     // the latest the page has said, which may have come while this was starting
     queues: stopping ? [] : queues,
+    leftOnPurpose: settings.leftOnPurpose,
   });
+  // Being a good guest: the pool takes tasks only while this browser's person would not mind (see ../availability.ts).
+  watchAvailability((status) => made.taking(status.available));
+  return made;
 }
 
 /**
@@ -197,6 +224,15 @@ async function stop(drain: boolean) {
       });
     }
     await it.stop();
+    if (drain) {
+      // The page ends this worker the moment it hears 'stopped', and with it whatever its Repo has
+      // not yet sent down the pipe: the ending of the run it drained for, as likely as not, since a
+      // Repo sends a change up to 100 ms after it is made. The next pool would then find that run
+      // open, record it lost, and run the task again. So its last words are given time to leave.
+      // This is a wait, not a promise: knowing that the page has them is the Repo's to offer
+      // (PLANS, "Left to the Repo").
+      await new Promise((resolve) => setTimeout(resolve, LAST_WORDS_MS));
+    }
   }
   say({ type: 'stopped' });
 }

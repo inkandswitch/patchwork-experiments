@@ -95,6 +95,9 @@ export class BrowserExecutor implements Executor {
         case 'threw':
           events.threw(data.message);
           break;
+        case 'declined':
+          events.declined(data.message);
+          break;
       }
     };
     // An error that escapes the task's code, or a script that will not load.

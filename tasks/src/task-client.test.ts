@@ -16,7 +16,6 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   HERE_MS,
-  LOCAL_MESSAGES_CHANNEL,
   OWN_QUEUE_TITLE,
   POOL_ID_KEY,
   PROVIDER_WAIT_MS,
@@ -25,19 +24,21 @@ import {
   ask,
   cancel,
   doWork,
+  joinQueue,
+  leaveQueue,
+  lend,
+  LEND_LOCK,
+  NOT_WAITED_FOR,
   findWhenThere,
   inSamePackage,
   joinPool,
-  listen,
   ownQueue,
   ownQueueOf,
   parseAutomergeImport,
   run,
-  send,
   served,
   servedOf,
   setServed,
-  stamper,
   stopWork,
   storageUrlOf,
   tasksStorage,
@@ -46,8 +47,16 @@ import {
   type Serving,
   type TaskView,
 } from './task-client.js';
+import { LOCAL_MESSAGES_CHANNEL, listen, send, stamper } from './messages.js';
 import { getTaskQueues, isOnTaskQueue, joinTaskQueue, leaveTaskQueue } from './helpers';
 import { BEAT_MS, LAPSE_MS, LOST_TOO_OFTEN, MAX_LOG_LINES, claimRun, delistTask, endRun, listTask, type Queue, type RunStatus, type Task } from './task-rules.js';
+import { NetworkAdapter, type StorageAdapterInterface } from '@automerge/automerge-repo';
+import { Repo as SiteRepo, initSubduction as initSiteSubduction } from 'site-automerge-repo';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { entryAt, isWanted, recordsOf } from './task-rules.js';
+import { LISTEN_MS } from './task-advice.js';
+import { Pool, type Docs, type Ears, type Executor, type Job, type RunWorker, type WorkerEvents } from './pool';
+import { browserPoolId } from './browser/pool-id';
 
 await initSubduction();
 
@@ -126,7 +135,7 @@ const beat = (task: DocHandle<any>, run: string, more: Record<string, unknown> =
 const line = (message: string) => ({ timestampMillis: 0, message });
 
 /** A watcher that keeps every view it is given. */
-function follow(repo: Repo, queueUrl: AutomergeUrl, key: string, options?: { keep?: boolean; from?: string }) {
+function follow(repo: Repo, queueUrl: AutomergeUrl, key: string, options?: { keep?: boolean; from?: string; only?: boolean }) {
   const views: TaskView[] = [];
   const stop = watch(repo, queueUrl, key, (view) => views.push(view), options);
   return {
@@ -283,18 +292,44 @@ describe('ask', () => {
     }
   });
 
-  it('asking under a key whose task cannot be found (nobody could run it either) lists a new task over it', async () => {
+  it('asking under a key whose task has still not arrived after waiting for it lists a new task over it', async () => {
     const { repo, queue } = world();
     const nowhere = generateAutomergeUrl();
     queue.change((doc) => listTask(doc, 'k', { taskUrl: nowhere, askedAt: 0 }));
-    const asking = ask(repo, queue.url, { importUrl: CODE, input: 3, key: 'k' });
-    await settle();
-    const got = await asking;
-    expect(got.taskUrl).not.toBe(nowhere);
-    expect(entryOf(queue, 'k').taskUrl).toBe(got.taskUrl);
-    expect((await repo.find<Task>(got.taskUrl as AutomergeUrl)).doc()!.input).toBe(3);
+    let got: { key: string; taskUrl: string } | undefined;
+    void ask(repo, queue.url, { importUrl: CODE, input: 3, key: 'k' }).then((it) => (got = it));
+    // not at once: the entry may have crossed before its task
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(got).toBeUndefined();
+    expect(entryOf(queue, 'k').taskUrl).toBe(nowhere);
+    await vi.advanceTimersByTimeAsync(LAPSE_MS * 3);
+    expect(got!.taskUrl).not.toBe(nowhere);
+    expect(entryOf(queue, 'k').taskUrl).toBe(got!.taskUrl);
+    expect((await repo.find<Task>(got!.taskUrl as AutomergeUrl)).doc()!.input).toBe(3);
     // and the next ask under the key is asking for that task
-    expect((await ask(repo, queue.url, { importUrl: CODE, key: 'k' })).taskUrl).toBe(got.taskUrl);
+    expect((await ask(repo, queue.url, { importUrl: CODE, key: 'k' })).taskUrl).toBe(got!.taskUrl);
+  });
+
+  it("asking under a key whose task's document arrives a moment after its entry asks for that task: nothing is listed over it, and nothing is made", async () => {
+    const { repo, queue } = world();
+    // made elsewhere, a moment ago: its entry is here, its document is not yet
+    const theirs = repo.create<Task>({ importUrl: CODE, input: 'theirs', key: 'k', runs: [] });
+    queue.change((doc) => listTask(doc, 'k', { taskUrl: theirs.url, askedAt: 0 }));
+    let arrived = false;
+    const late = {
+      find: (url: string) => (url === theirs.url && !arrived ? Promise.reject(new Error(`${url} is unavailable`)) : repo.find(url as AutomergeUrl)),
+      create: vi.fn((doc: any) => repo.create(doc)),
+      flush: (ids?: any) => repo.flush(ids),
+    };
+    let got: { key: string; taskUrl: string } | undefined;
+    void ask(late, queue.url, { importUrl: CODE, input: 'mine', key: 'k' }).then((it) => (got = it));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(got).toBeUndefined();
+    arrived = true;
+    await vi.advanceTimersByTimeAsync(LAPSE_MS);
+    expect(got).toEqual({ key: 'k', taskUrl: theirs.url });
+    expect(entryOf(queue, 'k').taskUrl).toBe(theirs.url);
+    expect(late.create).not.toHaveBeenCalled();
   });
 
   it("asking or cancelling under a key whose task's runs hold something that is no record goes through: the key is not stuck", async () => {
@@ -426,20 +461,42 @@ describe('cancel', () => {
     }
   });
 
-  it('on a key whose task cannot be found: removes the entry, makes and writes no task, and is false', async () => {
+  it('on a key whose task has still not arrived after waiting for it: is false, and leaves the entry, since taking it off would stop nothing', async () => {
     const { repo, queue } = world();
     const nowhere = generateAutomergeUrl();
     queue.change((doc) => listTask(doc, 'k', { taskUrl: nowhere, askedAt: 0 }));
     const other = listed(repo, queue, 'other');
     const otherHeads = other.heads();
     const create = vi.spyOn(repo, 'create');
-    const cancelling = cancel(repo, queue.url, 'k');
-    await settle();
-    expect(await cancelling).toBe(false);
-    expect(entryOf(queue, 'k')).toBeUndefined();
+    let said: boolean | undefined;
+    void cancel(repo, queue.url, 'k').then((it) => (said = it));
+    await vi.advanceTimersByTimeAsync(LAPSE_MS * 3);
+    expect(said).toBe(false);
+    expect(entryOf(queue, 'k').taskUrl).toBe(nowhere);
     expect(entryOf(queue, 'other').taskUrl).toBe(other.url);
     expect(other.heads()).toEqual(otherHeads);
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("on a key whose task's document arrives a moment after its entry: waits for it, stops it, and takes the entry off", async () => {
+    const { repo, queue } = world();
+    const theirs = repo.create<Task>({ importUrl: CODE, input: null, key: 'k', runs: [{ id: 'r', pool: 'P', start: 0 }] });
+    queue.change((doc) => listTask(doc, 'k', { taskUrl: theirs.url, askedAt: 0 }));
+    let arrived = false;
+    const late = {
+      find: (url: string) => (url === theirs.url && !arrived ? Promise.reject(new Error(`${url} is unavailable`)) : repo.find(url as AutomergeUrl)),
+      flush: (ids?: any) => repo.flush(ids),
+    };
+    let said: boolean | undefined;
+    void cancel(late, queue.url, 'k').then((it) => (said = it));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(said).toBeUndefined();
+    expect(entryOf(queue, 'k').taskUrl).toBe(theirs.url);
+    arrived = true;
+    await vi.advanceTimersByTimeAsync(LAPSE_MS);
+    expect(said).toBe(true);
+    expect(theirs.doc()!.runs.map((run) => run.status)).toEqual([undefined, 'cancelled']);
+    expect(entryOf(queue, 'k')).toBeUndefined();
   });
 
   it('cancelling twice: true, then false; one stop is recorded', async () => {
@@ -508,6 +565,26 @@ describe('watch', () => {
     expect(watcher.states()).not.toContain('missing');
     expect(watcher.last).toMatchObject({ state: 'waiting', taskUrl: task.url });
     watcher.stop();
+  });
+
+  it('with `only`, follows the task it was given and never the key: its ending is reported though the key names another task by then', async () => {
+    const { repo, queue } = world();
+    const first = listed(repo, queue, 'k', [opened('r')]);
+    const watcher = follow(repo, queue.url, 'k', { from: first.url, only: true });
+    const byKey = follow(repo, queue.url, 'k', { from: first.url });
+    await settle();
+    // the key is asked for again, over the first: a watcher of the key moves on
+    const second = repo.create<Task>({ importUrl: CODE, input: 'second', key: 'k', runs: [] });
+    queue.change((it) => listTask(it, 'k', { taskUrl: second.url, askedAt: Date.now() }, first.url));
+    await settle();
+    expect(byKey.last.taskUrl).toBe(second.url);
+    expect(watcher.last.taskUrl).toBe(first.url);
+    complete(first, 'r', 'succeeded', { result: 'done' });
+    await settle();
+    expect(watcher.last).toMatchObject({ state: 'succeeded', taskUrl: first.url, result: 'done' });
+    expect(watcher.views.map((view) => view.taskUrl)).not.toContain(second.url);
+    watcher.stop();
+    byKey.stop();
   });
 
   it("hears a new task afresh when the key moves to it: what was heard of the first task's runs does not count for the second, even under the same run names", async () => {
@@ -905,6 +982,46 @@ describe('run', () => {
     await vi.advanceTimersByTimeAsync(LAPSE_MS * 2);
     expect(views.length).toBe(count);
     expect(entryOf(queue, 'k')).toBeUndefined();
+  });
+
+  it('with `until` aborted: the waiting stops and hears no more, it rejects saying the task goes on, and the task is left as it is', async () => {
+    const { repo, queue } = world();
+    const views: TaskView[] = [];
+    const until = new AbortController();
+    const settled: { value?: unknown; error?: Error } = {};
+    const promise = run(repo, queue.url, { importUrl: CODE, key: 'k' }, (view) => views.push(view), undefined, until.signal).then(
+      (value) => void (settled.value = value),
+      (error: Error) => void (settled.error = error),
+    );
+    await settle();
+    const task = await repo.find<Task>(entryOf(queue, 'k').taskUrl as AutomergeUrl);
+    take(task, 'r');
+    await settle();
+    expect(views.at(-1)?.state).toBe('running');
+    until.abort();
+    await promise;
+    expect(settled.error?.message).toBe(NOT_WAITED_FOR);
+    // nothing was stopped, and nothing more is heard
+    expect(task.doc()!.runs.map((it) => it.status ?? 'open')).toEqual(['open']);
+    expect(entryOf(queue, 'k').taskUrl).toBe(task.url);
+    const count = views.length;
+    complete(task, 'r', 'succeeded', { result: 1 });
+    await vi.advanceTimersByTimeAsync(LAPSE_MS * 2);
+    expect(views.length).toBe(count);
+    // and asking again under the key waits for that same task
+    expect((await ask(repo, queue.url, { importUrl: CODE, key: 'other' })).taskUrl).not.toBe(task.url);
+  });
+
+  it('with `until` aborted before it is asked for: the task is asked all the same, and nobody waits', async () => {
+    const { repo, queue } = world();
+    const until = new AbortController();
+    until.abort();
+    const error = await run(repo, queue.url, { importUrl: CODE, key: 'k' }, undefined, undefined, until.signal).then(
+      () => null,
+      (it: Error) => it,
+    );
+    expect(error?.message).toBe(NOT_WAITED_FOR);
+    expect(entryOf(queue, 'k')).toBeDefined();
   });
 
   it("rejects with the failing run's last log line", async () => {
@@ -1924,6 +2041,84 @@ describe('doWork', () => {
     return own ? (Object.values(repo.handles).find((handle) => handle.url === own) as DocHandle<Queue> | undefined) : undefined;
   }
 
+  it("with `queue`: that queue is asked and not the person's own, which lists nothing; watchWork and stopWork with it follow and stop the work there", async () => {
+    const { repo, queue: own } = page('an own queue');
+    const shared = repo.create<Queue>({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title: 'Shared', jobs: {} } as any);
+    await settle();
+    g.__work = vi.fn();
+    const views: TaskView[] = [];
+    const settled: { value?: unknown; error?: Error } = {};
+    const promise = doWork(repo, { importUrl: WORK, input: { n: 1 }, key: 'k' }, { queue: shared.url, onProgress: (view) => views.push(view) }).then(
+      (value) => void (settled.value = value),
+      (error: Error) => void (settled.error = error),
+    );
+    await until(() => !!shared.doc()!.jobs.k);
+    expect(shared.doc()!.jobs.k).toBeDefined();
+    expect(own!.doc()!.jobs).toEqual({});
+    // followed there, and not on own
+    const there: TaskView[] = [];
+    const here: TaskView[] = [];
+    const unwatchThere = watchWork(repo, 'k', (view) => there.push(view), { queue: shared.url });
+    const unwatchHere = watchWork(repo, 'k', (view) => here.push(view));
+    await until(() => there.length > 0 && here.length > 0);
+    expect(there.at(-1)?.state).toBe('waiting');
+    expect(here.at(-1)?.state).toBe('missing');
+    // stopped there
+    expect(await stopWork(repo, 'k')).toBe(false);
+    expect(await stopWork(repo, 'k', { queue: shared.url })).toBe(true);
+    await until(() => !!settled.error);
+    expect(settled.error?.message).toBe(CANCELLED);
+    expect(there.at(-1)?.state).toBe('cancelled');
+    expect(g.__work).not.toHaveBeenCalled();
+    unwatchThere();
+    unwatchHere();
+    await promise;
+  });
+
+  it('with `queue` and no account open: asks all the same, since nothing of the person\'s own is needed', async () => {
+    const { repo } = page('no account');
+    const shared = repo.create<Queue>({ title: 'Shared', jobs: {} } as any);
+    const stop = new AbortController();
+    const asked = doWork(repo, { importUrl: WORK, key: 'k' }, { queue: shared.url, signal: stop.signal }).catch((error: Error) => error);
+    await until(() => !!shared.doc()!.jobs.k);
+    expect(shared.doc()!.jobs.k).toBeDefined();
+    stop.abort();
+    expect(((await asked) as Error).message).toBe(CANCELLED);
+  });
+
+  it("joinQueue and leaveQueue: a queue is written into the person's task storage, served by every browser of theirs, and taken out again; own stays", async () => {
+    const { repo, queue: own } = page('an own queue');
+    const other = repo.create<Queue>({ title: 'Theirs', jobs: {} } as any);
+    const storage = await repo.find<any>(storageUrlOf(g.accountDocHandle.doc()) as AutomergeUrl);
+    await joinQueue(repo, other.url);
+    expect(storage.doc()![other.url]).toBe(true);
+    expect(storage.doc()![own!.url]).toBe(true);
+    await joinQueue(repo, other.url);
+    expect(storage.doc()![other.url]).toBe(true);
+    await leaveQueue(repo, other.url);
+    expect(Object.hasOwn(storage.doc()!, other.url)).toBe(false);
+    expect(storage.doc()!.own).toBe(own!.url);
+    await expect(joinQueue(repo, 'not a url')).rejects.toThrow(/not a queue's automerge: url/);
+  });
+
+  it('lend: holds a shared lock named for the queue until told to stop, so whichever page runs the pool can see what is lent; refuses what is no queue', async () => {
+    const queueUrl = generateAutomergeUrl();
+    const lentNow = async () => (await navigator.locks.query()).held!.map((lock) => lock.name).filter((name) => name?.startsWith(LEND_LOCK));
+    expect(await lentNow()).toEqual([]);
+    const stop = lend(queueUrl);
+    const again = lend(queueUrl);
+    await until(() => false, 1);
+    expect(await lentNow()).toEqual([`${LEND_LOCK}${queueUrl}`, `${LEND_LOCK}${queueUrl}`]);
+    stop();
+    stop();
+    await until(() => false, 1);
+    expect(await lentNow()).toEqual([`${LEND_LOCK}${queueUrl}`]);
+    again();
+    await until(() => false, 1);
+    expect(await lentNow()).toEqual([]);
+    expect(() => lend('https://example.invalid/queue')).toThrow(/not a queue's automerge: url/);
+  });
+
   const REFUSED: [Setup, string][] = [
     ['no account', 'Task queues can only be kept from a Patchwork page with your account open.'],
     ['no storage', 'Task queues can only be kept from a Patchwork page with your account open.'],
@@ -2671,4 +2866,760 @@ describe('stopWork', () => {
     expect(await stopWork(repo, 'k')).toBe(false);
     expect(task.doc()!.runs).toEqual([closed('r', 'succeeded')]);
   });
+});
+
+// Whole Repos
+//
+// From here on an asking is followed through whole: on either Repo a page may
+// hand the client (the task system's, and the site's, which is another build
+// of automerge-repo), with a browser's storage that is slow to answer, with
+// real Pools serving the queue, and on devices that part and meet again. No
+// Repo has a network unless its test gives it one.
+
+await initSiteSubduction();
+
+const REPOS = {
+  "the task system's Repo": (options: object = {}) => new Repo({ network: [], ...options } as any),
+  "the site's Repo": (options: object = {}) => new SiteRepo({ network: [], ...options } as any) as unknown as Repo,
+} as const;
+
+/** What a page has of its browser: where the site puts the account, `document`, `localStorage`. */
+const browser = globalThis as any;
+const leavePage = () => {
+  delete browser.accountDocHandle;
+  delete browser.document;
+  delete browser.localStorage;
+  delete browser.__imported;
+};
+
+// Code whose import in this process is counted: a data: url and a file: url that each add one to globalThis.__imported when imported.
+const COUNTED = 'data:text/javascript,globalThis.__imported=(globalThis.__imported??0)+1;export default()=>1';
+const COUNTED_FILE = pathToFileURL(join(mkdtempSync(join(tmpdir(), 'task-client-')), 'counted.mjs')).href;
+writeFileSync(new URL(COUNTED_FILE), 'globalThis.__imported=(globalThis.__imported??0)+1;export default()=>1;\n');
+const LOCALHOST = 'http://localhost:5173/src/task.js';
+
+const PAGE_ONLY = 'Task queues can only be kept from a Patchwork page with your account open.';
+const NOT_FOUND = 'The list of your task queues could not be found, so nothing was changed.';
+const NOWHERE = 'This page has nowhere to keep your task queues, so nothing was changed.';
+const CANCELLED = 'The task was cancelled';
+const noPoolId = (importUrl: string) =>
+  `This work's code is only on this machine (${importUrl.split(':')[0]} url), and this browser keeps no id for its pool, so no pool can be asked to run it.`;
+
+/** A localStorage that counts its writes. */
+const localStorageOf = (items: Record<string, string>) => ({
+  items,
+  writes: 0,
+  getItem(key: string) {
+    return items[key] ?? null;
+  },
+  setItem(key: string, value: string) {
+    this.writes++;
+    items[key] = String(value);
+  },
+});
+
+/** Lets the Repo's work, and what comes on the real event loop, go on, without moving the clock. */
+async function turns(n = 5) {
+  for (let i = 0; i < n; i++) {
+    await vi.advanceTimersByTimeAsync(0);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+/** Fake time, in steps of `step`, until `done` or `limit` ms have passed; the time it took (Infinity if never). */
+async function timeUntil(done: () => boolean, limit: number, step = 100) {
+  const started = Date.now();
+  await turns();
+  while (!done() && Date.now() - started < limit) {
+    await vi.advanceTimersByTimeAsync(step);
+    await turns(3);
+  }
+  return done() ? Date.now() - started : Infinity;
+}
+
+/** What a promise settled to, once it has. */
+function settling<T>(promise: Promise<T>) {
+  const settled: { value?: T; error?: Error } = {};
+  promise.then(
+    (value) => (settled.value = value),
+    (error) => (settled.error = error),
+  );
+  return { settled, done: () => 'value' in settled || 'error' in settled };
+}
+
+type Account = 'none' | 'own here' | 'no own yet' | 'storage not here';
+
+/** Makes `repo` a page's: its person's account open on it, as far towards a queue of their own as `account` says. */
+function accountOn(repo: Repo, account: Account) {
+  let own: DocHandle<Queue> | undefined;
+  let storage: DocHandle<any> | undefined;
+  if (account === 'storage not here') {
+    browser.accountDocHandle = repo.create<any>({ toolStorage: { [TASKS_STORAGE_ID]: generateAutomergeUrl() } });
+  } else if (account !== 'none') {
+    storage = repo.create<any>({ '@patchwork': { type: 'patchwork:tool-storage' } });
+    browser.accountDocHandle = repo.create<any>({ toolStorage: { [TASKS_STORAGE_ID]: storage.url } });
+    if (account === 'own here') {
+      own = repo.create<Queue>({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title: OWN_QUEUE_TITLE, jobs: {} } as any);
+      const url = own.url;
+      storage.change((doc) => {
+        doc.own = url;
+        doc[url] = true;
+      });
+    }
+  }
+  return { own, storage };
+}
+
+const handleIn = <T,>(repo: Repo, url: string) => Object.values(repo.handles).find((handle) => handle.url === url) as DocHandle<T> | undefined;
+
+/** Every document this Repo has with anything in it, and its heads (a handle a find made for a document not here has none). */
+const written = (repo: Repo) =>
+  JSON.stringify(
+    Object.values(repo.handles)
+      .map((h: any) => [h.url, h.doc() ? A.getHeads(h.doc()) : []])
+      .filter(([, heads]) => heads.length > 0),
+  );
+
+/** What the queue the storage names as own lists, as this Repo has it. */
+function askedOfOwn(repo: Repo, storage: DocHandle<any> | undefined) {
+  const queue = storage?.doc() ? ownQueueOf(storage.doc()) : null;
+  const jobs = (queue ? handleIn<Queue>(repo, queue)?.doc()?.jobs : undefined) ?? {};
+  return Object.entries(jobs).map(([key, entry]) => ({ queue, key, entry: entry as any }));
+}
+
+/** Every task this Repo has that no record has ended. */
+const wantedIn = (repo: Repo) => Object.values(repo.handles).filter((h: any) => h.doc()?.runs && isWanted(h.doc()));
+
+/** Every document any of `repos` has, in every one of them, merged both ways: the Repos have met. */
+function meet(repos: Repo[]) {
+  const ids = new Set(repos.flatMap((repo) => Object.values(repo.handles).filter((handle) => handle.isReady()).map((handle) => handle.documentId)));
+  for (const id of ids) {
+    const handles = repos.map((repo) => repo.handles[id] as DocHandle<any> | undefined);
+    const source = handles.find((handle) => handle?.isReady())!;
+    const all = repos.map((repo, i) => (handles[i]?.isReady() ? handles[i]! : replicate(repo, source)));
+    for (const to of all) for (const from of all) if (to !== from) to.merge(from);
+  }
+}
+
+describe('doWork runs no code in the page', () => {
+  afterEach(leavePage);
+
+  it('task-client.js has no dynamic import at all', () => {
+    const source = readFileSync(new URL('./task-client.js', import.meta.url), 'utf8');
+    // comments out (JSDoc's import('./task-rules.js') types are not imports)
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    expect(code.match(/\bimport\s*\(/g) ?? []).toEqual([]);
+  });
+
+  const CODES = { 'data: (travels)': COUNTED, 'a package file (travels)': codeIn(PKG), 'file: (cannot travel)': COUNTED_FILE, 'http://localhost (cannot travel)': LOCALHOST } as const;
+  const ACCOUNTS: Account[] = ['none', 'own here', 'no own yet', 'storage not here'];
+  const POOL_IDS = ['kept', 'none yet', 'no localStorage'] as const;
+  const NEEDS = [[], ['node'], ['pool:somebody-else']];
+  let cases = 0;
+  for (const [repoName, makeRepo] of Object.entries(REPOS))
+    for (const [codeName, importUrl] of Object.entries(CODES))
+      for (const account of ACCOUNTS)
+        for (const poolId of POOL_IDS)
+          for (const needs of NEEDS)
+            for (const heard of [false, true]) {
+              cases++;
+              it(`${repoName}, ${codeName}, account ${account}, pool id ${poolId}, needs ${JSON.stringify(needs)}, a pool ${heard ? '' : 'not '}heard`, async () => {
+                const repo = makeRepo();
+                const local = poolId === 'no localStorage' ? undefined : localStorageOf(poolId === 'kept' ? { [POOL_ID_KEY]: 'this-browser' } : {});
+                browser.localStorage = local;
+                const { own, storage } = accountOn(repo, account);
+                if (heard && own) {
+                  // a pool says it serves own and has all the work could need: the work is asked of the queue all the same
+                  for (let i = 0; i < 3; i++) send(own, { type: 'serving', pool: 'p', name: 'p', slots: 4, busy: 0, has: ['browser', 'node', 'unix', 'pool:somebody-else'] } as any);
+                }
+                const before = written(repo);
+                const views: TaskView[] = [];
+                const work = settling(doWork(repo, { importUrl, input: 1, key: 'k', needs }, { onProgress: (view) => views.push(view) }));
+                const stays = codeName.includes('cannot');
+                const refusedForId = stays && poolId === 'no localStorage';
+                const refused = refusedForId || account === 'none' || account === 'storage not here';
+                await timeUntil(() => work.done() || (!refused && askedOfOwn(repo, storage).length > 0), refused ? 40_000 : 3_000, refused ? 1_000 : 100);
+                await vi.advanceTimersByTimeAsync(LAPSE_MS * 2);
+                await turns();
+                expect(browser.__imported ?? 0, 'imported in the page').toBe(0);
+                if (refused) {
+                  expect(work.settled.error?.message).toBe(refusedForId ? noPoolId(importUrl) : account === 'none' ? PAGE_ONLY : NOT_FOUND);
+                  expect(views).toEqual([]);
+                  expect(written(repo), 'no document changed').toBe(before);
+                  return;
+                }
+                expect(work.done(), 'still waiting for a pool').toBe(false);
+                const asked = askedOfOwn(repo, storage);
+                expect(asked).toHaveLength(1);
+                const { entry, queue } = asked[0];
+                if (own) expect(queue).toBe(own.url);
+                const id = local?.items[POOL_ID_KEY] ?? null;
+                if (stays) {
+                  expect(id).toBeTruthy();
+                  expect(entry.needs).toEqual([...needs, `pool:${id}`]);
+                  expect(entry.near).toBe(id);
+                } else {
+                  expect(entry.needs).toEqual(needs);
+                  expect(entry.near ?? null).toBe(poolId === 'kept' ? 'this-browser' : null);
+                  expect(local?.writes ?? 0, 'no pool id made for code that travels').toBe(0);
+                }
+                expect(handleIn<Task>(repo, entry.taskUrl)!.doc()!.importUrl).toBe(importUrl);
+                expect(views.at(-1)?.state).toBe('waiting');
+              });
+            }
+  it(`in every combination: ${cases} of them`, () => {
+    expect(cases).toBe(2 * 4 * 4 * 3 * 3 * 2);
+  });
+});
+
+describe('doWork, refused or stopped before anything is asked', () => {
+  afterEach(leavePage);
+
+  it('code that cannot travel, no pool id yet: every refusal of the queue leaves localStorage unwritten', async () => {
+    for (const account of ['none', 'storage not here'] as const) {
+      delete browser.accountDocHandle;
+      const repo = newRepo();
+      const local = localStorageOf({});
+      browser.localStorage = local;
+      accountOn(repo, account);
+      const work = settling(doWork(repo, { importUrl: LOCALHOST, key: 'k' }));
+      await vi.advanceTimersByTimeAsync(60_000);
+      await turns();
+      expect(work.settled.error?.message, account).toBe(account === 'none' ? PAGE_ONLY : NOT_FOUND);
+      expect(local.writes, account).toBe(0);
+      expect(local.items[POOL_ID_KEY], account).toBeUndefined();
+    }
+  });
+
+  for (const [what, importUrl] of [
+    ['code that travels', COUNTED],
+    ['code that cannot travel', LOCALHOST],
+  ]) {
+    it(`aborted while the queue is looked for (the list of queues not here yet), ${what}: nothing is asked and no pool id is made, even once the list arrives and own is made`, async () => {
+      const repo = newRepo();
+      const storageAway = newRepo().create<any>({ '@patchwork': { type: 'patchwork:tool-storage' } });
+      browser.accountDocHandle = repo.create<any>({ toolStorage: { [TASKS_STORAGE_ID]: storageAway.url } });
+      const local = localStorageOf({});
+      browser.localStorage = local;
+      const controller = new AbortController();
+      const work = settling(doWork(repo, { importUrl, key: 'k' }, { signal: controller.signal }));
+      await vi.advanceTimersByTimeAsync(2_000);
+      controller.abort();
+      await timeUntil(work.done, 1_000);
+      expect(work.settled.error?.message).toBe(CANCELLED);
+      // the list of queues comes now: ownQueue goes on and makes own, but nothing is asked
+      const storage = replicate(repo, storageAway);
+      await vi.advanceTimersByTimeAsync(40_000);
+      await turns();
+      expect(local.writes).toBe(0);
+      expect(askedOfOwn(repo, storage)).toEqual([]);
+      expect(wantedIn(repo)).toEqual([]);
+    });
+  }
+
+  it('aborted in the same turn as the call, with own here: nothing is listed', async () => {
+    const repo = newRepo();
+    const { storage } = accountOn(repo, 'own here');
+    const controller = new AbortController();
+    const work = settling(doWork(repo, { importUrl: COUNTED, key: 'k' }, { signal: controller.signal }));
+    controller.abort();
+    await timeUntil(work.done, 1_000);
+    await vi.advanceTimersByTimeAsync(LAPSE_MS);
+    await turns();
+    expect(work.settled.error?.message).toBe(CANCELLED);
+    expect(askedOfOwn(repo, storage)).toEqual([]);
+    expect(wantedIn(repo)).toEqual([]);
+  });
+
+  /** A page with a body and no tool-storage provider; what is appended to it. */
+  function pageWithNoProvider() {
+    const appended: unknown[] = [];
+    browser.document = { body: { append: (view: unknown) => appended.push(view) }, querySelector: () => null, createElement: () => ({ setAttribute() {}, style: {} }) };
+    return appended;
+  }
+
+  for (const [name, makeRepo] of Object.entries(REPOS)) {
+    it(`${name}: the account names a storage document not here: doWork rejects with ownQueue's sentence once it gives up, and nothing is run, written or appended`, async () => {
+      const repo = makeRepo();
+      accountOn(repo, 'storage not here');
+      const account: DocHandle<any> = browser.accountDocHandle;
+      const appended = pageWithNoProvider();
+      const heads = A.getHeads(account.doc());
+      const work = settling(doWork(repo, { importUrl: COUNTED, key: 'k' }));
+      expect(await timeUntil(work.done, 600_000, 500)).toBeLessThan(Infinity);
+      expect(work.settled.error?.message).toBe(NOT_FOUND);
+      expect(browser.__imported ?? 0).toBe(0);
+      expect(appended).toEqual([]);
+      expect(A.getHeads(account.doc())).toEqual(heads);
+    });
+
+    it(`${name}: the storage document here, own's document not: doWork waits for it, makes no queue of its own, writes nothing, and rejects once it gives up`, async () => {
+      const repo = makeRepo();
+      const away = newRepo().create<Queue>({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title: OWN_QUEUE_TITLE, jobs: {} } as any);
+      const storage = repo.create<any>({ own: away.url, [away.url]: true });
+      browser.accountDocHandle = repo.create<any>({ toolStorage: { [TASKS_STORAGE_ID]: storage.url } });
+      const heads = A.getHeads(storage.doc());
+      const work = settling(doWork(repo, { importUrl: COUNTED, key: 'k' }));
+      expect(await timeUntil(work.done, 600_000, 500)).toBeLessThan(Infinity);
+      expect(work.settled.error).toBeDefined();
+      expect(browser.__imported ?? 0).toBe(0);
+      expect(A.getHeads(storage.doc())).toEqual(heads);
+      expect(Object.values(repo.handles).filter((handle) => (handle.doc() as any)?.title === OWN_QUEUE_TITLE)).toEqual([]);
+    });
+  }
+
+  it('an account that names no storage, in a page with no tool-storage provider: doWork rejects at once with the sentence that says so, whatever the work needs, and nothing is run, written or appended; watchWork says missing at once; stopWork is false', async () => {
+    const repo = newRepo();
+    const account = repo.create<any>({});
+    browser.accountDocHandle = account;
+    const appended = pageWithNoProvider();
+    const heads = A.getHeads(account.doc());
+    for (const needs of [undefined, ['node']]) {
+      const work = settling(doWork(repo, { importUrl: COUNTED, key: 'k', needs }));
+      expect(await timeUntil(work.done, 60_000)).toBeLessThanOrEqual(100);
+      expect(work.settled.error?.message).toBe(NOWHERE);
+    }
+    expect(browser.__imported ?? 0).toBe(0);
+    expect(appended).toEqual([]);
+    expect(A.getHeads(account.doc())).toEqual(heads);
+    const work = followWork(repo);
+    await turns();
+    expect(work.states()).toEqual(['missing']);
+    work.stop();
+    expect((await outcome(stopWork(repo, 'k'))).value).toBe(false);
+  });
+
+  it('the account names a storage document not here: stopWork is false within HERE_MS, and watchWork says missing within LAPSE_MS', async () => {
+    const repo = newRepo();
+    accountOn(repo, 'storage not here');
+    const stopping = settling(stopWork(repo, 'k'));
+    expect(await timeUntil(stopping.done, 60_000)).toBeLessThanOrEqual(HERE_MS + 100);
+    expect(stopping.settled.value).toBe(false);
+    const work = followWork(repo);
+    expect(await timeUntil(() => work.views.length > 0, 60_000)).toBeLessThanOrEqual(LAPSE_MS + 100);
+    expect(work.states()).toEqual(['missing']);
+    work.stop();
+  });
+});
+
+describe('doWork waits on no pool and no network: the task is listed without the clock moving', () => {
+  afterEach(leavePage);
+
+  /** A network adapter with one peer that never answers anything. */
+  class Silent extends NetworkAdapter {
+    ready = true;
+    isReady() {
+      return true;
+    }
+    whenReady() {
+      return Promise.resolve();
+    }
+    connect(peerId: any) {
+      this.peerId = peerId;
+      setTimeout(() => this.emit('peer-candidate', { peerId: 'silent-peer' as any, peerMetadata: {} }), 0);
+    }
+    send() {}
+    disconnect() {}
+  }
+
+  const CASES: [string, () => Repo][] = [
+    ['a Repo whose only peer never answers', () => REPOS["the task system's Repo"]({ network: [new Silent()] })],
+    ["the site's Repo", () => REPOS["the site's Repo"]()],
+  ];
+  for (const [name, makeRepo] of CASES) {
+    for (const account of ['own here', 'no own yet'] as const) {
+      it(`${name}, account ${account}`, async () => {
+        const repo = makeRepo();
+        browser.localStorage = localStorageOf({ [POOL_ID_KEY]: 'this-browser' });
+        const { storage } = accountOn(repo, account);
+        const started = Date.now();
+        const controller = new AbortController();
+        const work = doWork(repo, { importUrl: COUNTED, key: 'k' }, { signal: controller.signal });
+        for (let i = 0; i < 400 && askedOfOwn(repo, storage).length === 0; i++) await turns(1);
+        expect(askedOfOwn(repo, storage)).toHaveLength(1);
+        expect(Date.now()).toBe(started);
+        controller.abort();
+        expect((await outcome(work)).error?.message).toBe(CANCELLED);
+        expect(askedOfOwn(repo, storage)).toEqual([]); // the abort took it off again
+      });
+    }
+  }
+});
+
+describe('two askings at once on one page', () => {
+  afterEach(leavePage);
+
+  it('of code that cannot travel, own here and no pool id yet: the id is made once, and both are asked under it', async () => {
+    const repo = newRepo();
+    const { own } = accountOn(repo, 'own here');
+    const local = localStorageOf({});
+    browser.localStorage = local;
+    doWork(repo, { importUrl: LOCALHOST, key: 'k1' }).catch(() => {});
+    doWork(repo, { importUrl: LOCALHOST, key: 'k2' }).catch(() => {});
+    await vi.advanceTimersByTimeAsync(3_000);
+    await turns();
+    expect(local.writes).toBe(1);
+    const id = local.items[POOL_ID_KEY];
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(Object.keys(own!.doc()!.jobs).sort()).toEqual(['k1', 'k2']);
+    for (const key of ['k1', 'k2']) expect(entryOf(own!, key)).toMatchObject({ needs: [`pool:${id}`], near: id });
+  });
+
+  it('by two copies of the client (two builds of the package), on a page with no own yet: one pointer, both asked of it, and one pool view appended', async () => {
+    // @ts-expect-error a second instance of the module, as another build of the package is
+    const other = (await import('./task-client.js?copy=3')) as typeof import('./task-client.js');
+    const appended: any[] = [];
+    const views: any[] = [];
+    const provider = new EventTarget() as any;
+    provider.append = (view: unknown) => appended.push(view);
+    browser.document = {
+      body: { append: () => appended.push('body') },
+      querySelector: (selector: string) =>
+        selector === 'patchwork-view[component="task-pool-next"]' ? (views.find((view) => view.connected) ?? null) : selector.includes('patchwork-tool-storage-provider') ? provider : null,
+      createElement: (tag: string) => {
+        const view = { tag, attributes: {} as Record<string, string>, style: {} as Record<string, string>, connected: true, setAttribute(name: string, value: string) { this.attributes[name] = value; } };
+        views.push(view);
+        return view;
+      },
+    };
+    const repo = newRepo();
+    const account = repo.create<any>({});
+    browser.accountDocHandle = account;
+    toolStorageProvider(provider, repo, account);
+    void doWork(repo, { importUrl: COUNTED, key: 'one' });
+    void other.doWork(repo, { importUrl: COUNTED, key: 'two' });
+    const storage = () => handleIn<any>(repo, storageUrlOf(account.doc()) ?? '');
+    const keys = () => askedOfOwn(repo, storage()).map(({ key }) => key).sort();
+    await timeUntil(() => keys().length === 2, 60_000);
+    expect(keys()).toEqual(['one', 'two']);
+    expect(browser.__imported ?? 0).toBe(0);
+    expect(appended).toHaveLength(1);
+    expect(A.getConflicts(storage()!.doc(), 'own')).toBeUndefined();
+  });
+});
+
+describe('doWork, with real pools serving own', () => {
+  afterEach(leavePage);
+
+  /**
+   * An executor that keeps what it is handed, and whose workers say what a
+   * run worker would: done, with the job's input, a moment after it starts
+   * (unless `finish` is false), and an abort obeyed as code that watches its
+   * signal obeys it.
+   */
+  class Recording implements Executor {
+    jobs: Job[] = [];
+    aborts: string[] = [];
+    constructor(readonly finish = true) {}
+    start(events: WorkerEvents): RunWorker {
+      return {
+        run: (job) => {
+          this.jobs.push(job);
+          if (this.finish) setTimeout(() => events.done({ ran: job.input }), 10);
+        },
+        abort: (reason) => {
+          this.aborts.push(reason);
+          setTimeout(() => events.threw(`AbortError: ${reason}`), 10);
+        },
+        settle: () => {},
+        terminate: () => events.exit(),
+      };
+    }
+  }
+
+  /** Ears for the pools of one test, in this process: what one says, every other hears. */
+  function loopback() {
+    const listeners = new Map<string, Set<(m: any) => void>>();
+    return (): Ears => {
+      const mine = new Set<(m: any) => void>();
+      return {
+        send: (handle, message) => {
+          for (const listener of listeners.get(handle.url) ?? []) if (!mine.has(listener)) listener(structuredClone(message));
+        },
+        listen: (handle, onMessage) => {
+          mine.add(onMessage);
+          if (!listeners.has(handle.url)) listeners.set(handle.url, new Set());
+          listeners.get(handle.url)!.add(onMessage);
+          return () => listeners.get(handle.url)!.delete(onMessage);
+        },
+      };
+    };
+  }
+
+  /** A pool on the page's Repo, serving `queue`. */
+  const poolOn = (repo: Repo, id: string, queue: DocHandle<Queue>, ears: Ears, executor = new Recording()) => ({
+    executor,
+    pool: new Pool({ repo: repo as unknown as Docs, id, name: id, slots: 1, has: ['browser'], executor, queues: [queue.url], ears }),
+  });
+
+  for (const importUrl of [LOCALHOST, COUNTED_FILE]) {
+    it(`code that cannot travel (${importUrl.split(':')[0]}): another machine's pool on the same queue never takes it, alone or beside this browser's, which runs it`, async () => {
+      const repo = newRepo();
+      browser.localStorage = localStorageOf({});
+      const own = accountOn(repo, 'own here').own!;
+      const ears = loopback();
+      const other = poolOn(repo, 'another-machine', own, ears());
+      await vi.advanceTimersByTimeAsync(LISTEN_MS);
+      const work = settling(doWork(repo, { importUrl, input: 'dev', key: 'dev' }));
+      await timeUntil(() => !!entryAt(own.doc(), 'dev'), 2_000);
+      const id = browser.localStorage.items[POOL_ID_KEY];
+      expect(id).toBeTruthy();
+      // alone for three lapses: never taken
+      await vi.advanceTimersByTimeAsync(3 * LAPSE_MS);
+      await turns();
+      expect(other.executor.jobs).toEqual([]);
+      expect(work.done()).toBe(false);
+      // this browser's pool starts, under the id its host reads: the one the page made
+      expect(browserPoolId()).toBe(id);
+      const mine = poolOn(repo, browserPoolId(), own, ears());
+      expect(await timeUntil(work.done, 20_000)).toBeLessThan(Infinity);
+      expect(work.settled).toEqual({ value: { ran: 'dev' } });
+      expect(mine.executor.jobs.map((job) => job.importUrl)).toEqual([importUrl]);
+      expect(other.executor.jobs).toEqual([]);
+      expect(browser.__imported ?? 0).toBe(0);
+      await other.pool.stop();
+      await mine.pool.stop();
+    });
+  }
+
+  it("code that travels, near this browser: this browser's pool takes it, though another heard first", async () => {
+    const repo = newRepo();
+    browser.localStorage = localStorageOf({ [POOL_ID_KEY]: 'this-browser' });
+    const own = accountOn(repo, 'own here').own!;
+    const ears = loopback();
+    const other = poolOn(repo, 'another-machine', own, ears());
+    const mine = poolOn(repo, 'this-browser', own, ears());
+    await vi.advanceTimersByTimeAsync(LISTEN_MS);
+    const work = settling(doWork(repo, { importUrl: COUNTED, input: 'x', key: 'x' }));
+    expect(await timeUntil(work.done, 20_000)).toBeLessThan(Infinity);
+    expect(work.settled).toEqual({ value: { ran: 'x' } });
+    expect(mine.executor.jobs).toHaveLength(1);
+    expect(other.executor.jobs).toHaveLength(0);
+    await other.pool.stop();
+    await mine.pool.stop();
+  });
+
+  it('aborted while a pool runs it: the pool is told, and nothing is listed or run again', async () => {
+    const repo = newRepo();
+    const { own, storage } = accountOn(repo, 'own here');
+    const { executor, pool } = poolOn(repo, 'this-browser', own!, loopback()(), new Recording(false));
+    await vi.advanceTimersByTimeAsync(LISTEN_MS);
+    const controller = new AbortController();
+    const work = settling(doWork(repo, { importUrl: COUNTED, key: 'k' }, { signal: controller.signal }));
+    await timeUntil(() => executor.jobs.length > 0, 10_000);
+    expect(executor.jobs).toHaveLength(1);
+    controller.abort();
+    await timeUntil(work.done, 3_000);
+    expect(work.settled.error?.message).toBe(CANCELLED);
+    await vi.advanceTimersByTimeAsync(3 * LAPSE_MS);
+    await turns();
+    expect(executor.aborts).toEqual(['cancelled']);
+    expect(askedOfOwn(repo, storage)).toEqual([]);
+    expect(wantedIn(repo)).toEqual([]);
+    expect(executor.jobs).toHaveLength(1);
+    await pool.stop();
+  });
+
+  it("the same key asked from two pages at once, before either has the other's change: once they meet, it is one task and one run, and both get its result", async () => {
+    const a = newRepo();
+    const { own, storage } = accountOn(a, 'own here');
+    const accountA: DocHandle<any> = browser.accountDocHandle;
+    const b = newRepo();
+    const ownB = replicate(b, own!);
+    replicate(b, storage!);
+    const accountB = replicate(b, accountA);
+    const results: unknown[] = [];
+    doWork(a, { importUrl: COUNTED, input: 'A', key: 'same' }).then((value) => results.push(value));
+    await timeUntil(() => !!entryAt(own!.doc(), 'same'), 2_000);
+    browser.accountDocHandle = accountB;
+    doWork(b, { importUrl: COUNTED, input: 'B', key: 'same' }).then((value) => results.push(value));
+    await timeUntil(() => !!entryAt(ownB.doc(), 'same'), 2_000);
+    // the two pages meet: every document each made goes to the other
+    meet([a, b]);
+    await turns();
+    expect(entryAt(own!.doc(), 'same')?.taskUrl).toBe(entryAt(ownB.doc(), 'same')?.taskUrl);
+    const { executor, pool } = poolOn(a, 'this-browser', own!, loopback()());
+    for (let i = 0; i < 40 && results.length < 2; i++) {
+      await vi.advanceTimersByTimeAsync(500);
+      await turns(2);
+      meet([a, b]);
+    }
+    expect(results).toHaveLength(2);
+    expect(results[0]).toEqual(results[1]);
+    const runs = Object.values(a.handles).flatMap((h: any) => (h.doc()?.key === 'same' ? recordsOf(h.doc()).filter((r: any) => r.pool) : []));
+    expect(executor.jobs).toHaveLength(1);
+    expect(runs).toHaveLength(1);
+    await pool.stop();
+  });
+});
+
+describe('devices that never met, each with no network, then meeting in every order (one storage document made before they parted)', () => {
+  afterEach(leavePage);
+
+  /**
+   * As many devices of one person as there are `actors`, which parted with
+   * one account and one storage document (naming no own yet) and have not met
+   * since: each has a Repo with a replica of both under an actor of the
+   * test's choosing, and its frame's tool-storage provider.
+   */
+  function devices(actors: readonly string[]) {
+    const repos = actors.map(() => newRepo());
+    const storage = repos[0].create<any>({ '@patchwork': { type: 'patchwork:tool-storage' } });
+    const account = repos[0].create<any>({ toolStorage: { [TASKS_STORAGE_ID]: storage.url } });
+    const storages = repos.map((repo, i) => (i === 0 ? storage : replicate(repo, storage)));
+    const accounts = repos.map((repo, i) => (i === 0 ? account : replicate(repo, account)));
+    actors.forEach((actor, i) => {
+      asActor(storages[i], actor);
+      asActor(accounts[i], actor);
+    });
+    const elements = repos.map((repo, i) => {
+      const element = new EventTarget();
+      toolStorageProvider(element, repo, accounts[i]);
+      return element;
+    });
+    /** Acts as device `i`: its account is the page's. */
+    const on = (i: number) => {
+      browser.accountDocHandle = accounts[i];
+      return { repo: repos[i], element: elements[i] };
+    };
+    return { repos, storages, on };
+  }
+
+  /** Device `i`, alone: gets own with the clock still, has a tool's work asked of own by doWork and stops it, asks two tasks of own (one under a key every device uses, which its pool takes), and runs a third to its end. The queue it made. */
+  async function alone(d: ReturnType<typeof devices>, i: number) {
+    const { repo, element } = d.on(i);
+    const started = Date.now();
+    const own = (await outcome(ownQueue(repo, element))).value as AutomergeUrl;
+    expect(Date.now(), 'own is had with the clock still').toBe(started);
+    expect(ownQueueOf(d.storages[i].doc())).toBe(own);
+    const queue = handleIn<Queue>(repo, own)!;
+    // a tool's work, with no pool heard: asked of own at once, never run in the page; then stopped from the page
+    const stop = new AbortController();
+    const work = doWork(repo, { importUrl: COUNTED, key: `page${i}` }, { signal: stop.signal });
+    expect(await timeUntil(() => !!entryAt(queue.doc(), `page${i}`), 60_000), 'asked of own at once').toBeLessThanOrEqual(100);
+    stop.abort();
+    expect((await outcome(work)).error?.message).toBe(CANCELLED);
+    expect(browser.__imported ?? 0).toBe(0);
+    for (const key of [`k${i}`, 'shared', `solo${i}`]) {
+      await outcome(ask(repo, own, { importUrl: CODE, key, input: i }));
+    }
+    // this device's pool takes its shared task while apart; it cannot hear the others'
+    take(handleIn<Task>(repo, entryOf(queue, 'shared').taskUrl)!, `run-${i}`, `pool-${i}`);
+    // and runs one to its end, alone
+    const solo = handleIn<Task>(repo, entryOf(queue, `solo${i}`).taskUrl)!;
+    take(solo, `solo-run-${i}`, `pool-${i}`);
+    complete(solo, `solo-run-${i}`, 'succeeded', { result: i });
+    return own;
+  }
+
+  for (const n of [2, 3]) {
+    it(`${n} devices: each makes own at once, has a tool's work asked of it and stopped, and runs a task alone; met, they agree on own, every queue made stays served, and asked again each gives own and makes nothing`, async () => {
+      const owns = new Set<number>();
+      for (const actors of permutations(ACTORS.slice(0, n))) {
+        const d = devices(actors);
+        const made: string[] = [];
+        for (let i = 0; i < n; i++) made.push(await alone(d, i));
+        expect(new Set(made).size).toBe(n);
+        meet(d.repos);
+        const own = ownQueueOf(d.storages[0].doc())!;
+        expect(made).toContain(own);
+        for (const storage of d.storages) {
+          expect(ownQueueOf(storage.doc())).toBe(own);
+          for (const url of made) expect(servedOf(storage.doc())[url], `${url} served`).toBe(true);
+        }
+        owns.add(made.indexOf(own));
+        // asked again, each device's ownQueue gives own and makes nothing
+        for (let i = 0; i < n; i++) {
+          const { repo, element } = d.on(i);
+          const handles = Object.keys(repo.handles).length;
+          expect((await outcome(ownQueue(repo, element))).value).toBe(own);
+          expect(Object.keys(repo.handles).length).toBe(handles);
+        }
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      // the actor orders reach every device's queue being own
+      expect([...owns].sort()).toEqual([...Array(n).keys()]);
+    }, 120_000);
+  }
+});
+
+describe("own's document in this browser's storage, slow to load", () => {
+  afterEach(leavePage);
+
+  /** What a browser's storage holds, shared by the Repos a test opens on it. */
+  type Kept = Map<string, Uint8Array>;
+
+  /** A storage adapter on `kept` whose reads take `readMs` (Infinity: never answer). */
+  function storageOn(kept: Kept, readMs: number): StorageAdapterInterface {
+    const name = (key: string[]) => key.join('\u0000');
+    const read = <T,>(value: () => T) =>
+      readMs === Infinity ? new Promise<T>(() => {}) : new Promise<T>((resolve) => setTimeout(() => resolve(value()), readMs));
+    return {
+      load: (key) => read(() => kept.get(name(key))),
+      loadRange: (prefix) =>
+        read(() =>
+          [...kept.entries()]
+            .filter(([key]) => key.startsWith(name(prefix)))
+            .map(([key, data]) => ({ key: key.split('\u0000'), data })),
+        ),
+      save: async (key, data) => void kept.set(name(key), data),
+      saveBatch: async (entries) => entries.forEach(([key, data]) => kept.set(name(key), data)),
+      remove: async (key) => void kept.delete(name(key)),
+      removeRange: async (prefix) => [...kept.keys()].filter((key) => key.startsWith(name(prefix))).forEach((key) => kept.delete(key)),
+    };
+  }
+
+  /**
+   * A browser that made own in an earlier session (kept in its storage, or not,
+   * as `keepOwn` says), opened again on storage each of whose reads takes
+   * `readMs` (a document takes a few, one after another). The account and the
+   * storage document naming own are made in the new session, so only own's
+   * document has to be read. The earlier session runs on the real clock; the
+   * new one on the fake clock.
+   */
+  async function reopened(makeRepo: (options: object) => Repo, readMs: number, keepOwn = true) {
+    vi.useRealTimers();
+    const kept: Kept = new Map();
+    const before = makeRepo({ storage: storageOn(kept, 0) });
+    const own = before.create<any>({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title: OWN_QUEUE_TITLE, jobs: {} });
+    if (keepOwn) {
+      await before.flush([own.documentId]);
+    }
+    await before.shutdown?.();
+    if (!keepOwn) {
+      kept.clear();
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    const repo = makeRepo({ storage: storageOn(kept, readMs) });
+    const storage = repo.create<any>({ own: own.url, [own.url]: true });
+    browser.accountDocHandle = repo.create<any>({ toolStorage: { [TASKS_STORAGE_ID]: storage.url } });
+    return { repo, own, storage };
+  }
+
+  for (const [name, makeRepo] of Object.entries(REPOS)) {
+    for (const readMs of [HERE_MS / 2, 3 * HERE_MS, 10 * HERE_MS]) {
+      it(`${name}: each read taking ${readMs} ms: ownQueue gives own once it is read, and writes nothing`, async () => {
+        const { repo, own, storage } = await reopened(makeRepo, readMs);
+        const heads = A.getHeads(storage.doc());
+        const asked = settling(ownQueue(repo));
+        await timeUntil(asked.done, 120_000);
+        expect(asked.settled.value).toBe(own.url);
+        expect(A.getHeads(storage.doc())).toEqual(heads);
+      });
+    }
+
+    for (const [what, keepOwn, readMs] of [
+      ["not in this browser's storage", false, 0],
+      ['storage that never answers', true, Infinity],
+    ] as const) {
+      it(`${name}: ${what}: ownQueue waits for own's document, and makes and writes nothing meanwhile`, async () => {
+        const { repo, storage } = await reopened(makeRepo, readMs, keepOwn);
+        const heads = A.getHeads(storage.doc());
+        const asked = settling(ownQueue(repo));
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(asked.done()).toBe(false);
+        expect(A.getHeads(storage.doc())).toEqual(heads);
+      });
+    }
+  }
 });

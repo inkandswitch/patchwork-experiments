@@ -98,6 +98,8 @@ document.addEventListener('patchwork:subscribe', (event) => {
 });
 
 const queueUrl = () => localStorage.getItem('probeQueue');
+/** How to stop this page's lending (`probe.lend`), while it lends. */
+let stopLending = null;
 /** What letting go of each background component mounted here is, as a frame would on unmounting it. */
 const backgrounds = [];
 const statusLog = [];
@@ -232,7 +234,7 @@ const probe = {
     queueView = null;
   },
 
-  /** What the queue browser shows: the pools heard serving, its line for this browser's pool, and each task row with its runs. */
+  /** What the queue browser shows: the pools heard serving, its line for this browser's pool, each listed task's row with its runs, and the rows of what it lately listed. */
   queueView() {
     const view = document.querySelector('#queue-view');
     if (!view) return null;
@@ -245,7 +247,12 @@ const probe = {
         const line = view.querySelector('.tq-pool-here');
         return line ? { state: line.dataset.poolState, text: line.textContent } : null;
       })(),
-      tasks: [...view.querySelectorAll('details.tq-task')].map((details) => ({
+      // what the queue no longer lists, read from its history: each row's words, and whether it can be stopped
+      past: [...view.querySelectorAll('.tq-past details.tq-task')].map((details) => ({
+        row: details.querySelector('summary')?.textContent,
+        stop: !!details.querySelector('summary button'),
+      })),
+      tasks: [...view.querySelectorAll('details.tq-task')].filter((details) => !details.closest('.tq-past')).map((details) => ({
         row: details.querySelector('summary')?.textContent,
         runs: [...details.querySelectorAll('.tq-runs li')].map((li) => li.textContent),
         stop: !!details.querySelector('summary button'),
@@ -502,6 +509,41 @@ const probe = {
 
   cancel(key) {
     return client.cancel(repo, queueUrl(), key);
+  },
+
+  /** Makes a queue nobody's account lists, and gives its url. */
+  spareQueue() {
+    return repo.create({ '@patchwork': { type: 'task-queue-next' }, title: 'Lent to', jobs: {} }).url;
+  },
+
+  /** Lends this browser's pool to `queue` from this page, until `unlend()`. */
+  lend(queue) {
+    probe.unlend();
+    stopLending = client.lend(queue);
+    return true;
+  },
+
+  unlend() {
+    stopLending?.();
+    stopLending = null;
+    return true;
+  },
+
+  /** Has work done on `queue` with doWork's `queue` option, giving what happened within `ms`. */
+  async workOn(queue, importUrl, ms = 8000) {
+    const views = [];
+    const stop = new AbortController();
+    const outcome = await Promise.race([
+      client.doWork(repo, { importUrl, key: `lent:${crypto.randomUUID()}` }, { queue, signal: stop.signal, onProgress: (view) => views.push(view.state) }).then(
+        (result) => ({ result }),
+        (error) => ({ error: String(error?.message ?? error) }),
+      ),
+      new Promise((resolve) => setTimeout(() => resolve({ waited: ms }), ms)),
+    ]);
+    if (outcome.waited) {
+      stop.abort();
+    }
+    return { ...outcome, states: views.filter((state, i, all) => state !== all[i - 1]) };
   },
 
   /** The pools heard serving the queue, after `ms` of listening. */

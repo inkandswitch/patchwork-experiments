@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import * as Automerge from '@automerge/automerge';
+import type { AutomergeUrl } from '@automerge/automerge-repo/slim';
 import { queuesOf, sayWhoWeAre, setServing, type PoolSettings } from './pool-settings';
 
-const A = 'automerge:1111111111111111aaaa' as const;
-const B = 'automerge:2222222222222222bbbb' as const;
+const A = 'automerge:1111111111111111aaaa' as AutomergeUrl;
+const B = 'automerge:2222222222222222bbbb' as AutomergeUrl;
 const self = { id: 'p1', where: 'Cloudflare', has: ['cloudflare', 'isolate', 'pool:p1'], slots: 4, version: 'v1' };
 
 describe('pool settings', () => {
@@ -23,14 +24,14 @@ describe('pool settings', () => {
   });
 
   it('two people adding different queues at once both stay', () => {
-    const start = Automerge.from<PoolSettings>({ queues: {} });
+    const start = Automerge.from<PoolSettings & Record<string, unknown>>({ queues: {} });
     const one = Automerge.change(Automerge.clone(start), (d) => setServing(d, A, true));
     const two = Automerge.change(Automerge.clone(start), (d) => setServing(d, B, true));
     expect(queuesOf(Automerge.merge(one, two)).sort()).toEqual([A, B].sort());
   });
 
   it('a pool that says the same again changes nothing', () => {
-    let doc = Automerge.change(Automerge.from<PoolSettings>({ queues: {} }), (d) => sayWhoWeAre(d, self));
+    let doc = Automerge.change(Automerge.from<PoolSettings & Record<string, unknown>>({ queues: {} }), (d) => sayWhoWeAre(d, self));
     const heads = Automerge.getHeads(doc);
     doc = Automerge.change(doc, (d) => sayWhoWeAre(d, { ...self, has: [...self.has] }));
     expect(Automerge.getHeads(doc)).toEqual(heads);

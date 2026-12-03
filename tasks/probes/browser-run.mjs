@@ -34,7 +34,8 @@
 // needs no sync server, on a document its run worker makes.
 //
 //   (in tasks/, after `pnpm build`)
-//   /Users/pvh/dev/pwx-one/tools/slot.sh chrome -- node probes/browser-run.mjs [--show] [--no-network] [--lifetimes]
+//   node probes/browser-run.mjs [--show] [--no-network] [--lifetimes]
+//   (one browser probe at a time on a machine: each starts a Chrome of its own)
 //
 // --lifetimes runs checks 31 to 38 as well (linkLifetimes and linkHeals say
 // what each shows), about ten minutes more; 37 and 38 need the sync server
@@ -112,7 +113,8 @@ import { createServer } from "node:http";
 import { extname } from "node:path";
 import { sleep } from "./cdp.mjs";
 import { guardChrome, killChrome } from "./chrome-guard.mjs";
-import { BEAT_MS, LISTEN_MS } from "../src/task-rules.js";
+import { BEAT_MS } from "../src/task-rules.js";
+import { LISTEN_MS } from "../src/task-advice.js";
 import { encodeHeads, generateAutomergeUrl, parseAutomergeUrl, stringifyAutomergeUrl } from "@automerge/automerge-repo-node";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -1098,8 +1100,8 @@ try {
     await B.waitFor(stateIs(key, "succeeded", "failed", "cancelled"), 30_000);
     const last = await B.js(`probe.last(${J(key)})`);
     check(
-      "6 the holding tab closed mid-run: the other takes the lock; its pool (same id) records the run lost and runs it again",
-      last.state === "succeeded" && last.result === "six" && J(runsOf(last)) === J(["lost", "succeeded"]) && last.runs.every((run) => run.pool === poolId),
+      "6 the holding tab closed mid-run: the other takes the lock; its pool (same id) records the run interrupted and runs it again",
+      last.state === "succeeded" && last.result === "six" && J(runsOf(last)) === J(["interrupted", "succeeded"]) && last.runs.every((run) => run.pool === poolId),
       `B took the lock ${took} ms after the close; runs ${J(runsOf(last))} by ${J([...new Set(last.runs.map((r) => r.pool?.slice(0, 8)))])}; ${last.state} ${J(last.result)}`,
     );
   }
@@ -1128,8 +1130,8 @@ try {
     const locks = await C.js("probe.locks()");
     const cache = restored ? `restored from the back/forward cache, where it now ${back === "waiting" ? "waits" : `reads ${back}`}` : `not restored from the cache (${(notCached.get(B.sessionId) ?? []).slice(0, 3).join(", ") || "no reason given"})`;
     check(
-      "7 the holding tab navigated away mid-run: the lock passes at once, the run is lost and run again",
-      took < 5_000 && last.state === "succeeded" && J(runsOf(last)) === J(["lost", "succeeded"]) && (!restored || back === "waiting") && (await C.js("probe.status().state")) === "running" && locks.held === 1 && locks.workerHeld === 1,
+      "7 the holding tab navigated away mid-run: the lock passes at once, the run is interrupted and run again",
+      took < 5_000 && last.state === "succeeded" && J(runsOf(last)) === J(["interrupted", "succeeded"]) && (!restored || back === "waiting") && (await C.js("probe.status().state")) === "running" && locks.held === 1 && locks.workerHeld === 1,
       `C took the lock ${took} ms after the navigation; runs ${J(runsOf(last))}, ${last.state} ${J(last.result)}; going back, B's page was ${cache}; locks ${J(locks)}`,
     );
   }
@@ -1195,6 +1197,40 @@ try {
     );
   }
 
+  // 51. being a good guest: in "polite" mode, a person typing in any tab of the browser pauses its pool
+  {
+    const setMode = (mode) => `localStorage.setItem('tasksAvailabilityMode', ${J(mode)}); window.dispatchEvent(new Event('patchwork-tasks-availability-mode'))`;
+    await E.js(`${setMode("polite")}; window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))`);
+    const paused = await E.js("probe.served(3000)");
+    const key = await E.js(`probe.ask(${J(NOOP)})`);
+    await sleep(3000);
+    const waited = await E.js(`probe.last(${J(key)})?.state`);
+    await E.js(setMode("always"));
+    const ran = await E.waitFor(`probe.last(${J(key)})?.state === 'succeeded'`, 15_000);
+    const back = await E.js("probe.served(3000)");
+    check(
+      "51 polite mode: a key pressed in a tab that does not hold the pool pauses this browser's pool (it says no slots, and a task asked then waits); back to always, it takes the task",
+      !paused.some((p) => p.pool === poolId) && waited === "waiting" && !!ran && back.some((p) => p.pool === poolId),
+      `while typing, served() heard ${J(paused.map((p) => p.name))} and the task read ${J(waited)}; in always mode again it ${ran ? "succeeded" : "did not run in 15 s"}, served() heard ${J(back.map((p) => p.name))}`,
+    );
+  }
+
+  // 52. lending: a page that does not hold the pool lends this browser to a queue no account lists
+  {
+    const spare = await E.js("probe.spareQueue()");
+    const before = await E.js(`probe.workOn(${J(spare)}, ${J(NOOP)}, 4000)`);
+    await E.js(`probe.lend(${J(spare)})`);
+    const during = await E.js(`probe.workOn(${J(spare)}, ${J(NOOP)}, 15000)`);
+    await E.js("probe.unlend()");
+    await sleep(1000);
+    const after = await E.js(`probe.workOn(${J(spare)}, ${J(NOOP)}, 4000)`);
+    check(
+      "52 a queue no account lists is served only while a page lends this browser to it: work asked of it waits, runs once a tab that does not hold the pool lends, and waits again once that tab stops",
+      before.waited && !("result" in before) && "result" in during && after.waited && !("result" in after),
+      `before lending ${J(before.states)}; while lent ${"result" in during ? "ran" : J(during)} ${J(during.states)}; after ${J(after.states)}`,
+    );
+  }
+
   // 11. the queue browser: the pools heard (this browser's marked), each task's runs, and a Stop that stops
   {
     const key = await E.js(`probe.ask(${J(SLEEP)}, { ms: 20000, value: 'eleven' })`);
@@ -1206,10 +1242,23 @@ try {
     await E.waitFor(stateIs(key, "cancelled", "failed", "succeeded"), GRACE_MS + 10_000);
     const last = await E.js(`probe.last(${J(key)})`);
     const run = seen.tasks.find((t) => t.runs.length > 0)?.runs[0] ?? "";
+    // ended, the queue lists it no longer, and its browser shows it under Recent, from the queue's history
+    const isPast = "probe.queueView()?.past.some((t) => /eleven/.test(t.row))";
+    await E.waitFor(isPast, 10_000).catch(() => {});
+    const after = await E.js("probe.queueView()");
+    const past = after.past.find((t) => /eleven/.test(t.row));
     check(
-      "11 the queue browser marks this browser's pool, names a run's pool, and its Stop stops the task",
-      seen.serving.some((line) => /Chrome on macOS \(\w{4}\)this browser/.test(line)) && /run by Chrome on macOS \(\w{4}\): openthis browser/.test(run) && pressed && last.state === "cancelled",
-      `serving ${J(seen.serving)}; run line ${J(run)}; Stop pressed ${pressed}; then ${J(await E.js(`probe.states(${J(key)})`))}, runs ${J(runsOf(last))}`,
+      "11 the queue browser marks this browser's pool, names a run's pool, and its Stop stops the task; ended, the task is under Recent as stopped, first, with no Stop, and listed no more",
+      seen.serving.some((line) => /Chrome on macOS \(\w{4}\)this browser/.test(line)) &&
+        /run by Chrome on macOS \(\w{4}\): openthis browser/.test(run) &&
+        pressed &&
+        last.state === "cancelled" &&
+        !!past &&
+        /stopped/.test(past.row) &&
+        !past.stop &&
+        after.past[0] === past &&
+        !after.tasks.some((t) => /eleven/.test(t.row)),
+      `serving ${J(seen.serving)}; run line ${J(run)}; Stop pressed ${pressed}; then ${J(await E.js(`probe.states(${J(key)})`))}, runs ${J(runsOf(last))}; recent ${J(after.past.slice(0, 3))} of ${after.past.length}; listed ${J(after.tasks.map((t) => t.row))}`,
     );
   }
 
@@ -1234,8 +1283,8 @@ try {
     const dBack = await D.waitFor("probe.status()?.state === 'waiting' && probe.status().state", 10_000);
     const locks = await F.js("probe.locks()");
     check(
-      "12 the holding tab frozen mid-run: it lets go at once, the other tab's pool (same id) records the run lost and runs it again; resumed, it waits",
-      took < 5_000 && last.state === "succeeded" && J(runsOf(last)) === J(["lost", "succeeded"]) && last.runs.every((run) => run.pool === poolId) && poolsWhileFrozen.D === 0 && poolsWhileFrozen.F === 1 && dBack === "waiting" && locks.held === 1 && locks.pending >= 1 && locks.workerHeld === 1,
+      "12 the holding tab frozen mid-run: it lets go at once, the other tab's pool (same id) records the run interrupted and runs it again; resumed, it waits",
+      took < 5_000 && last.state === "succeeded" && J(runsOf(last)) === J(["interrupted", "succeeded"]) && last.runs.every((run) => run.pool === poolId) && poolsWhileFrozen.D === 0 && poolsWhileFrozen.F === 1 && dBack === "waiting" && locks.held === 1 && locks.pending >= 1 && locks.workerHeld === 1,
       `F took the lock ${took} ms after the freeze; runs ${J(runsOf(last))}, ${last.state} ${J(last.result)}; pool workers while frozen D ${poolsWhileFrozen.D}, F ${poolsWhileFrozen.F}; D resumed reads ${J(dBack)}; locks ${J(locks)}`,
     );
   }

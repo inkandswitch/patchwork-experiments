@@ -71,22 +71,16 @@
  *
  * - A pool may TAKE a task that is still wanted (no record has ended it),
  *   that its queue lists under the task's key, that nobody heard holds, and
- *   that the pool has no open run of already (`mayClaim`). Beside that it
+ *   that the pool has no open run of already and has not declined
+ *   (`mayClaim`). Beside that it
  *   asks whether it has every need (`satisfies`), of
  *   the entry before it reads the task and of the task before it takes it.
  *   Work that no pool has what it needs for waits; it never fails for want
  *   of a machine.
- * - A pool RANKS the pools heard serving a queue that have what a task needs
- *   (`ranked`) by the free slots each last said it had there, its own last
- *   word included. The first is preferred; where none is ranked, a pool that
- *   said it has slots and hears no other that has is first. It ranks once,
- *   when it first sees the task listed and its entry says it may take it, and
- *   anew when a pool ranked before it says it has no slots. Ranked n-th from
- *   0, it takes the task n HOLD_MS after it ranked, when it has a free slot,
- *   but from a HOLD_MS later only once all ranked have had a turn or no other
- *   has slots; unranked, after them all, a HOLD_MS at least. A pool says it has
- *   no slots (not taking) until it has listened to a queue for LISTEN_MS, and
- *   as its last word there. Advice: two pools that both take resolve as below.
+ * - Where several pools may take a task, which goes first is advice and no
+ *   rule: it is in task-advice.js (pools rank themselves and take turns),
+ *   and can be changed or left out without changing what anything here
+ *   means. Two pools that both take a task resolve as below.
  * - It STOPS a run of its own (`stopReason`) as soon as the work is done
  *   elsewhere, a run before it ended the task, its key names another task,
  *   or an earlier run it can hear holds it, each of which makes it `yielded`,
@@ -106,18 +100,28 @@
  *   exclusivity: an earlier run whose record arrives later than that (its
  *   pool cut off for longer than the beat, or a round trip longer than the
  *   beat) still makes this run yield, with what it did already done.
- * - A run it started and no longer has (the pool stopped, or crashed and
- *   came back) it completes as what it would have been stopped for, or else
- *   as `lost`; the task's third loss is recorded `failed`, which ends it
- *   (`gone`). Only a run's own pool says so, which makes it a fact; nobody
- *   ever records a guess about someone else's run.
+ * - A run it started and no longer has it completes as what it would have
+ *   been stopped for, or else by how it went missing. One the pool ended on
+ *   purpose (the pool was stopped, or its page was left) is `interrupted`
+ *   (`interrupted`): nobody's fault, counted against nothing, and the task
+ *   is taken again. One it lost without meaning to (its worker died, or the
+ *   pool crashed and came back) is `lost`, and the task's third loss is
+ *   recorded `failed`, which ends it (`gone`), unless a run taken after it
+ *   is still open: that run has the task, and how it goes is its own pool's
+ *   to say. Only a run's own pool says any of this, which makes it a fact;
+ *   nobody ever records a guess about someone else's run.
+ * - A run whose code could not be loaded where it was taken (a kind of url
+ *   that machine cannot import, a name it does not have) it completes as
+ *   `declined`, which ends nothing, and it does not take that task again:
+ *   the task waits for a pool that can load its code, as it waits for one
+ *   that has what it needs. Its code was never called.
  *
  * WHAT ENDS A TASK
  *
  * Its code returning, its code throwing, someone stopping it, or its
  * MAX_LOST-th run being lost; each once, for good, each a record in the list.
- * The system starts a task's code again only when a run was lost or its
- * holder can no longer be heard; never because it threw.
+ * The system starts a task's code again only when a run was lost or
+ * interrupted, or its holder can no longer be heard; never because it threw.
  *
  * WHAT AN ASKER DOES
  *
@@ -173,10 +177,13 @@
  */
 
 /**
- * How a run went. Besides the three that end the task: `lost`, its pool
- * stopped or restarted without it; `yielded`, its pool stopped it because the
- * task had ended another way, had lost its key, or was held by an earlier run.
- * @typedef {FinalStatus | 'lost' | 'yielded'} RunStatus
+ * How a run went. Besides the three that end the task: `lost`, its pool lost
+ * it without meaning to (its worker died, the pool crashed); `interrupted`,
+ * its pool ended it on purpose because the pool itself was stopping;
+ * `yielded`, its pool stopped it because the task had ended another way, had
+ * lost its key, or was held by an earlier run; `declined`, its pool could not
+ * load its code, which was never called.
+ * @typedef {FinalStatus | 'lost' | 'interrupted' | 'yielded' | 'declined'} RunStatus
  */
 
 /** @typedef {{ timestampMillis: number, message: string }} LogLine */
@@ -216,20 +223,42 @@ export const MAX_RESULT_BYTES = 1_000_000;
 export const MAX_LOG_LINES = 200;
 
 /**
- * How long a pool that is not a task's preferred pool waits, from first
- * seeing the task takeable, before taking it: two slow crossings of the sync
- * server (750 ms each), the listing's to the preferred pool and its run's
- * back, so that the preferred pool's run is normally here first.
+ * The number of these rules, as machines tell it to each other. Machines on
+ * different builds serve one queue and read one another's records, so a
+ * build that changes what is written, or what a record means, in a way a
+ * build without the change would get wrong raises this number; a build that
+ * changes nothing another machine could misread leaves it. Two things act
+ * on it.
+ *
+ * A task asked under rules above the first needs a pool that has them
+ * (`rulesNeed`, `rulesLabels`): by `needs`, like anything else a machine
+ * must have. So a pool on older rules leaves the task alone, and it waits
+ * for one that is not, whatever either can hear.
+ *
+ * And a pool says its number as it says it serves a queue. One that hears a
+ * pool on newer rules serving a queue takes nothing from that queue while it
+ * does (pool.ts): the two would read its tasks differently. It says so to
+ * its person, who can do one thing about it, which is to load the newer
+ * build. The pool on the newer rules carries on.
  */
-export const HOLD_MS = 1_500;
+export const RULES = 1;
 
 /**
- * How long a pool listens to a queue's channel before it says it has slots
- * there, and so may be ranked for a task: a beat, in which every other pool
- * serving the queue says so, and a crossing more for the last of those words
- * to arrive.
+ * The labels a pool on rules `rules` has for them: one for each number above
+ * the first, so that a pool on newer rules can take what was asked under
+ * older ones. The first rules have no label: every pool has them.
+ * @param {number} [rules]
+ * @returns {string[]}
  */
-export const LISTEN_MS = BEAT_MS + 500;
+export const rulesLabels = (rules = RULES) => Array.from({ length: Math.max(0, rules - 1) }, (_, i) => `rules:${i + 2}`);
+
+/**
+ * What a task asked under rules `rules` needs of a pool for them: nothing
+ * under the first, and otherwise that the pool has those rules.
+ * @param {number} [rules]
+ * @returns {string[]}
+ */
+export const rulesNeed = (rules = RULES) => (rules > 1 ? [`rules:${rules}`] : []);
 
 // Hearing
 
@@ -555,9 +584,10 @@ export function waitingWork(queue) {
 
 /**
  * Whether `pool` may take a task: it is still wanted, its queue's key names
- * it, no run that the pool hears has it, and the pool has no open run of it.
- * (A pool that finds an open run of its own that it is not running completes
- * it first; see `gone`.)
+ * it, no run that the pool hears has it, and the pool has no open run of it
+ * and has not declined it (its code would not load there the first time
+ * either). (A pool that finds an open run of its own that it is not running
+ * completes it first; see `gone`.)
  *
  * Whether the pool has what the task needs is a separate question
  * (`satisfies`), asked of the entry before this and of the task with it.
@@ -570,7 +600,7 @@ export function mayClaim(task, pool, is, heard) {
   if (!isTask(task) || is !== 'this' || !isWanted(task)) {
     return false;
   }
-  if (recordsOf(task).some((run) => isOpen(run) && run.pool === pool)) {
+  if (recordsOf(task).some((run) => run.pool === pool && (isOpen(run) || run.status === 'declined'))) {
     return false;
   }
   return holder(task, heard) === null;
@@ -654,14 +684,18 @@ export function orphans(task, pool, has) {
 }
 
 /**
- * What a pool records for an open run of its own that it is not running: it
- * stopped, or crashed and came back. If the task has been stopped, ended or
- * lost its key meanwhile, what the run would have been stopped for.
- * Otherwise the run was lost: `lost`, or, when the task has already lost
- * MAX_LOST - 1 runs, `failed` (with LOST_TOO_OFTEN as its last line), which
- * ends the task. Who else may hold the task is not asked: a pool that has
- * only just started has heard nobody yet, and a run that died is lost
- * whoever came after.
+ * What a pool records for an open run of its own that it lost without
+ * meaning to: its worker died, or the pool crashed and came back. If the
+ * task has been stopped, ended or lost its key meanwhile, what the run would
+ * have been stopped for. Otherwise the run was lost: `lost`, or, when the
+ * task has already lost MAX_LOST - 1 runs, `failed` (with LOST_TOO_OFTEN as
+ * its last line), which ends the task.
+ *
+ * A last loss does not end a task that a run taken after this one still has
+ * open: this run comes before that one in the list, so a `failed` here would
+ * make that run give way, whatever it had done. It is recorded `lost`, and
+ * how the task goes is that run's pool's to say. Whether that run is heard
+ * is not asked: a pool that has only just come back has heard nobody yet.
  *
  * Machines that lose runs of one task at the same moment each count the
  * losses they have seen, so the task may be started once more than MAX_LOST
@@ -676,7 +710,28 @@ export function gone(task, runId, is) {
   if (stop) {
     return stop;
   }
-  return lostCount(task) >= MAX_LOST - 1 ? 'failed' : 'lost';
+  if (lostCount(task) < MAX_LOST - 1) {
+    return 'lost';
+  }
+  const runs = recordsOf(task);
+  const after = runs.slice(runs.findIndex((run) => run.id === runId) + 1);
+  return after.some(isOpen) ? 'lost' : 'failed';
+}
+
+/**
+ * What a pool records for an open run of its own that it ended on purpose,
+ * because the pool itself was stopping (it was told to stop, or its page was
+ * left or frozen): what the run would have been stopped for if the task has
+ * been stopped, ended or lost its key meanwhile, and otherwise
+ * `interrupted`. That is not a loss: the task did nothing to end the run, so
+ * it counts toward no limit, and the task is taken again.
+ * @param {Pick<Task, 'runs'>} task
+ * @param {string} runId
+ * @param {Named} is
+ * @returns {'cancelled' | 'yielded' | 'interrupted'}
+ */
+export function interrupted(task, runId, is) {
+  return stopReason(task, runId, is, () => false) ?? 'interrupted';
 }
 
 /**
@@ -733,80 +788,6 @@ export function satisfies(has, needs) {
   }
   const labels = Array.isArray(has) ? has : [];
   return needs.every((need) => typeof need === 'string' && need !== '' && labels.includes(need));
-}
-
-// Which pool should take a task
-
-const UTF8 = new TextEncoder();
-
-/**
- * FNV-1a, 32 bits, over the UTF-8 bytes of `text`, as an unsigned number.
- * @param {string} text
- */
-export function fnv1a(text) {
-  let hash = 0x811c9dc5;
-  for (const byte of UTF8.encode(text)) {
-    hash = Math.imul(hash ^ byte, 0x01000193);
-  }
-  return hash >>> 0;
-}
-
-/**
- * A number for a task and a pool, the same on every device: FNV-1a over the
- * task's url, a NUL and the pool's name, then MurmurHash3's 32-bit finaliser.
- * FNV-1a alone favours one pool of three whose names differ from the others'
- * early on; the finaliser spreads every bit, so each pool is preferred for
- * its share of tasks. It uses only UTF-8 bytes, `Math.imul` and unsigned
- * shifts, which every JavaScript engine computes alike.
- * @param {string} taskUrl
- * @param {string} pool
- */
-export function preferenceHash(taskUrl, pool) {
-  let hash = fnv1a(`${taskUrl}\0${pool}`);
-  hash = Math.imul(hash ^ (hash >>> 16), 0x85ebca6b);
-  hash = Math.imul(hash ^ (hash >>> 13), 0xc2b2ae35);
-  return (hash ^ (hash >>> 16)) >>> 0;
-}
-
-/**
- * A pool heard serving a queue, with what it said of itself.
- * @typedef {{ pool: string, has?: string[], slots: number, busy: number }} Candidate
- */
-
-/**
- * The order in which `pools` may take the task: those with a free slot (busy
- * below slots; a pool that says it has no slots never has one), `near` first
- * if it is one of them, then by `preferenceHash` with the task's url, highest
- * first, the smaller name first where two are equal. The caller passes the
- * pools that have what the task needs, as each last said of itself on the
- * queue's channel (the caller too), and leaves out any not heard for
- * LAPSE_MS. The order depends on the set alone, never on the list's order,
- * and leaving a pool out leaves the others in the same order, so pools that
- * have heard the same pools rank them the same.
- * @param {string} taskUrl
- * @param {string | null | undefined} near
- * @param {Candidate[]} pools
- * @returns {string[]}
- */
-export function ranked(taskUrl, near, pools) {
-  const free = [...new Set(pools.filter((it) => typeof it?.pool === 'string' && Number(it.busy) < Number(it.slots)).map((it) => it.pool))];
-  const hashes = new Map(free.map((pool) => [pool, preferenceHash(taskUrl, pool)]));
-  return free.sort(
-    (a, b) =>
-      Number(b === near) - Number(a === near) || /** @type {number} */ (hashes.get(b)) - /** @type {number} */ (hashes.get(a)) || (a < b ? -1 : 1),
-  );
-}
-
-/**
- * Which of `pools` should take the task: the first `ranked` names, or null
- * where none has a free slot.
- * @param {string} taskUrl
- * @param {string | null | undefined} near
- * @param {Candidate[]} pools
- * @returns {string | null}
- */
-export function preferred(taskUrl, near, pools) {
-  return ranked(taskUrl, near, pools)[0] ?? null;
 }
 
 // Changes. Each is to be called inside a change to the document.

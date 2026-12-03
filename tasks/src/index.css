@@ -427,6 +427,11 @@
   white-space: nowrap;
 }
 
+.tq-task-when {
+  flex: none;
+  font-size: 0.8125rem;
+}
+
 .tq-task-detail {
   display: flex;
   flex-direction: column;
@@ -598,4 +603,109 @@
   .task-titlebar--busy .task-titlebar-dot {
     animation: none;
   }
+}
+
+/* when this browser takes tasks */
+
+.tq-choice {
+  display: flex;
+  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0.1875rem;
+  gap: 0.125rem;
+  border: 1px solid var(--tq-border);
+  border-radius: var(--tq-radius);
+  background: var(--tq-wash);
+}
+
+.tq-choice-option {
+  padding: 0.3rem 0.75rem;
+  border: none;
+  border-radius: var(--tq-radius-sm);
+  background: transparent;
+  color: var(--tq-muted);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: var(--studio-cursor-pointer, pointer);
+}
+
+.tq-choice-option:hover:not(:disabled) {
+  color: var(--tq-fg);
+}
+
+.tq-choice-option--chosen {
+  background: var(--tq-bg);
+  box-shadow: 0 0 0 1px var(--tq-border);
+  color: var(--tq-fg);
+  font-weight: 600;
+}
+
+.tq-choice-option:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.tq-choice-option:focus-visible {
+  outline: 2px solid var(--tq-busy);
+  outline-offset: 2px;
+}
+
+.tq-guest {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.tq-guest .tq-dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--tq-muted);
+}
+
+.tq-guest--unknown {
+  color: var(--tq-muted);
+}
+
+.tq-guest--unknown .tq-dot {
+  background: transparent;
+  border: 1px solid var(--tq-muted);
+}
+
+.tq-guest--taking .tq-dot {
+  background: var(--tq-ok);
+}
+
+.tq-guest--paused .tq-dot {
+  background: var(--tq-warn);
+}
+
+.tq-labels {
+  margin-top: 0.75rem;
+}
+
+.tq-input-line {
+  width: 100%;
+  max-width: 28rem;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--tq-border);
+  border-radius: var(--tq-radius-sm);
+  background: var(--tq-bg);
+  color: var(--tq-fg);
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.tq-input-line:focus-visible {
+  outline: 2px solid var(--tq-busy);
+  outline-offset: 1px;
+}
+
+.tq-whose-pool {
+  display: inline-flex;
+  align-items: center;
 }

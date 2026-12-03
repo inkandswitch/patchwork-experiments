@@ -10,9 +10,17 @@ export function poolWords(pool: PoolHostStatus): { short: string; long: string }
   switch (pool.state) {
     case 'running':
     case 'starting':
+      if (pool.outdated) {
+        return {
+          short: 'needs a newer version',
+          long: `This tab runs this browser's pool (${pool.name ?? 'starting'}), but another machine serves a queue of yours with a newer version of tasks, and this pool takes nothing from such a queue: the two would read its tasks differently. Reload this page to get the newer version.`,
+        };
+      }
       return {
         short: pool.busy > 0 ? `${pool.busy} running here` : 'served here',
-        long: `This tab runs this browser's pool (${pool.name ?? 'starting'}): ${pool.busy} of ${pool.slots} slots busy.`,
+        long:
+          `This tab runs this browser's pool (${pool.name ?? 'starting'}): ${pool.busy} of ${pool.slots} slots busy.` +
+          (pool.lent ? ` It is lent to ${pool.lent === 1 ? 'a queue' : `${pool.lent} queues`} by ${pool.lent === 1 ? 'a page' : 'pages'} open in this browser, for as long as ${pool.lent === 1 ? 'it stays' : 'they stay'} open.` : ''),
       };
     case 'waiting':
       return {
@@ -46,14 +54,12 @@ export function poolWords(pool: PoolHostStatus): { short: string; long: string }
     case 'handing over':
       return {
         short: 'finishing up',
-        long: "A newer version of tasks is open in another tab: this tab's pool finishes what it is running and takes nothing new.",
+        long: "A newer version of tasks in another tab wants this browser's pool: this tab's pool finishes what it is running and takes nothing new.",
       };
     case 'stood down':
-      // Whether the newer version serves anything is not known here: the
-      // other tab may have closed, or let go of the pool, since it was heard.
       return {
         short: 'not running here',
-        long: 'A newer version of tasks is open in another tab, so this tab stood down from this browser\'s pool. It runs nothing until this tab has the newer version too.',
+        long: "A newer version of tasks in another tab wants this browser's pool, so this tab stands aside. If that tab goes, this one takes the pool again; reloaded, it has the newer version too.",
       };
     case 'not started':
       return {

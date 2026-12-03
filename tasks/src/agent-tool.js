@@ -7,11 +7,11 @@
 // It waits for the task for at most `waitMs`. Work still waiting or running
 // then goes on; the call says so, and asking again under the same key waits
 // for that same task (asking under a key whose task has not ended is asking
-// once), so nothing is run twice for being waited on twice. The page goes on
-// following a task it stopped waiting for until that task ends: `doWork` has
-// no way to stop following short of stopping the task.
+// once), so nothing is run twice for being waited on twice. When its patience
+// runs out it stops following the task too (`doWork`'s `until`), and the
+// task goes on.
 
-import { doWork, CANCELLED } from './task-client.js';
+import { doWork, CANCELLED, NOT_WAITED_FOR } from './task-client.js';
 
 export const WAIT_MS = 120_000;
 const MAX_WAIT_MS = 600_000;
@@ -41,17 +41,24 @@ export async function execute(input, ctx) {
   const stopWaiting = new AbortController();
   ctx.signal?.addEventListener('abort', () => stopWaiting.abort(), { once: true });
   // doWork's signal stops the task; only the session's own stop does that.
-  // Running out of patience only stops this call from waiting.
+  // Running out of patience only stops this call from waiting, and from
+  // following: that is `until`.
+  const outOfPatience = new AbortController();
   const work = doWork(
     ctx.repo,
     { importUrl, input: input?.input ?? null, key: taskKey, ...(needs?.length ? { needs } : {}) },
-    { onProgress: (view) => (last = view), signal: stopWaiting.signal },
+    { onProgress: (view) => (last = view), signal: stopWaiting.signal, until: outOfPatience.signal },
   ).then(
     (result) => ({ ended: true, ok: true, result }),
-    (error) => ({ ended: true, ok: false, error: String(error?.message ?? error) }),
+    (error) => (error?.message === NOT_WAITED_FOR ? { ended: false } : { ended: true, ok: false, error: String(error?.message ?? error) }),
   );
   /** @type {ReturnType<typeof setTimeout> | undefined} */ let timer;
-  const patience = new Promise((resolve) => (timer = setTimeout(() => resolve({ ended: false }), waitMs)));
+  const patience = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      outOfPatience.abort();
+      resolve({ ended: false });
+    }, waitMs);
+  });
   const outcome = /** @type {any} */ (await Promise.race([work, patience]));
   clearTimeout(timer);
 

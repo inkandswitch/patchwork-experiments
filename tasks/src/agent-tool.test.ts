@@ -64,10 +64,12 @@ describe('task_run', () => {
     expect(out.text).toContain('Error: no gpu');
   });
 
-  it('returns with the task still going once waitMs passes, without stopping it', async () => {
+  it('returns with the task still going once waitMs passes, without stopping it, and stops following it', async () => {
     let signal: AbortSignal | undefined;
+    let until: AbortSignal | undefined;
     doWork.mockImplementation((_repo, _ask, options) => {
       signal = options.signal;
+      until = options.until;
       options.onProgress({ state: 'waiting', taskUrl: 'automerge:made-up', logs: [] });
       return new Promise(() => {});
     });
@@ -75,5 +77,6 @@ describe('task_run', () => {
     expect(out.facts.state).toBe('waiting');
     expect(out.text).toContain('Call task_run again with key "slow"');
     expect(signal?.aborted).toBe(false);
+    expect(until?.aborted).toBe(true);
   });
 });

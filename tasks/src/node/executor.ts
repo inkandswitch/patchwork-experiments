@@ -101,6 +101,11 @@ export class NodeExecutor implements Executor {
           job = null;
           events.threw(message.message);
           break;
+        case 'declined':
+          say?.(`run ${short(job)} declined: ${message.message}`);
+          job = null;
+          events.declined(message.message);
+          break;
       }
     });
     // An error that escapes the task's code ends the thread; 'exit' follows, and says so to the pool.

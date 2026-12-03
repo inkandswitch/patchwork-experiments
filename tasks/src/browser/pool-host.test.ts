@@ -47,11 +47,25 @@ function standInLocks() {
   type Asked = { grant: () => void; signal?: AbortSignal };
   const line: Asked[] = [];
   let holder: Asked | null = null;
+  /** Shared locks held, by name: what hosts say they want (WANTS_LOCK), and what a test says for another tab. */
+  const shared: string[] = [];
   const locks = {
     asked: 0,
     held: () => holder !== null,
     waiting: () => line.length,
-    request(_name: string, options: { signal?: AbortSignal }, callback: () => Promise<void>) {
+    /** The shared locks held now. */
+    shared: () => [...shared],
+    /** Another tab's shared lock: taken until the function it returns is called. */
+    other(name: string) {
+      shared.push(name);
+      return () => void shared.splice(shared.indexOf(name), 1);
+    },
+    query: async () => ({ held: shared.map((name) => ({ name })), pending: [] }),
+    request(name: string, options: { signal?: AbortSignal; mode?: string }, callback: () => Promise<void>) {
+      if (options.mode === 'shared') {
+        shared.push(name);
+        return Promise.resolve(callback()).finally(() => void shared.splice(shared.indexOf(name), 1));
+      }
       locks.asked += 1;
       return new Promise<void>((resolve, reject) => {
         const asked: Asked = {
@@ -133,6 +147,8 @@ beforeEach(() => {
   vi.stubGlobal('Worker', StandInWorker);
   vi.stubGlobal('BroadcastChannel', SilentChannel);
   (globalThis as any).accountDocHandle = { url: ACCOUNT };
+  // what a page hidden in an earlier test noted
+  localStorage.removeItem('patchwork-tasks-pool-left');
 });
 
 afterEach(() => {
@@ -430,6 +446,12 @@ describe('a hidden page, and a newer build heard', () => {
     }
   }
   const NEWER = { build: Number.MAX_SAFE_INTEGER };
+  /** A tab of a newer build that wants the pool: its lock, and its word that the others should look. Returns how it goes. */
+  const newerWants = () => {
+    const gone = locks.other(`patchwork-tasks-wants-${NEWER.build}`);
+    HearingChannel.hear(NEWER);
+    return gone;
+  };
 
   beforeEach(() => {
     HearingChannel.made = [];
@@ -456,12 +478,74 @@ describe('a hidden page, and a newer build heard', () => {
     p.unwatch();
   });
 
+  it('hidden while running: notes that the pool was left on purpose; the next pool is told so, and the note is forgotten once that pool is ready', async () => {
+    const p = await page({ [QUEUE]: true });
+    const first = StandInWorker.made[0];
+    expect(first.told.find((message) => message.type === 'start').leftOnPurpose).toBe(false);
+    first.say({ type: 'ready' });
+    hide();
+    await settle();
+    expect(localStorage.getItem('patchwork-tasks-pool-left')).not.toBeNull();
+    show();
+    await settle();
+    const second = StandInWorker.made[1];
+    expect(second.told.find((message) => message.type === 'start').leftOnPurpose).toBe(true);
+    // still noted until this pool is up: if it never is, the pool after it is told too
+    expect(localStorage.getItem('patchwork-tasks-pool-left')).not.toBeNull();
+    second.say({ type: 'ready' });
+    expect(localStorage.getItem('patchwork-tasks-pool-left')).toBeNull();
+    p.release();
+    hide();
+    p.unwatch();
+  });
+
+  it('a pool that stops answering is ended without that note: the runs it had read as lost', async () => {
+    const p = await page({ [QUEUE]: true });
+    StandInWorker.made[0].say({ type: 'ready' });
+    StandInWorker.made[0].say({ type: 'failed', message: 'it broke' });
+    expect(localStorage.getItem('patchwork-tasks-pool-left')).toBeNull();
+    p.release();
+    p.unwatch();
+  });
+
+  it('a pool whose worker never says it is ready is ended after a while, the lock let go, and tried again later', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    try {
+      const { startPoolHost, watchPoolHost } = await import('./pool-host');
+      const { repo } = standInRepo({ [ACCOUNT]: { toolStorage: { 'tasks-next': STORAGE } }, [STORAGE]: { [QUEUE]: true } });
+      const seen: PoolHostStatus[] = [];
+      const unwatch = watchPoolHost((status) => seen.push(status));
+      const release = startPoolHost(repo);
+      await vi.advanceTimersByTimeAsync(0);
+      const worker = StandInWorker.made[0];
+      expect(seen.at(-1)!.state).toBe('starting');
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(worker.ended).toBe(false);
+      expect(locks.held()).toBe(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(worker.ended).toBe(true);
+      expect(locks.held()).toBe(false);
+      expect(seen.at(-1)).toMatchObject({ state: 'unavailable', problem: 'its worker did not start within 30 s' });
+      // and it is tried again
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(StandInWorker.made).toHaveLength(2);
+      // one that does say it is ready in time is left alone
+      StandInWorker.made[1].say({ type: 'ready' });
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(StandInWorker.made[1].ended).toBe(false);
+      release();
+      unwatch();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   // A frozen page keeps its lock, so a drain in one must end at once whatever
   // it drains for: otherwise no other tab runs the pool until the page wakes.
   for (const [why, cause] of [
     ['let go', (p: Awaited<ReturnType<typeof page>>) => p.release()],
     ['its last queue left', (p: Awaited<ReturnType<typeof page>>) => p.serve({})],
-    ['a newer build heard', () => HearingChannel.hear(NEWER)],
+    ['a newer build wants the pool', () => void newerWants()],
   ] as const) {
     it(`hidden while draining (${why}), a run still going: the pool is ended at once and the lock let go`, async () => {
       const p = await page({ [QUEUE]: true });
@@ -482,16 +566,84 @@ describe('a hidden page, and a newer build heard', () => {
     });
   }
 
-  it('a newer build heard while running: hands over, then stands down for good, served or not', async () => {
+  it("a queue a page lends this browser to is served beside the account's, for as long as it is lent, and the status says so", async () => {
+    const LENT = 'automerge:4QvJwDgN9Wfnp9Eb1oNmhS8oWfRc';
     const p = await page({ [QUEUE]: true });
     const worker = StandInWorker.made[0];
     worker.say({ type: 'ready' });
+    const stopLending = locks.other(`patchwork-tasks-lend:${LENT}`);
+    HearingChannel.hear({ queue: LENT });
+    await settle();
+    expect(worker.orders().at(-1)).toEqual({ type: 'serve', queues: [QUEUE, LENT] });
+    worker.say({ type: 'status', busy: 0, outdated: 0 });
+    expect(p.last().lent).toBe(1);
+    stopLending();
+    HearingChannel.hear({ queue: LENT });
+    await settle();
+    expect(worker.orders().at(-1)).toEqual({ type: 'serve', queues: [QUEUE] });
+    worker.say({ type: 'status', busy: 0, outdated: 0 });
+    expect(p.last().lent).toBeUndefined();
+    p.release();
+    p.unwatch();
+  });
+
+  it('a queue lent while the account lists none: the pool starts for it alone, and stops being wanted when the lending ends', async () => {
+    const LENT = 'automerge:4QvJwDgN9Wfnp9Eb1oNmhS8oWfRc';
+    const p = await page({});
+    expect(p.last().state).toBe('serves nothing');
+    const stopLending = locks.other(`patchwork-tasks-lend:${LENT}`);
+    HearingChannel.hear({ queue: LENT });
+    await settle();
+    expect(StandInWorker.made).toHaveLength(1);
+    expect(StandInWorker.made[0].orders()).toEqual([{ type: 'start', queues: [LENT] }]);
+    StandInWorker.made[0].say({ type: 'ready' });
+    stopLending();
+    HearingChannel.hear({ queue: LENT });
+    await settle();
+    expect(p.last().state).toBe('winding down');
+    p.release();
+    p.unwatch();
+  });
+
+  it('a host that wants the pool says so with a lock named for its build, for as long as it does', async () => {
+    const p = await page({});
+    expect(locks.shared()).toEqual([]);
+    await p.serve({ [QUEUE]: true });
+    expect(locks.shared()).toEqual(['patchwork-tasks-wants-0']);
+    await p.serve({});
+    await settle();
+    expect(locks.shared()).toEqual([]);
+    await p.serve({ [QUEUE]: true });
+    expect(locks.shared()).toEqual(['patchwork-tasks-wants-0']);
+    p.release();
+    await settle();
+    expect(locks.shared()).toEqual([]);
+    p.unwatch();
+  });
+
+  it('a newer build only heard of, wanting nothing: nothing changes', async () => {
+    const p = await page({ [QUEUE]: true });
+    StandInWorker.made[0].say({ type: 'ready' });
     HearingChannel.hear(NEWER);
+    await settle();
+    expect(p.last().state).toBe('running');
+    p.release();
+    p.unwatch();
+  });
+
+  it('a newer build that wants the pool, while running: hands over, then stands aside, served or not, for as long as that one wants it', async () => {
+    const p = await page({ [QUEUE]: true });
+    const worker = StandInWorker.made[0];
+    worker.say({ type: 'ready' });
+    const gone = newerWants();
+    await settle();
     expect(p.last().state).toBe('handing over');
     worker.say({ type: 'stopped' });
     await settle();
     expect(p.last().state).toBe('stood down');
     expect(locks.held()).toBe(false);
+    // it no longer says it wants the pool itself
+    expect(locks.shared()).toEqual([`patchwork-tasks-wants-${NEWER.build}`]);
     await p.serve({});
     await p.serve({ [QUEUE]: true });
     hide();
@@ -500,18 +652,60 @@ describe('a hidden page, and a newer build heard', () => {
     expect(p.last().state).toBe('stood down');
     expect(locks.asked).toBe(1);
     expect(StandInWorker.made).toHaveLength(1);
+
+    // the newer tab goes (closed, or it serves nothing now): this one takes the pool again, with nothing reloaded
+    gone();
+    HearingChannel.hear(NEWER);
+    await settle();
+    expect(locks.asked).toBe(2);
+    expect(StandInWorker.made).toHaveLength(2);
+    expect(p.last().state).toBe('starting');
     p.release();
     p.unwatch();
   });
 
-  it('a newer build heard while waiting for another tab: stops asking, and says it stood down', async () => {
+  it('a newer tab that goes without a word (closed): the one standing aside looks again within a lapse, and takes the pool', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    try {
+      const gone = locks.other(`patchwork-tasks-wants-${NEWER.build}`);
+      const { startPoolHost, watchPoolHost } = await import('./pool-host');
+      const { repo } = standInRepo({ [ACCOUNT]: { toolStorage: { 'tasks-next': STORAGE } }, [STORAGE]: { [QUEUE]: true } });
+      const seen: PoolHostStatus[] = [];
+      const unwatch = watchPoolHost((status) => seen.push(status));
+      const release = startPoolHost(repo);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(seen.at(-1)!.state).toBe('stood down');
+      expect(StandInWorker.made).toHaveLength(0);
+      gone();
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(StandInWorker.made).toHaveLength(1);
+      expect(seen.at(-1)!.state).toBe('starting');
+      release();
+      unwatch();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a newer build that wants the pool, while waiting for another tab: stops asking, and says it stands aside', async () => {
     void locks.request('patchwork-tasks-pool', {}, () => new Promise<void>(() => {}));
     const p = await page({ [QUEUE]: true });
     expect(p.last().state).toBe('waiting');
-    HearingChannel.hear(NEWER);
+    newerWants();
     await settle();
     expect(locks.waiting()).toBe(0);
     expect(p.last().state).toBe('stood down');
+    p.release();
+    p.unwatch();
+  });
+
+  it('a pool that could not start does not say it wants the pool while it waits to try again, so an older build is not held back', async () => {
+    const p = await page({ [QUEUE]: true });
+    expect(locks.shared()).toEqual(['patchwork-tasks-wants-0']);
+    StandInWorker.made[0].say({ type: 'failed', message: 'no room' });
+    await settle();
+    expect(p.last().state).toBe('unavailable');
+    expect(locks.shared()).toEqual([]);
     p.release();
     p.unwatch();
   });

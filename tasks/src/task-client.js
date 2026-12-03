@@ -7,8 +7,8 @@
  * Node, whether or not a pool runs on the same machine. The rules it applies
  * are task-rules.js's. Other packages get both from the registry (client.js).
  *
- * It also holds how the task system's messages travel (`send`, `listen`),
- * because hearing them is half of following a task; and, for a page, where
+ * How the task system's messages travel is messages.js's. For a page, this
+ * file also holds where
  * a person's list of served queues and their own queue are kept, made
  * (`ownQueue`, `tasksStorage`), and how a tool there has work
  * done and follows and stops it (`doWork`, `watchWork`, `stopWork`).
@@ -27,6 +27,7 @@ import {
   isWanted,
   listTask,
   mayRelist,
+  rulesNeed,
   named,
   recordsOf,
   stopTask,
@@ -35,140 +36,13 @@ import {
   taskState,
 } from './task-rules.js';
 
+import { listen } from './messages.js';
+
 /** @typedef {import('./task-rules.js').Task} Task */
 /** @typedef {import('./task-rules.js').Queue} Queue */
 /** @typedef {import('./task-rules.js').Run} Run */
 /** @typedef {import('./task-rules.js').LogLine} LogLine */
 /** @typedef {import('./task-rules.js').TaskState} TaskState */
-
-// Messages
-//
-// Each goes out twice. Once as an ephemeral message on a document, which the
-// sync server passes to everyone who has that document open: that is how it
-// reaches other machines. And once on a BroadcastChannel, which reaches this
-// machine's own pages and workers directly, with or without a server. A
-// neighbour therefore hears most messages twice, so every message carries who
-// sent it and a number (`from`, `seq`), and `listen` passes each on once.
-
-/** The BroadcastChannel that carries messages between one origin's pages and workers (and one Node process's threads). */
-export const LOCAL_MESSAGES_CHANNEL = 'patchwork-tasks-messages';
-
-/**
- * Said on a task's channel by the pool running it, every BEAT_MS and
- * whenever there is news: the run is going on, with what its code last
- * reported and the lines it has logged since the last message.
- * @typedef {{ type: 'task progress', run: string, progress?: unknown, logs?: LogLine[], from: string, seq: number }} RunProgressMessage
- */
-
-/**
- * Said on a queue's channel by each pool serving it, every BEAT_MS and
- * whenever how many of its slots are busy changes: who it is, how many slots
- * it has and how many are busy, and what it has (see `satisfies`). No slots
- * means it is not taking: a pool says so while it is still listening to the
- * queue (its first LISTEN_MS there), and last, as it stops or stops serving it.
- * Advice: no rule depends on it. People and askers read it to say why work
- * waits; pools read it to hold back for the pool a task prefers.
- * @typedef {{ type: 'serving', pool: string, name: string, slots: number, busy: number, has: string[], from: string, seq: number }} ServingMessage
- */
-
-/** @type {BroadcastChannel | undefined} */
-let local;
-/** @type {Set<(envelope: { channel: string, message: any }) => void>} */
-const localListeners = new Set();
-
-/** @returns {BroadcastChannel} */
-function localChannel() {
-  if (!local && typeof BroadcastChannel === 'undefined') {
-    // a place with nothing beside it to tell (a Cloudflare Durable Object): only the far route
-    local = /** @type {any} */ ({ postMessage() {} });
-  }
-  if (!local) {
-    local = new BroadcastChannel(LOCAL_MESSAGES_CHANNEL);
-    local.onmessage = ({ data }) => {
-      for (const listener of localListeners) {
-        listener(data);
-      }
-    };
-    // a process that has only this left to wait for may end
-    /** @type {any} */ (local).unref?.();
-  }
-  return local;
-}
-
-/**
- * Makes the stamps one sender puts on what it sends: a name of its own, new
- * each time it starts, and a count per channel.
- * @returns {(channel: string) => { from: string, seq: number }}
- */
-export function stamper() {
-  const from = crypto.randomUUID();
-  /** @type {Map<string, number>} */
-  const next = new Map();
-  return (channel) => {
-    const seq = next.get(channel) ?? 0;
-    next.set(channel, seq + 1);
-    return { from, seq };
-  };
-}
-
-/**
- * Sends a stamped message to everyone listening on `handle`'s channel, near and far.
- * @param {any} handle  a DocHandle
- * @param {{ from: string, seq: number }} message
- */
-export function send(handle, message) {
-  handle.broadcast(message);
-  localChannel().postMessage({ channel: handle.url, message });
-}
-
-/** How many recent stamps a listener remembers: far more than can be in flight at once. */
-const REMEMBERED = 500;
-
-/**
- * Calls `onMessage` once for each stamped message sent on `handle`'s channel,
- * by either route, or, with `local: false`, only by the handle's own (what
- * reaches its Repo, by the sync server). Other tools broadcast on the same
- * documents (presence, for one); what they send carries no stamp and is not
- * passed on. Returns how to stop.
- * @param {any} handle  a DocHandle
- * @param {(message: any) => void} onMessage
- * @param {{ local?: boolean }} [options]
- * @returns {() => void}
- */
-export function listen(handle, onMessage, { local = true } = {}) {
-  /** @type {Set<string>} */
-  const seen = new Set();
-  const deliver = (/** @type {any} */ message) => {
-    if (typeof message?.from !== 'string' || typeof message?.seq !== 'number') {
-      return;
-    }
-    const stamp = `${message.from}#${message.seq}`;
-    if (seen.has(stamp)) {
-      return;
-    }
-    seen.add(stamp);
-    if (seen.size > REMEMBERED) {
-      // a Set keeps the order things were added in, so this is the oldest
-      seen.delete(/** @type {string} */ (seen.values().next().value));
-    }
-    onMessage(message);
-  };
-  const onEphemeral = (/** @type {{ message: unknown }} */ payload) => deliver(payload.message);
-  const onLocal = (/** @type {{ channel: string, message: unknown }} */ envelope) => {
-    if (envelope?.channel === handle.url) {
-      deliver(envelope.message);
-    }
-  };
-  handle.on('ephemeral-message', onEphemeral);
-  if (local) {
-    localChannel();
-    localListeners.add(onLocal);
-  }
-  return () => {
-    handle.off('ephemeral-message', onEphemeral);
-    localListeners.delete(onLocal);
-  };
-}
 
 // Where a task's code is
 
@@ -249,11 +123,19 @@ export function inSamePackage(fromUrl, path) {
  * @property {unknown} [input]  What to hand it. Anything JSON can carry.
  * @property {string} [key]  What makes this the same task as another: asking twice under one key, while the first has not ended, is asking once. Left out, the task gets a key of its own.
  * @property {string[]} [needs]  What a machine must have to run it: plain labels (`unix`, `node`, `browser`, `pool:<id>` for one machine in particular). Only a pool that has every one takes it; until one serves the queue, it waits.
- * @property {string} [near]  The id of the pool the asker is next to: that pool takes it at once whenever it may, and the others hold back for it (see `preferred` in task-rules.js).
+ * @property {string} [near]  The id of the pool the asker is next to: that pool takes it at once whenever it may, and the others hold back for it (see `preferred` in task-advice.js).
  */
 
 const copy = (/** @type {unknown} */ value) =>
   value === undefined ? null : JSON.parse(JSON.stringify(value));
+
+/**
+ * How long `ask` and `cancel` wait for a listed task whose document is not
+ * here yet (`findWhenThere`): five tries, about a lapse in all. A queue's
+ * entry and the task it names travel separately, and the entry can arrive
+ * first; "not here" is then "not here yet", not "gone".
+ */
+const ARRIVING = { tries: 5, each: 3_000 };
 
 /**
  * Asks `queueUrl` for a task. If the key names a task that has not ended,
@@ -263,6 +145,9 @@ const copy = (/** @type {unknown} */ value) =>
  * the same task under the key from then on. Which is why the task this
  * returns is only where the key pointed when asked: follow the key (`watch`,
  * `run`), not the url. The task asked once keeps the needs it was asked with.
+ *
+ * A key whose task's document is not here yet is waited on (ARRIVING)
+ * before anything is decided, so asking can take that long.
  *
  * Throws, writing nothing, for a key that cannot be one, for needs that are
  * not a list of labels, and for a `near` that is not a pool's id.
@@ -278,15 +163,20 @@ export async function ask(repo, queueUrl, { importUrl, input, key, needs, near }
   if (near !== undefined && near !== null && typeof near !== 'string') {
     throw new Error("`near` names a pool by its id, a string.");
   }
+  // asked under these rules, it needs a pool that has them (nothing, under the first)
+  needs = [...new Set([...(needs ?? []), ...rulesNeed()])];
   const queue = await repo.find(queueUrl);
   const listed = entryAt(queue.doc(), jobKey);
   /** @type {string | undefined} */
   let over;
   if (listed) {
     // The task the key names is the one while it is still wanted. A document
-    // that is no task at all, a task some record has ended, and one that
-    // cannot be found (nobody could run it either) are listed over.
-    const wanted = await repo.find(listed.taskUrl).then(
+    // that is no task at all and a task some record has ended are listed
+    // over. One that is not here yet is waited for first: listing over it
+    // would take the key from a task someone else asked for a moment ago,
+    // and whoever is running that would have to give way. Only one that has
+    // still not come by then is listed over: nobody here could run it either.
+    const wanted = await findWhenThere(repo, listed.taskUrl, ARRIVING).then(
       (/** @type {any} */ handle) => isWanted(handle.doc()),
       () => false,
     );
@@ -323,7 +213,9 @@ export async function ask(repo, queueUrl, { importUrl, input, key, needs, near }
  * Asks the task under `key` to stop: appends a stop to its list and takes it
  * off the queue. One that is waiting never starts; one that is running has
  * its signal aborted and its worker ended soon after. False when the key
- * names nothing, or its task had ended already.
+ * names nothing, or its task had ended already, or its task's document has
+ * not reached this Repo after waiting for it (ARRIVING): then nothing is
+ * changed, the entry stays, and the stop can be asked again.
  * @param {any} repo
  * @param {string} queueUrl
  * @param {string} key
@@ -335,16 +227,20 @@ export async function cancel(repo, queueUrl, key) {
   if (!listed) {
     return false;
   }
-  // A task that cannot be found cannot be stopped, or run: its entry goes.
-  const task = await repo.find(listed.taskUrl).catch(() => null);
+  // A stop is a record in the task's own document, so the document has to
+  // be here. Its entry can arrive first, so it is waited for. If it has
+  // still not come, the entry is left: taking it off would stop nothing, and
+  // would hide a task that may be running somewhere.
+  const task = await findWhenThere(repo, listed.taskUrl, ARRIVING).catch(() => null);
+  if (!task) {
+    return false;
+  }
   let stopped = false;
-  task?.change((/** @type {Task} */ doc) => {
+  task.change((/** @type {Task} */ doc) => {
     stopped = stopTask(doc, { id: crypto.randomUUID(), at: Date.now() });
   });
   queue.change((/** @type {Queue} */ doc) => delistTask(doc, key, listed.taskUrl));
-  await repo
-    .flush([...(task ? [task.documentId] : []), queue.documentId])
-    .catch(() => {});
+  await repo.flush([task.documentId, queue.documentId]).catch(() => {});
   return stopped;
 }
 
@@ -375,6 +271,9 @@ export async function cancel(repo, queueUrl, key) {
  * to name nothing while the task is still wanted and unheard, it is listed
  * again (see `mayRelist`).
  *
+ * With `only`, it follows `from` and never the key: for a task its queue no
+ * longer lists (see queue-history.js), whose key may name another by now.
+ *
  * It reports nothing until it has the queue's document, asking for it again
  * every two seconds: what the key names can only be read there, and
  * `missing` from here always means the queue said so. A page that must say
@@ -383,7 +282,7 @@ export async function cancel(repo, queueUrl, key) {
  * @param {string} queueUrl
  * @param {string} key
  * @param {(view: TaskView) => void} onChange
- * @param {{ keep?: boolean, from?: string }} [options]
+ * @param {{ keep?: boolean, from?: string, only?: boolean }} [options]
  * @returns {() => void}
  */
 export function watch(repo, queueUrl, key, onChange, options = {}) {
@@ -472,7 +371,7 @@ export function watch(repo, queueUrl, key, onChange, options = {}) {
   };
 
   const follow = () => {
-    const listed = entryAt(queue?.doc(), key);
+    const listed = options.only ? null : entryAt(queue?.doc(), key);
     if (listed) {
       last = listed.taskUrl;
     }
@@ -551,6 +450,9 @@ export function watch(repo, queueUrl, key, onChange, options = {}) {
 /** What waiting for a task (`doWork`, `run`) rejects with when it was stopped. */
 export const CANCELLED = 'The task was cancelled';
 
+/** What waiting for a task rejects with when the waiting was given up (`until`) and the task goes on. */
+export const NOT_WAITED_FOR = 'The task is no longer waited for; it goes on';
+
 /**
  * Asks for a task and waits for it: resolves to its result when it succeeds,
  * rejects when it fails or is cancelled. `onProgress` hears every change on
@@ -560,15 +462,21 @@ export const CANCELLED = 'The task was cancelled';
  * @param {Ask} request
  * @param {(view: TaskView) => void} [onProgress]
  * @param {AbortSignal} [signal]  aborting it stops the task (`cancel`), and this then rejects; aborted already, nothing is asked
+ * @param {AbortSignal} [until]  aborting it stops the waiting and nothing else: this rejects with NOT_WAITED_FOR, `onProgress` hears no more, and the task goes on, to be followed again under its key (`watch`). Nobody then lists it again if its entry is lost (see `watch`'s `keep`).
  * @returns {Promise<unknown>}
  */
-export async function run(repo, queueUrl, request, onProgress, signal) {
+export async function run(repo, queueUrl, request, onProgress, signal, until) {
   if (signal?.aborted) {
     throw new Error(CANCELLED);
   }
   const { key, taskUrl } = await ask(repo, queueUrl, request);
   return new Promise((resolve, reject) => {
     const stopIt = () => void cancel(repo, queueUrl, key).catch(() => {});
+    const leave = () => {
+      signal?.removeEventListener('abort', stopIt);
+      stop();
+      reject(new Error(NOT_WAITED_FOR));
+    };
     const stop = watch(
       repo,
       queueUrl,
@@ -579,6 +487,7 @@ export async function run(repo, queueUrl, request, onProgress, signal) {
           return;
         }
         signal?.removeEventListener('abort', stopIt);
+        until?.removeEventListener('abort', leave);
         stop();
         if (view.state === 'succeeded') {
           resolve(view.result);
@@ -597,13 +506,19 @@ export async function run(repo, queueUrl, request, onProgress, signal) {
     } else {
       signal?.addEventListener('abort', stopIt, { once: true });
     }
+    if (until?.aborted) {
+      leave();
+    } else {
+      until?.addEventListener('abort', leave, { once: true });
+    }
   });
 }
 
 /**
  * A pool heard serving a queue, as it last said: what it has is only ever
  * labels, and none when it said something else.
- * @typedef {{ pool: string, name: string, slots: number, busy: number, has: string[] }} Serving
+ * `contact` is there only when the pool said whose machine it is.
+ * @typedef {{ pool: string, name: string, slots: number, busy: number, has: string[], contact?: string }} Serving
  */
 
 /**
@@ -639,7 +554,7 @@ export function served(repo, queueUrl, onChange, options = {}) {
       }
     }
     const list = [...pools.values()]
-      .map(({ pool, name, slots, busy, has }) => ({ pool, name, slots, busy, has }))
+      .map(({ pool, name, slots, busy, has, contact }) => ({ pool, name, slots, busy, has, ...(contact ? { contact } : {}) }))
       .sort((a, b) => (a.pool < b.pool ? -1 : 1));
     const json = JSON.stringify(list);
     if (json !== reported) {
@@ -676,6 +591,7 @@ export function served(repo, queueUrl, onChange, options = {}) {
               slots: Number(message.slots) || 0,
               busy: Number(message.busy) || 0,
               has: Array.isArray(message.has) ? message.has.filter((/** @type {unknown} */ label) => typeof label === 'string' && label !== '') : [],
+              ...(typeof message.contact === 'string' && message.contact.startsWith('automerge:') ? { contact: message.contact } : {}),
               at: Date.now(),
             });
             report();
@@ -1220,10 +1136,118 @@ export function poolHere() {
   return !!hosts && typeof hosts === 'object' && Object.keys(hosts).length > 0;
 }
 
+// Serving a queue that is not one's own
+//
+// A queue is a document, and whoever serves it runs the code its tasks
+// name. So serving someone's queue is a person's choice, and there are two
+// ways to make it. To join it (`joinQueue`) is to serve it from every browser
+// of theirs, from now on: it is written in their account, and `leaveQueue`
+// takes it out. To
+// `lend` is to serve it from this browser, for as long as a page here says
+// so: nothing is written anywhere, and when the page goes the lending ends.
+// A tool that shares work among the people who have a document open (each
+// computing some of a model's scenarios, say) keeps a queue's url in that
+// document, asks that queue (`doWork` with `queue`), and lends while it is
+// shown, having asked its person first: lending runs, in their browser,
+// whatever code those who can write the queue put there.
+
+/**
+ * Serves `queueUrl` from every browser of this person's, from now on: writes
+ * it into their task storage (`tasksStorage`, which is asked for from
+ * `element` if the account has none yet), as the queue browser's Join does.
+ * Rejects, having written nothing, as `tasksStorage` does, or for a url that
+ * is no queue's.
+ * @param {any} repo  the Repo the page's account is in
+ * @param {string} queueUrl
+ * @param {any} [element]
+ * @returns {Promise<void>}
+ */
+export async function joinQueue(repo, queueUrl, element) {
+  const storage = await tasksStorage(repo, element);
+  storage.change((/** @type {TasksStorage} */ doc) => {
+    if (!servedOf(doc)[queueUrl]) {
+      setServed(doc, queueUrl, true);
+    }
+  });
+}
+
+/**
+ * Stops serving `queueUrl` from this person's browsers: takes it out of
+ * their task storage, as the queue browser's Leave does. What is running
+ * goes on to its end.
+ * @param {any} repo  the Repo the page's account is in
+ * @param {string} queueUrl
+ * @param {any} [element]
+ * @returns {Promise<void>}
+ */
+export async function leaveQueue(repo, queueUrl, element) {
+  const storage = await tasksStorage(repo, element);
+  storage.change((/** @type {TasksStorage} */ doc) => setServed(doc, queueUrl, null));
+}
+
+/** The shared Web Lock a page holds while it lends this browser to a queue, with the queue's url after it. */
+export const LEND_LOCK = 'patchwork-tasks-lend:';
+
+/** Where this origin's pages say that what they lend has changed, so that the page running the pool looks. */
+export const LEND_CHANNEL = 'patchwork-tasks-lend';
+
+/**
+ * Lends this browser's pool to `queueUrl` until the function it returns is
+ * called, or this page goes: the pool serves that queue beside those the
+ * person's account lists, in whichever tab runs it. The page says so by
+ * holding a shared Web Lock named for the queue, which goes when the page
+ * does, with nothing to undo; several pages may lend to one queue, and it is
+ * served while any does. It also puts the page in the browser's pool
+ * (`joinPool`). Nothing is written to any document.
+ *
+ * Call it only once the person has agreed: see the comment above. Where
+ * there are no Web Locks (or no page), nothing is lent, and the function
+ * returned does nothing; `poolHere` says whether a pool can run here at all.
+ * Throws for a url that is no queue's.
+ * @param {string} queueUrl
+ * @returns {() => void}  how to stop lending
+ */
+export function lend(queueUrl) {
+  if (!isQueueKey(queueUrl)) {
+    throw new Error(`${String(queueUrl)} is not a queue's automerge: url`);
+  }
+  const locks = /** @type {any} */ (globalThis).navigator?.locks;
+  if (!locks || typeof BroadcastChannel !== 'function') {
+    return () => {};
+  }
+  const channel = new BroadcastChannel(LEND_CHANNEL);
+  const changed = () => {
+    try {
+      channel.postMessage({ queue: queueUrl });
+    } catch {
+      // nobody to tell: whoever runs the pool looks again within a lapse
+    }
+  };
+  /** @type {() => void} */ let release = () => {};
+  const held = new Promise((resolve) => (release = () => resolve(undefined)));
+  locks
+    .request(`${LEND_LOCK}${queueUrl}`, { mode: 'shared' }, () => {
+      changed();
+      return held;
+    })
+    .then(changed, () => {})
+    .finally(() => channel.close());
+  joinPool();
+  let stopped = false;
+  return () => {
+    if (!stopped) {
+      stopped = true;
+      release();
+    }
+  };
+}
+
 /**
  * Has work done, as the comment above says: asks the queue `ownQueue` gives
  * (as `run`), making it if there is none, then puts the page in its
- * browser's pool (`joinPool`), and waits for the task. Its key and needs are
+ * browser's pool (`joinPool`), and waits for the task. With `queue`, that
+ * queue is asked and not the person's own: one that several people serve,
+ * whose url a shared document keeps (see `lend`). Nothing else differs. Its key and needs are
  * checked, and so is where its code is, before anything is written. Code
  * that cannot travel is asked with the need `pool:<this browser's pool id>`
  * (where no pool has started yet, the id is made here, as the pool's host
@@ -1236,13 +1260,14 @@ export function poolHere() {
  * nowhere to keep the list of queues, or that list not found), or that code
  * only this machine can reach cannot be asked where this browser keeps no
  * pool id. `onProgress` hears every change of the task, as `run`'s does.
- * Work that no pool serving the queue can take waits there.
+ * Work that no pool serving the queue can take waits there. Aborting `until`
+ * gives up the waiting and leaves the task going (NOT_WAITED_FOR, as `run`).
  * @param {any} repo  the Repo the page's account is in
  * @param {Ask} request
- * @param {{ onProgress?: (view: TaskView) => void, signal?: AbortSignal }} [options]
+ * @param {{ onProgress?: (view: TaskView) => void, signal?: AbortSignal, until?: AbortSignal, queue?: string }} [options]
  * @returns {Promise<unknown>}
  */
-export async function doWork(repo, request, { onProgress, signal } = {}) {
+export async function doWork(repo, request, { onProgress, signal, until, queue } = {}) {
   if (signal?.aborted) {
     throw new Error(CANCELLED);
   }
@@ -1258,7 +1283,7 @@ export async function doWork(repo, request, { onProgress, signal } = {}) {
   if (stays && !poolIdsKeptHere()) {
     throw noPoolId();
   }
-  const own = await unlessStopped(ownQueue(repo), signal);
+  const own = queue ?? (await unlessStopped(ownQueue(repo), signal));
   let needs = request.needs ?? [];
   let near = request.near ?? browserPoolIdHere() ?? undefined;
   if (stays) {
@@ -1272,7 +1297,7 @@ export async function doWork(repo, request, { onProgress, signal } = {}) {
     near = request.near ?? pool;
   }
   joinPool();
-  return run(repo, own, { ...request, needs, near }, onProgress, signal);
+  return run(repo, own, { ...request, needs, near }, onProgress, signal, until);
 }
 
 /** The scheme of a url, as a person reads it (`http`, `file`), or `this kind of` for one that is not a url. */
@@ -1324,12 +1349,20 @@ function unlessStopped(promise, signal) {
  *
  * The account is the page's (`accountDocHandle`), read when watching starts.
  * Returns how to stop; nothing is left behind once it is called.
+ *
+ * With `queue`, the work under the key on that queue is followed, and not on
+ * the person's own: as `watch` follows it, which says nothing until it has
+ * the queue's document.
  * @param {any} repo  the Repo the page's account is in
  * @param {string} key
  * @param {(view: TaskView) => void} onChange
+ * @param {{ queue?: string }} [options]
  * @returns {() => void}
  */
-export function watchWork(repo, key, onChange) {
+export function watchWork(repo, key, onChange, { queue } = {}) {
+  if (queue) {
+    return watch(repo, queue, key, onChange);
+  }
   let stopped = false;
   const account = /** @type {any} */ (globalThis).accountDocHandle;
   /** @type {string | null} */ let storageUrl = null;
@@ -1485,11 +1518,17 @@ export function watchWork(repo, key, onChange) {
  * own, if this Repo holds its document (see `queuesHere`).
  * True if any task was stopped; false when there is none to stop: no queue
  * of theirs here, nothing under the key, or tasks that had ended already.
+ * With `queue`, the work under the key on that queue is stopped, as `cancel`
+ * stops it.
  * @param {any} repo  the Repo the page's account is in
  * @param {string} key
+ * @param {{ queue?: string }} [options]
  * @returns {Promise<boolean>}
  */
-export async function stopWork(repo, key) {
+export async function stopWork(repo, key, { queue } = {}) {
+  if (queue) {
+    return cancel(repo, queue, key).catch(() => false);
+  }
   const queues = await queuesHere(repo);
   const stopped = await Promise.all(queues.map((url) => cancel(repo, url, key).catch(() => false)));
   return stopped.some(Boolean);

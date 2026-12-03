@@ -3,7 +3,8 @@
 // The Node executor with real worker threads, each running a stand-in for
 // run-thread.mjs that does what its job's importUrl says. What is checked:
 // `exit` is said once per thread whatever ends it, `terminate` ends a thread
-// that never yields, and each thread is handed a pipe.
+// that never yields, each thread is handed a pipe, and each is told the
+// pool's registry: the latest in its settings, and every change after.
 
 import { afterAll, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -77,6 +78,7 @@ function recorder() {
     progress: (value) => said.push(`progress ${value}`),
     done: (result) => said.push(`done ${result}`),
     threw: (message) => said.push(`threw ${message}`),
+    declined: (message) => said.push(`declined ${message}`),
     exit: () => {
       exits++;
       said.push('exit');
@@ -205,5 +207,41 @@ describe('the Node executor', () => {
     worker.terminate();
     await r.gone;
     expect(ended).toEqual(['ended']);
+  });
+});
+
+describe("the Node executor's registry, with real threads", () => {
+  /** A thread that says back the registry it is handed, in its settings and after, and ends when its job says to. */
+  const saysPlugins = script(
+    'says-plugins.mjs',
+    `import { parentPort } from 'node:worker_threads';
+parentPort.on('message', (m) => {
+  if (m.type === 'settings') parentPort.postMessage({ type: 'log', message: 'settings ' + JSON.stringify(m.settings.plugins) });
+  if (m.type === 'plugins') parentPort.postMessage({ type: 'log', message: 'plugins ' + JSON.stringify(m.plugins) });
+  if (m.type === 'job' && m.job.importUrl === 'exit') process.exit(0);
+});
+`,
+  );
+  const snap = (n: number) => ({ snapshot: [{ type: 't', id: `p${n}`, importUrl: `automerge:x#${n}` }], packages: { [`automerge:x#${n}`]: `/d/${n}` } });
+
+  it('a thread started later has the latest in its settings; a live one is told each change after its settings; an ended one is told nothing', async () => {
+    const pool = executor(saysPlugins);
+    pool.plugins.set(snap(1));
+    const a = recorder();
+    const workerA = pool.start(a.events);
+    pool.plugins.set(snap(2));
+    await until(() => a.said.length >= 2);
+    expect(a.said).toEqual([`log settings ${JSON.stringify(snap(1))}`, `log plugins ${JSON.stringify(snap(2))}`]);
+
+    workerA.run(job('exit'));
+    await a.gone;
+    const b = recorder();
+    const workerB = pool.start(b.events);
+    pool.plugins.set(snap(3));
+    await until(() => b.said.length >= 2);
+    expect(b.said).toEqual([`log settings ${JSON.stringify(snap(2))}`, `log plugins ${JSON.stringify(snap(3))}`]);
+    expect(a.said).toEqual([`log settings ${JSON.stringify(snap(1))}`, `log plugins ${JSON.stringify(snap(2))}`, 'exit']);
+    workerB.terminate();
+    await b.gone;
   });
 });

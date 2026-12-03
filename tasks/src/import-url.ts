@@ -17,6 +17,21 @@
 
 import { parseAutomergeImport } from './task-client.js';
 
+/**
+ * Thrown where code cannot be loaded on this machine whatever the code is: a
+ * kind of URL it cannot import, a name only another kind of machine has. A
+ * run worker that meets one before the code is called says `declined`, not
+ * `threw`, so the task waits for a machine that can load it instead of
+ * failing. Anything else that keeps code from loading (a file that is not
+ * there, a syntax error) would do so anywhere, and is a throw.
+ */
+export class CannotLoadHere extends Error {
+  override name = 'CannotLoadHere';
+}
+
+/** Whether `error` is a CannotLoadHere, from this copy of the class or another (a thread's, a bundle's). */
+export const cannotLoadHere = (error: unknown): boolean => (error as Error | null)?.name === 'CannotLoadHere';
+
 export { inSamePackage, parseAutomergeImport } from './task-client.js';
 export type { AutomergeImport } from './task-client.js';
 

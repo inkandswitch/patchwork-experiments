@@ -25,6 +25,7 @@
 import type { DocumentId, Repo } from '@automerge/automerge-repo/slim';
 import { getRepo, importModule, pluginMirror, setUpImportMap, type PlaceSettings } from './webworker-lib';
 import { findWhenThere } from './task-client.js';
+import { cannotLoadHere } from './import-url';
 import { TASKS_LIBRARY, WORKER_PEER } from './ids';
 import type { Job, StopReason } from './pool';
 import type { TaskContext } from './job-context';
@@ -70,8 +71,10 @@ export type FromRunWorker =
   | { type: 'progress'; value: unknown }
   /** Its code returned this. */
   | { type: 'done'; result: unknown }
-  /** Its code threw or would not load. */
-  | { type: 'threw'; message: string };
+  /** Its code threw, or would not load for a reason that is the code's. */
+  | { type: 'threw'; message: string }
+  /** Its code cannot be loaded on this machine (a CannotLoadHere, see import-url.ts), and was not called. */
+  | { type: 'declined'; message: string };
 
 /** The two ends of a run worker's one channel, whatever the platform calls them. */
 export interface RunWorkerPort {
@@ -154,6 +157,8 @@ export function serve(port: RunWorkerPort) {
         say(message);
       }
     };
+    // Until its code is called, a CannotLoadHere is this machine's doing, not the code's.
+    let called = false;
     try {
       if (!repo) {
         throw new Error('its worker was handed a job before it was set up');
@@ -180,9 +185,10 @@ export function serve(port: RunWorkerPort) {
         run: job.runId,
         key: job.key,
       };
+      called = true;
       outcome = { type: 'done', result: await fn.call(ctx, job.input, ctx) };
     } catch (error) {
-      outcome = { type: 'threw', message: messageOf(error) };
+      outcome = { type: !called && cannotLoadHere(error) ? 'declined' : 'threw', message: messageOf(error) };
     }
     over = true;
     say(outcome);

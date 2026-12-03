@@ -6,6 +6,7 @@
 //                           [--data-dir ~/.patchwork-tasks] [--name <host name>]
 //                           [--code-dir <dir>] [--local automerge:<package>=<dir>]…
 //                           [--has unix,ollama]… [--max-heap-mb 4096] [--modules automerge:…]
+//                           [--contact automerge:…]
 //                           [--verbose]
 //
 // It is an automerge peer, not a service: nothing listens on a port, so it
@@ -72,7 +73,7 @@
 // exits at once.
 
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, hostname } from 'node:os';
+import { homedir, hostname, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Repo, initSubduction } from '@automerge/automerge-repo-node';
 import { NodeFSStorageAdapter } from '@automerge/automerge-repo-storage-nodefs';
@@ -80,6 +81,7 @@ import type { AutomergeUrl } from '@automerge/automerge-repo/slim';
 import { ModuleWatcher } from '@inkandswitch/patchwork-filesystem';
 import { getAllRegistries, registerPlugins, unregisterPlugins } from '@inkandswitch/patchwork-plugins';
 import { Pool, type Docs } from '../pool';
+import { mayGive, ramLabels } from '../labels';
 import { GRACE_MS } from '../task-rules.js';
 import type { Queue } from '../datatype';
 import { QUEUE_DATATYPE_ID } from '../ids';
@@ -101,6 +103,8 @@ interface Options {
   local: Record<string, string>;
   /** What this machine has, as labels; `node` always. */
   has: string[];
+  /** Whose machine this is: the url of their contact document, if said. */
+  contact: string | null;
   workers: number;
   sync: string;
   newQueue: string | null;
@@ -118,6 +122,7 @@ function parseArgs(argv: string[]): Options {
     queues: [],
     local: {},
     has: ['node'],
+    contact: null,
     workers: 1,
     sync: process.env.PATCHWORK_SYNC ?? DEFAULT_SYNC_SERVER_URL,
     newQueue: null,
@@ -157,10 +162,17 @@ function parseArgs(argv: string[]): Options {
       case '--has':
         for (const label of value().split(',')) {
           const plain = label.trim();
-          if (!plain || /\s/.test(plain)) {
+          if (!mayGive(plain)) {
+            // a label a pool gives itself (node, browser, pool:…, rules:…, ram:…) is not one to claim by hand
             throw new Error(`--has wants plain labels, separated by commas, such as --has unix,ollama ("${label}" is not one)`);
           }
           options.has.push(plain);
+        }
+        break;
+      case '--contact':
+        options.contact = value();
+        if (!options.contact.startsWith('automerge:')) {
+          throw new Error('--contact wants the automerge: url of a contact document, whose machine this is');
         }
         break;
       case '--workers':
@@ -340,7 +352,8 @@ export async function main(argv = process.argv.slice(2)) {
     id: poolId,
     name: options.name,
     slots: options.workers,
-    has: options.has,
+    has: [...options.has, ...ramLabels(totalmem() / 2 ** 30)],
+    contact: options.contact,
     executor,
     queues: queues as AutomergeUrl[],
   });
@@ -348,6 +361,19 @@ export async function main(argv = process.argv.slice(2)) {
   console.log(
     `${options.name}: pool ${poolId}, ${options.workers} slot${options.workers === 1 ? '' : 's'} on ${queues.length} queue${queues.length === 1 ? '' : 's'}`,
   );
+  // A pool on newer rules serving one of its queues: this host takes nothing from that queue while it does (RULES in task-rules.js).
+  let outdated = '';
+  setInterval(() => {
+    const now = pool.outdated.join(', ');
+    if (now !== outdated) {
+      outdated = now;
+      console.log(
+        now
+          ? `${options.name}: a newer version of tasks serves ${now}; this host takes nothing from it until it runs that version too`
+          : `${options.name}: no newer version of tasks is heard any more; taking from every queue again`,
+      );
+    }
+  }, 10_000).unref();
   for (const url of queues) {
     console.log(`  queue ${url}`);
   }

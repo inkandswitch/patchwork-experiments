@@ -28,9 +28,8 @@ import {
   BEAT_MS,
   GRACE_MS,
   Hearing,
-  HOLD_MS,
   LAPSE_MS,
-  LISTEN_MS,
+  RULES,
   LOST_TOO_OFTEN,
   allHeard,
   claimRun,
@@ -38,8 +37,6 @@ import {
   ending,
   gone,
   listTask,
-  preferred,
-  ranked,
   stopTask,
   taskError,
   taskResult,
@@ -49,6 +46,12 @@ import {
   type Task,
   type TaskState,
 } from './task-rules.js';
+import {
+  HOLD_MS,
+  LISTEN_MS,
+  preferred,
+  ranked,
+} from './task-advice.js';
 
 await initSubduction();
 
@@ -749,7 +752,7 @@ describe('the design cases', () => {
     expect(pool.busy).toBe(0);
   });
 
-  it('(i) a graceful stop: every run is aborted, ended, recorded lost; another pool takes them again', async () => {
+  it('(i) a graceful stop: every run is aborted, ended, recorded interrupted; another pool takes them again', async () => {
     const obeys = w.ask('obeys');
     const ignores = w.ask('ignores');
     const { pool, executor } = await w.started('A', { slots: 2 });
@@ -762,13 +765,13 @@ describe('the design cases', () => {
     expect(ignoring.aborts.map((it) => it.reason)).toEqual(['stopping']);
     obeying.events.done('finished anyway');
     await settle();
-    expect(statuses(obeys)).toEqual(['lost']);
+    expect(statuses(obeys)).toEqual(['interrupted']);
     expect(obeying.terminations).toHaveLength(1);
     expect(stopped).toBe(false);
 
     await w.clock.advance(GRACE_MS);
     await stopping;
-    expect(statuses(ignores)).toEqual(['lost']);
+    expect(statuses(ignores)).toEqual(['interrupted']);
     expect(ignoring.terminations).toHaveLength(1);
 
     // the pool takes nothing more, and another pool takes both
@@ -777,8 +780,8 @@ describe('the design cases', () => {
     await settle();
     expect(executor.workers).toHaveLength(2);
     expect(other.executor.workers).toHaveLength(3);
-    expect(statuses(obeys)).toEqual(['lost', 'open']);
-    expect(statuses(ignores)).toEqual(['lost', 'open']);
+    expect(statuses(obeys)).toEqual(['interrupted', 'open']);
+    expect(statuses(ignores)).toEqual(['interrupted', 'open']);
   });
 
   it('(j) code that will not load fails once, visibly', async () => {
@@ -956,7 +959,7 @@ describe('the pool', () => {
           await w.clock.advance(GRACE_MS);
           expect(worker.terminations, reason).toEqual([at + GRACE_MS]);
         }
-        expect(runsOf(task)[0].status).toBe(reason === 'stopping' ? 'lost' : reason);
+        expect(runsOf(task)[0].status).toBe(reason === 'stopping' ? 'interrupted' : reason);
       }
     }
   });
@@ -1196,6 +1199,105 @@ describe('the pool', () => {
     expect(runsOf(task).map((run) => run.start)).toEqual([startedAt + LISTEN_MS]);
   });
 
+  it('told not to take: says it has no slots, takes nothing listed, and lets the run it has go on; told to take again, says its slots and takes what waits', async () => {
+    const first = w.ask('first');
+    const { pool, executor } = await w.started('A', { slots: 2 });
+    await settle();
+    expect(statuses(first)).toEqual(['open']);
+    const serving = () => w.net.sent.filter((it) => it.message.type === 'serving').at(-1)!.message;
+    expect(serving()).toMatchObject({ slots: 2, busy: 1 });
+
+    pool.taking(false);
+    expect(serving()).toMatchObject({ slots: 0, busy: 1 });
+    const second = w.ask('second');
+    await settle();
+    await w.clock.advance(LAPSE_MS);
+    expect(statuses(second)).toEqual([]);
+    // the run it has goes on, and ends as it would have
+    expect(executor.of(lastRun(first).id).aborts).toEqual([]);
+    executor.of(lastRun(first).id).events.done('finished');
+    await settle();
+    expect(statuses(first)).toEqual(['succeeded']);
+    expect(statuses(second)).toEqual([]);
+    expect(serving()).toMatchObject({ slots: 0, busy: 0 });
+
+    pool.taking(true);
+    expect(serving()).toMatchObject({ slots: 2 });
+    await w.clock.advance(HOLD_MS);
+    expect(statuses(second)).toEqual(['open']);
+    expect(serving()).toMatchObject({ slots: 2, busy: 1 });
+    // said again and again, nothing changes
+    const sent = w.net.sent.length;
+    pool.taking(true);
+    expect(w.net.sent.length).toBe(sent);
+  });
+
+  it('given a label later: says what it has anew, and takes what needed it; with the label taken away, takes no more of such work, and the run it has goes on', async () => {
+    const { pool, executor } = await w.started('A', { slots: 2, has: ['browser'] });
+    const serving = () => w.net.sent.filter((it) => it.message.type === 'serving' && it.message.pool === 'A').at(-1)!.message;
+    const first = w.repo.create<Task>({ importUrl: CODE, input: null, key: 'first', needs: ['gpu'], runs: [] });
+    w.queue.change((doc) => listTask(doc, 'first', { taskUrl: first.url, askedAt: w.clock.now(), needs: ['gpu'] }));
+    await settle();
+    await w.clock.advance(LAPSE_MS);
+    expect(statuses(first)).toEqual([]);
+
+    pool.label(['browser', 'gpu']);
+    expect(serving().has).toEqual(['browser', 'gpu', 'pool:A']);
+    await w.clock.advance(HOLD_MS);
+    expect(statuses(first)).toEqual(['open']);
+
+    pool.label(['browser']);
+    expect(serving().has).toEqual(['browser', 'pool:A']);
+    const second = w.repo.create<Task>({ importUrl: CODE, input: null, key: 'second', needs: ['gpu'], runs: [] });
+    w.queue.change((doc) => listTask(doc, 'second', { taskUrl: second.url, askedAt: w.clock.now(), needs: ['gpu'] }));
+    await settle();
+    await w.clock.advance(LAPSE_MS);
+    expect(statuses(second)).toEqual([]);
+    expect(executor.of(lastRun(first).id).aborts).toEqual([]);
+  });
+
+  it('says whose machine it is with what it says of itself, when told; and nothing of it when not', async () => {
+    await w.started('A', { contact: 'automerge:someone' });
+    await w.started('B');
+    const said = (id: string) => w.net.sent.filter((it) => it.message.type === 'serving' && it.message.pool === id).at(-1)!.message;
+    expect(said('A').contact).toBe('automerge:someone');
+    expect('contact' in said('B')).toBe(false);
+  });
+
+  it('hearing a pool on newer rules serve its queue: says at once that it has no slots there, takes nothing, and says it is outdated; a lapse after that pool is last heard, it takes again', async () => {
+    const { pool } = await w.started('A', { slots: 2 });
+    const serving = () => w.net.sent.filter((it) => it.message.type === 'serving' && it.message.pool === 'A').at(-1)!.message;
+    expect(serving()).toMatchObject({ slots: 2, rules: RULES });
+    expect(pool.outdated).toEqual([]);
+
+    const newer = () => w.net.ears().send(w.queue as any, { type: 'serving', pool: 'N', name: 'newer', slots: 4, busy: 0, has: [], rules: RULES + 1, from: 'elsewhere', seq: w.net.sent.length } as any);
+    newer();
+    expect(serving()).toMatchObject({ slots: 0 });
+    expect(pool.outdated).toEqual([w.queue.url]);
+    const task = w.ask('k');
+    await settle();
+    await w.clock.advance(LAPSE_MS / 2);
+    expect(statuses(task)).toEqual([]);
+    // heard again, it goes on standing aside
+    newer();
+    await w.clock.advance(LAPSE_MS - 1);
+    expect(statuses(task)).toEqual([]);
+    expect(pool.outdated).toEqual([w.queue.url]);
+    // not heard for a lapse (that pool left, and never took the task): this one takes it
+    await w.clock.advance(BEAT_MS + HOLD_MS * 2);
+    expect(pool.outdated).toEqual([]);
+    expect(statuses(task)).toEqual(['open']);
+    expect(serving()).toMatchObject({ slots: 2 });
+  });
+
+  it('a pool on the same rules, or on older ones, or one that says none, is no reason to stand aside', async () => {
+    const { pool } = await w.started('A');
+    for (const rules of [RULES, RULES - 1, undefined]) {
+      w.net.ears().send(w.queue as any, { type: 'serving', pool: `P${rules}`, name: 'other', slots: 0, busy: 0, has: [], rules, from: 'elsewhere', seq: w.net.sent.length } as any);
+    }
+    expect(pool.outdated).toEqual([]);
+  });
+
   it('says it serves, on every queue it serves, the moment how many of its slots are busy changes; stopping, it says once that it has no slots, and nothing after', async () => {
     const other = w.repo.create<Queue>({ title: 'other', jobs: {} });
     const { pool, executor } = await w.started('A', { slots: 2, queues: [w.queue.url, other.url] });
@@ -1219,7 +1321,7 @@ describe('the pool', () => {
     const stopping = pool.stop();
     await w.clock.advance(GRACE_MS);
     await stopping;
-    expect(statuses(second)).toEqual(['lost']);
+    expect(statuses(second)).toEqual(['interrupted']);
     // said before its run is stopped, and not again when the run is over
     const last = w.net.sent.slice(sent).filter((it) => it.message.type === 'serving');
     expect(last.map((it) => [it.url, it.message.slots, it.message.busy])).toEqual([
@@ -1228,7 +1330,7 @@ describe('the pool', () => {
     ]);
   });
 
-  it('stopping, records a run as gone says: cancelled if the task is stopped meanwhile, yielded if another run ended it, else lost; whether its code returns or is killed', async () => {
+  it('stopping, records a run as interrupted says: cancelled if the task is stopped meanwhile, yielded if another run ended it, else interrupted; whether its code returns or is killed', async () => {
     const meanwhile: [string, (task: Handle<Task>) => void][] = [
       ['nothing', () => {}],
       ['flagged', (task) => stop(task)],
@@ -1241,7 +1343,7 @@ describe('the pool', () => {
           }),
       ],
     ];
-    const want: Record<string, string> = { nothing: 'lost', flagged: 'cancelled', yielded: 'yielded' };
+    const want: Record<string, string> = { nothing: 'interrupted', flagged: 'cancelled', yielded: 'yielded' };
     for (const [what, change] of meanwhile) {
       for (const returns of [false, true]) {
         w = world();
@@ -1441,7 +1543,7 @@ describe('the pool', () => {
     expect(taskResult(task.doc())).toBe('done after all');
   });
 
-  it('a third loss recorded before a later run ends the task: the later run yields', async () => {
+  it('a third loss recorded while a later run has the task does not end it: the later run carries on, and its ending is the task\'s', async () => {
     const lost = (id: string, start: number): Run => ({ id, pool: 'X', start, end: start, status: 'lost', result: null, logs: [] });
     const task = w.ask('k', { runs: [lost('l1', 0), lost('l2', 1), { id: 'x', pool: 'X', start: 2 }] });
     const { executor } = w.pool('A');
@@ -1449,14 +1551,66 @@ describe('the pool', () => {
     await w.clock.advance(LAPSE_MS);
     const mine = lastRun(task);
     expect(mine.pool).toBe('A');
-    // X's pool comes back and records its run as gone says
+    // X's pool comes back and records its run as gone says: lost, since A's run is open after it
     task.change((doc) => endRun(doc, 'x', { status: gone(doc, 'x', 'this'), end: w.clock.now() }));
     await settle();
-    expect(executor.of(mine.id).aborts.map((it) => it.reason)).toEqual(['yielded']);
     await w.clock.advance(GRACE_MS);
-    expect(statuses(task)).toEqual(['lost', 'lost', 'failed', 'yielded']);
-    expect(ending(task.doc(), allHeard)).toBe('failed');
+    expect(executor.of(mine.id).aborts).toEqual([]);
+    expect(statuses(task)).toEqual(['lost', 'lost', 'lost', 'open']);
+    expect(ending(task.doc(), allHeard)).toBeNull();
+    executor.of(mine.id).events.done('done after all');
+    await settle();
+    expect(statuses(task)).toEqual(['lost', 'lost', 'lost', 'succeeded']);
     expect(listed(w.queue, 'k')).toBeUndefined();
+  });
+
+  it('a pool told its predecessor was ended on purpose records the runs it left as interrupted, which count toward no limit', async () => {
+    const lost = (id: string, start: number): Run => ({ id, pool: 'A', start, end: start, status: 'lost', result: null, logs: [] });
+    // two losses already, and a run the last pool of this id left open: a crash would make this the third
+    const task = w.ask('k', { runs: [lost('l1', 0), lost('l2', 1), { id: 'left', pool: 'A', start: 2 }] });
+    const { executor } = w.pool('A', { leftOnPurpose: true });
+    await settle();
+    await w.clock.advance(LISTEN_MS);
+    expect(statuses(task)).toEqual(['lost', 'lost', 'interrupted', 'open']);
+    expect(lastRun(task).pool).toBe('A');
+    executor.of(lastRun(task).id).events.done('ran again');
+    await settle();
+    expect(ending(task.doc(), allHeard)).toBe('succeeded');
+  });
+
+  it('a pool not told so records the same run as its third loss: failed', async () => {
+    const lost = (id: string, start: number): Run => ({ id, pool: 'A', start, end: start, status: 'lost', result: null, logs: [] });
+    const task = w.ask('k', { runs: [lost('l1', 0), lost('l2', 1), { id: 'left', pool: 'A', start: 2 }] });
+    w.pool('A');
+    await settle();
+    expect(statuses(task)).toEqual(['lost', 'lost', 'failed']);
+    expect(ending(task.doc(), allHeard)).toBe('failed');
+  });
+
+  it("a worker that says it cannot load the code here: the run is declined, its worker kept, the task not taken again by this pool, and taken by another", async () => {
+    const task = w.ask('k');
+    const a = await w.started('A');
+    await settle();
+    const first = lastRun(task);
+    expect(first.pool).toBe('A');
+    a.executor.of(first.id).events.declined('a worker in a process imports code kept in automerge, or a data: URL');
+    await settle();
+    expect(statuses(task)).toEqual(['declined']);
+    expect(runsOf(task)[0].logs?.at(-1)?.message).toMatch(/imports code kept in automerge/);
+    expect(a.executor.of(first.id).terminations).toEqual([]);
+    expect(ending(task.doc(), allHeard)).toBeNull();
+    expect(listed(w.queue, 'k')).toBeDefined();
+    // A does not take it again, however long it waits
+    await w.clock.advance(LAPSE_MS * 3);
+    expect(statuses(task)).toEqual(['declined']);
+    // another pool does
+    const b = await w.started('B');
+    await w.clock.advance(LAPSE_MS);
+    expect(statuses(task)).toEqual(['declined', 'open']);
+    expect(lastRun(task).pool).toBe('B');
+    b.executor.of(lastRun(task).id).events.done('loaded there');
+    await settle();
+    expect(ending(task.doc(), allHeard)).toBe('succeeded');
   });
 
   it("tells its orphans apart per task: a copy T' carrying its live run r on T has r completed as gone says, and may be taken; r on T carries on", async () => {
@@ -1837,7 +1991,7 @@ describe('settling, as a checker attacks it', () => {
     await w.clock.advance(BEAT_MS / 2);
     void pool.stop();
     await w.clock.advance(GRACE_MS);
-    expect(statuses(task)).toEqual(['lost']);
+    expect(statuses(task)).toEqual(['interrupted']);
     expect(before.settles).toEqual([]);
     const next = w.pool('B');
     await settle();
@@ -2197,7 +2351,34 @@ describe('the preferred pool', () => {
     expect(p.executor.workers.flatMap((worker) => worker.jobs)).toHaveLength(1);
   });
 
-  it('a pool that has listened to its queue for less than LISTEN_MS takes nothing there, even alone: what it saw then it takes at LISTEN_MS; from then on, alone, it takes everything at once', async () => {
+  it("a full pool's turn passes on: a pool that frees a slot during the turn of one that has said it is full for a HOLD_MS takes the task at once, and does not wait for its own", async () => {
+    const contested = made('contested');
+    const [P, O] = byPreference(contested);
+    const [p] = await w.startedAll([P], [O]);
+    const own = (pool: string) => made(`own ${pool}`, { needs: [`pool:${pool}`] });
+    list([own(P), own(O)]);
+    await settle();
+    list(contested);
+    await settle();
+    const listedAt = w.clock.now();
+    // O's turn, and O is full: P frees a slot and takes it then
+    await w.clock.advance(HOLD_MS + HOLD_MS / 5);
+    p.executor.workers.at(-1)!.events.done('done');
+    await settle();
+    expect(poolsOf(contested)).toEqual([P]);
+    expect(startsOf(contested)).toEqual([listedAt + HOLD_MS + HOLD_MS / 5]);
+  });
+
+  it('a backlog seen by pools that all started at once is not taken by every one of them: each task is taken once, in turns', async () => {
+    const tasks = Array.from({ length: 6 }, (_, i) => made(`backlog ${i}`));
+    list(tasks);
+    await w.startedAll(['pool-1', { slots: 3 }], ['pool-2', { slots: 3 }]);
+    await w.clock.advance(4 * HOLD_MS);
+    expect(tasks.map((task) => runsOf(task).length)).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(tasks.flatMap(statuses)).toEqual(Array(6).fill('open'));
+  });
+
+  it('a pool that has listened to its queue for less than LISTEN_MS takes nothing there, even alone, and ranks nothing: all it saw then it takes at LISTEN_MS; from then on, alone, it takes everything at once', async () => {
     const { executor } = w.pool('A', { slots: 3 });
     await settle();
     const startedAt = w.clock.now();
@@ -2209,16 +2390,12 @@ describe('the preferred pool', () => {
     await settle();
     expect([runsOf(first), runsOf(edge)]).toEqual([[], []]);
     await w.clock.advance(1);
+    // both were seen while A was still listening, and are ranked only now that it is done: alone, it takes them at once
     expect(startsOf(first)).toEqual([startedAt + LISTEN_MS]);
-    expect(runsOf(edge)).toEqual([]);
+    expect(startsOf(edge)).toEqual([startedAt + LISTEN_MS]);
     const ready = w.ask('ready');
     await settle();
     expect(startsOf(ready)).toEqual([startedAt + LISTEN_MS]);
-    // edge was seen while A was still listening, which ranks it nowhere: a HOLD_MS after that sight
-    await w.clock.advance(HOLD_MS - 2);
-    expect(runsOf(edge)).toEqual([]);
-    await w.clock.advance(1);
-    expect(startsOf(edge)).toEqual([startedAt + LISTEN_MS - 1 + HOLD_MS]);
     expect(executor.workers).toHaveLength(3);
   });
 
@@ -2239,7 +2416,7 @@ describe('the preferred pool', () => {
     expect(p.executor.workers).toHaveLength(1);
   });
 
-  it('a pool that stops says it has no slots and is not waited for: the run it had, recorded lost, and work listed near it afterwards are taken by the other at once, whatever its slots', async () => {
+  it('a pool that stops says it has no slots and is not waited for: the run it had, recorded interrupted, and work listed near it afterwards are taken by the other at once, whatever its slots', async () => {
     for (const slots of [1, 2]) {
       w = world();
       const [p, o] = await w.startedAll(['P', { slots }], ['O', { slots: 2 }]);
@@ -2256,7 +2433,7 @@ describe('the preferred pool', () => {
       p.executor.of(lastRun(had).id).events.done('finished anyway');
       await stopping;
       const lostAt = w.clock.now();
-      expect(statuses(had), `${slots} slots`).toEqual(['lost', 'open']);
+      expect(statuses(had), `${slots} slots`).toEqual(['interrupted', 'open']);
       expect(lastRun(had)).toMatchObject({ pool: 'O', start: lostAt });
 
       const after = made('after');
@@ -2285,12 +2462,12 @@ describe('the preferred pool', () => {
     await settle();
     p.executor.of(lastRun(task).id).events.done('finished anyway');
     await stopping;
-    expect(statuses(task)).toEqual(['lost', 'open']);
+    expect(statuses(task)).toEqual(['interrupted', 'open']);
     expect(lastRun(task)).toMatchObject({ pool: 'O', start: listedAt + HOLD_MS / 2 });
     expect(o.executor.workers).toHaveLength(1);
   });
 
-  it('a pool gone without a word is waited for HOLD_MS for each task it is preferred for, until its last word lapses; after that, not at all', async () => {
+  it('a pool gone without a word is waited for HOLD_MS for each task it is preferred for, until its last word lapses; from then its turn passes on, for what was ranked just before too', async () => {
     const [p, o] = await w.startedAll(['P'], ['O', { slots: 3 }]);
     // both beat at the next beat; P is heard then for the last time
     await w.clock.advance(BEAT_MS - LISTEN_MS + BEAT_MS);
@@ -2314,8 +2491,8 @@ describe('the preferred pool', () => {
     list(lapsed, 'P');
     await settle();
     expect(startsOf(lapsed)).toEqual([lastWord + LAPSE_MS]);
-    await w.clock.advance(HOLD_MS - 1);
-    expect(startsOf(edge)).toEqual([lastWord + LAPSE_MS - 1 + HOLD_MS]);
+    // and the one ranked a moment before: nobody is held back for a pool no longer heard
+    expect(startsOf(edge)).toEqual([lastWord + LAPSE_MS]);
     expect(o.executor.workers).toHaveLength(3);
     expect(p.executor.workers).toHaveLength(0);
   });
@@ -2715,10 +2892,11 @@ describe('the pool, when something it uses throws', () => {
     await w.clock.advance(GRACE_MS);
     expect(stopped).toBe(2);
     expect(w.clock.pending).toBe(0);
-    expect(statuses(talking)).toEqual(['lost']);
+    expect(statuses(talking)).toEqual(['interrupted']);
     expect(statuses(cancelling)).toEqual(['cancelled', 'cancelled']);
-    expect(statuses(ignoring)).toEqual(['lost']);
-    expect(statuses(saving)).toEqual(['lost']);
+    expect(statuses(ignoring)).toEqual(['interrupted']);
+    // its start was still being saved when the pool stopped: never begun, and interrupted like the rest
+    expect(statuses(saving)).toEqual(['interrupted']);
     const sent = w.net.sent.length;
     await w.clock.advance(BEAT_MS * 5);
     expect(w.net.sent.length).toBe(sent);

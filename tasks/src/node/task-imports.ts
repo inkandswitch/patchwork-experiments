@@ -87,11 +87,19 @@ let resolvingShared = false;
 const isBare = (specifier: string) =>
   !/^(\.{0,2}\/|#)/.test(specifier) && !/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(specifier);
 
-/** The error a task's code gets for a bare name it cannot import here. */
+/**
+ * The error a task's code gets for a bare name it cannot import here. A
+ * browser's import map may have the name, so it is a CannotLoadHere
+ * (../import-url.ts), which is told by its name: this file imports nothing
+ * of the package's, since a run thread loads it before anything else.
+ */
 export const unshared = (specifier: string) =>
-  new Error(
-    `a task's code on a Node host imports by bare name only ${SHARED.join(', ')} (this host's own copies) ` +
-      `and Node's built-in modules, so it cannot import "${specifier}"`,
+  Object.assign(
+    new Error(
+      `a task's code on a Node host imports by bare name only ${SHARED.join(', ')} (this host's own copies) ` +
+        `and Node's built-in modules, so it cannot import "${specifier}"`,
+    ),
+    { name: 'CannotLoadHere' },
   );
 
 /**

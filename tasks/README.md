@@ -21,6 +21,14 @@ on the task's channel, where a pool says every two seconds that each of its runs
 The promise: **at least once** (a pool that falls silent for ten seconds has its task taken
 again), **a throw is final** (the task fails, once, and is not run again for it), and **a stop is
 hard** (five seconds after code is told to stop, its worker is ended whatever it is doing).
+A run that ends because its pool did (the pool was stopped, its tab closed, reloaded or frozen)
+is recorded `interrupted`: the task is taken again, from its beginning, and that counts against
+nothing. A run a pool lost without meaning to (its worker died, the tab crashed) is `lost`, and
+a task's third loss fails it, unless a later run already has the task. Code that the pool which
+took a task cannot load at all (a kind of url that machine cannot import, a name only a browser's
+import map has) is `declined` there and waits for a pool that can load it; say what a task needs
+(`needs`) so that it is not tried there in the first place. Code that fails to load for any other
+reason (a file that is not there, a syntax error) fails the task as a throw does.
 One more about documents: **what a task is handed can be found** (its `ctx.repo.find` waits
 for a document that has not arrived yet, for about half a minute, instead of rejecting at once).
 What a task writes is in its worker's Repo before its run's ending is said, and reaches the
@@ -32,25 +40,23 @@ the worker keeps nothing (PLANS, "Left to the Repo").
 
 **Mostly once**: asked of a queue that several of a person's devices serve, a task runs on one of
 them, once, unless the device running it dies part way, or two devices cannot hear each other at
-the moment it is listed, and then it runs again, as at least once promises. Each pool serving a
-queue says, every two seconds and whenever it changes, how many slots it has and how many are busy,
-and every pool ranks the pools for a task from those words alone, its own last word included: those
-with a free slot, first the one the task's asker is next to, then in the order a hash of the task's
-url and each pool's id gives. Each ranks once, when it first sees the task. Each ranked pool has a
-turn of a second and a half, the first from that moment, the second from a second and a half later,
-and so on, in which it takes the task as soon as it has a free slot; one whose slots stay full
-through its turn waits until every ranked pool has had one. So work beyond the first pool's slots
-starts that much later. A pool that has served a queue for less than two and a half seconds says it
-has no slots there and takes nothing, and one that stops says the same as its last word; neither is
-ranked, and a task held back for a pool that says so is ranked anew at once. A pool that has
-listened and hears no other with slots never waits. Two crossings can still start a task twice: a
-pool's word about its slots (that they have filled, that one has freed, or that it has done
-listening), on its way to another pool as that one ranks a task, so that the two rank differently
-(a word that a slot has freed or that listening is done can have both take the task at once); and
-a run one pool has taken, on its way to another that may take the task by then (its turn has begun,
-or every turn is over). The later of the two runs then gives way to the earlier, which goes on. A
-task never fails for want of a device: one that needs what no pool serving its queue has waits, and
-the queue browser says what it waits for.
+the moment it is listed, and then it runs again, as at least once promises. How pools keep from
+taking the same task is advice, not a rule (`src/task-advice.js`). Each pool serving a queue says,
+every two seconds and whenever it changes, how many slots it has and how many are busy. A pool
+ranks the pools that are taking, once, when it first sees a task: those with a free slot first,
+then the full ones, the one the task's asker is next to before the rest, then in the order a hash
+of the task's url and each pool's id gives, so each task has an order of its own. The pools then
+take turns at the task, a second and a half each, round and round: the pool whose turn it is takes
+it if it has a free slot. The turn of a pool that has said it is full for a second and a half, or
+that is no longer heard, passes to the next. So one pool at a time may take a given task, and in a
+burst every pool is in turn for its share of them. A pool that has served a queue for less than
+two and a half seconds says it has no slots there, ranks nothing and takes nothing, and one that
+stops says the same as its last word; when the pools taking change, what is not yet taken is
+ranked anew. A task can still be started twice where a word about slots, or a run just taken, is
+on its way as another pool decides: the later of the two runs then gives way to the earlier, which
+goes on. Measured by simulation with the real pool (`probes/burst-sim.ts`). A task never fails for
+want of a device: one that needs what no pool serving its queue has waits, and the queue browser
+says what it waits for.
 
 ## Asking for work
 
@@ -213,7 +219,8 @@ with those of the run that replaced it. No tool in this tree does this yet;
 ## Having work done from a page
 
 A tool in a page needs three functions of the client (`tasks`, from the registry), each handed the
-site's Repo, and never names a queue:
+site's Repo. They ask the person's own queue; given `{ queue }` as an option, each asks that queue
+in its place (see Sharing work, below):
 
 - `doWork(repo, { importUrl, input, key, needs }, { onProgress, signal })` has the work done by
   asking the person's own queue: `ownQueue` gives it, making it if they have none, and the page
@@ -262,8 +269,10 @@ stop.abort();
 await tasks.stopWork(repo, key);
 ```
 
-So the work goes on when the page closes, is done once however many pages ask under one key, a
-stop ends it for good, and every page of theirs, in any tab or on any machine, sees it
+So the work goes on when the asking page closes, as long as another tab of this browser, or
+another machine serving the queue, is there to do it (closing the tab that runs the pool
+interrupts its runs, and whichever pool comes next starts them again), is done once however many
+pages ask under one key, a stop ends it for good, and every page of theirs, in any tab or on any machine, sees it
 (`watchWork`) and can stop it (`stopWork`). A tab that does not hold its browser's pool asks
 through its own site Repo all the same: what it writes reaches the tab that holds the pool
 through the database and heads channel the site's Repos share, and the pool's writes come back
@@ -293,6 +302,83 @@ needed). Its root is the list: each served queue is a key of its own, the queue'
 changes made at once on devices that have not synced all keep: two joins both stand. `servedOf`,
 `ownQueueOf`, `setServed` and `ownQueue` in `src/task-client.js` are the only code that knows this.
 To serve a queue, open it in the Task Queue Browser and press Join queue; there you can also Leave.
+A tool does the same with `joinQueue(repo, queueUrl)` and `leaveQueue(repo, queueUrl)`.
+
+**Sharing work.** Whoever serves a queue runs the code its tasks name, so serving someone else's
+queue is a person's choice, and there are two ways to make it. To join it is to serve it from
+every browser of theirs, from then on: it is written in their account. To lend to it is to serve
+it from this browser for as long as a page there says so: `lend(queueUrl)` returns how to stop,
+and stops by itself when its page goes. The page holds a shared Web Lock named for the queue,
+which the tab that runs the pool reads (and looks for again every lapse, since a closed tab says
+nothing), so it works from any tab, writes nothing to any document, and leaves the person's
+other browsers alone. This is for work that the people who have one document open want done
+together: the document keeps a queue's url, each page asks that queue
+(`doWork(repo, request, { queue })`, with `watchWork` and `stopWork` given the same option) and
+lends while it is shown, once its person has said yes. Whichever pool has a free slot takes the
+next piece, so nothing is divided among people ahead of time, and a key that is the same for
+everyone makes a piece asked by five pages run once.
+
+`doWork` and `run` also take `until`, a signal that stops the waiting and nothing else: the task
+goes on, and can be followed again under its key.
+
+**Being a good guest.** A browser that serves a queue is lending someone's computer, and whoever
+is sitting at it comes first. Each browser has a mode, chosen in the queue browser and kept in
+that browser alone (localStorage; a computer's manners are its own, not the account's): *never*
+takes none, for a machine that should sit out; *always* takes tasks whenever there are any, and
+is what a browser does until told otherwise; *when I'm not
+busy* pauses for 30 seconds after any typing, clicking or scrolling in a Patchwork tab and, in
+Chrome and Edge, while the CPU is under serious load (read only while a Patchwork tab has focus);
+*only when I'm away* waits until the browser says the person has left the computer alone for a
+minute or locked the screen (Idle Detection: Chrome and Edge, with the person's permission). Every
+tab that takes part in the pool says what it sees (`src/browser/host-activity.ts`), and the
+pool's worker decides once a second (`src/browser/availability-watch.ts`, by
+`src/availability.ts`). A pool that is paused says it has no slots, as one still listening does,
+so no other pool holds back for it and work goes to machines that are taking; the runs it has go
+on to their end. It cannot tell that its person is busy in another app: only the last mode covers
+that. A Node host has no modes.
+
+**What a machine has.** A task's `needs` are labels, and a pool takes it only if it has every
+one. Each of a person's machines is a pool of its own, so this is also how work is kept to the
+right one of their own machines. A pool has, by itself: `browser` or `node`; `pool:<its id>`, for
+work that must run on that machine in particular; its memory, as `ram:<gigabytes>` for every size
+up to its own (so `needs: ['ram:16']` runs on a machine with 32; a browser says a rounded amount
+with a ceiling, 16 in Chrome, and nothing in Safari or Firefox; a Node host says what the system
+has); and, above the first, the number of its rules (below). The rest its person gives it, for
+what only they know (that it is near a database, has a GPU, has a program installed): a Node
+host with `--has`, a browser in the queue browser under "This browser has", kept in that browser
+alone. The labels a pool gives itself cannot be given by hand, so no machine claims to be
+another. Labels are what a machine says of itself: they send work to the right place, and they
+protect nothing. Data a machine must not see has to be kept from it by what gives out documents.
+A browser that should take no tasks at all, whatever the account's other browsers serve, is set
+to *never* (see Being a good guest).
+
+**Whose machine.** A pool says whose it is with everything else it says of itself: the url of
+that person's contact document, which a browser's pool reads from the account open in the page
+and a Node host is told with `--contact`. The queue browser shows it beside each pool serving a
+queue, and `served()` gives it as `contact`. It is for people; no rule reads it.
+
+**Builds that differ.** People load new builds at different times, so tabs of one browser, and
+machines serving one queue, run different builds as a matter of course. Most builds change nothing
+another could misread, and work together with nothing said.
+
+- *In one browser* the tab that holds the pool's lock runs the build it loaded. A tab that wants
+  the pool says so with a shared Web Lock named for its build, and a tab stands aside while a tab
+  of a newer build wants the pool: a pool it runs finishes its runs, takes nothing new and lets
+  the lock go. When no newer tab wants the pool any more (it was closed, it serves nothing, its
+  pool will not start) the older one takes the pool again. Nothing has to be reloaded for the
+  browser to have a pool; a reloaded tab has the newer build.
+- *Between machines* there is one number, `RULES` in `src/task-rules.js`, raised only by a build
+  that changes what is written, or what a record means, in a way a build without the change would
+  get wrong. A task asked under rules above the first needs a pool that has them, by `needs`
+  (`rules:2`; a pool has every number up to its own), so a pool on older rules leaves it and it
+  waits, and the queue browser says it was asked with a newer version than any pool serving has.
+  And each pool says its number as it says it serves: a pool that hears one on newer rules
+  serving a queue takes nothing from that queue while it does, says no slots there, and tells its
+  person (the badge reads "needs a newer version"; a Node host logs it). The pool on the newer
+  rules carries on. The number is 1 today.
+
+What a task's own code needs of a machine (a version of a library, a program) is said the same
+way, as a label the task needs and the machine was said to have.
 
 **One's own queue.** A person always has one: whatever first needs it makes it (a page asking for
 work, the background component as it mounts, the badge as it mounts), and nobody presses
@@ -329,14 +415,21 @@ the queue's document, what is heard on the queue's channel), and never starting 
   (name, slots, busy, what each has; this browser's marked), a line saying what this browser's
   pool is doing in this page and why, whether this person's browsers serve the queue, whether it
   is their own ("your queue": made for them, served by their browsers), and each
-  listed task: its state (waiting, with what it needs when no pool heard has it; stalled, with
+  listed task (and when this browser takes tasks, with what its pool has decided just now and
+  why): its state (waiting, with what it needs when no pool heard has it; stalled, with
   since when this view has seen it so), its records (which pool took it, when, how it went; a
   stop as a stop), its log, its input (with `keys` hidden), and a Stop while it has not ended.
   Opened, a task also says where its code is (which file of which package, or that it is written
   into the task as a `data:` URL), links to the file when a browser can open it, and has Show
   code, which loads the source (a `data:` URL decoded where it stands, anything else with
   `fetch`, which the site's service worker answers for a package's files) and shows up to about
-  200 KB of it. Nothing is loaded until a person asks, and once per opening.
+  200 KB of it. Nothing is loaded until a person asks, and once per opening. Under what is
+  listed, **Recent** shows the last 20 tasks the queue stopped listing, latest first, each as
+  it stands in its own document: how it ended, its result or what went wrong, its records and
+  its log. A queue keeps no list of what has ended; these are read from the history of the
+  queue's document (`src/queue-history.js`), which has every entry that was ever deleted or
+  written over. Reading them costs about 10 ms on a history of 10,000 changes, so it is done at
+  most twice a second while the queue changes.
 
 **On a machine.** `pnpm build:node`, then `node dist-node/host.mjs` with:
 
@@ -358,6 +451,8 @@ the queue's document, what is heard on the queue's channel), and never starting 
 - `--name <name>` what views call this pool (the machine's hostname).
 - `--modules automerge:…` a module-settings document: the packages installed on this host, whose
   plugins its registry has (see Writing a task).
+- `--contact automerge:…` whose machine this is: the url of their contact document, shown with
+  the pool wherever pools are listed.
 - `--has unix,ollama` what this machine has, as plain labels: a task that needs a label runs only
   on a pool that has it. Repeat it, or separate labels with commas. A host always has `node` and
   `pool:<its id>`, and prints what it has as it starts.
@@ -365,8 +460,8 @@ the queue's document, what is heard on the queue's channel), and never starting 
 - `--verbose` say more.
 
 A host needs at least one `--queue` or `--new-queue`. SIGINT or SIGTERM stops it: its runs are
-told `stopping`, their threads ended at most five seconds later, and each run recorded lost, to be
-taken again. What a run that has ended wrote reaches the sync server as the host's Repo syncs it.
+told `stopping`, their threads ended at most five seconds later, and each run recorded
+`interrupted`, to be taken again. What a run that has ended wrote reaches the sync server as the host's Repo syncs it.
 
 **On Cloudflare** (`src/cloudflare/`, a spike). `pnpm build:cloudflare`, then `wrangler dev` or
 `wrangler deploy` in `cloudflare/` (Dynamic Workers need the Workers Paid plan; set `POOL_KEY`
@@ -492,6 +587,12 @@ const tasks = await import(pathToFileURL(join(dirname(process.env.TASKS_HOST), '
 
 ## The rules, and what is not here
 
+Read in this order. `src/task-rules.js` is what the system means: its header is the contract, and
+its functions the only place the rules are written down. `src/task-advice.js` is how pools that
+may take the same task try not to (ranking and turns): no rule, and nothing in a document reads
+differently with or without it. `src/messages.js` is how machines hear of each other between
+documents. Everything else applies these.
+
 The header of `src/task-rules.js` is the contract: what is written, what is read, when a pool
 takes, stops or gives way, and what ends a task. Its functions are the only place those rules are
 written down. What is deliberately not here yet (confining code, a worker per run, queues one
@@ -510,7 +611,7 @@ processes and say what they saw, one line per check or measurement:
   hold (and how long the first task, asked as the host started, waited); 2,
   logs and progress heard while running and kept; 3, a throw fails once; 4, a spin cancelled,
   its thread ended within the grace; 5, a child process gone on cancel; 6, SIGTERM records the
-  run lost and exits in time, a restart runs it again, and a guarded task fails rather than run
+  run interrupted and exits in time, a restart runs it again, and a guarded task fails rather than run
   twice; 7, kill -9 and a restart take it again; 8, two hosts fail over; 9, two hosts share four
   tasks listed at once, one run each and none yielded; 10, `served()` lists a host, and drops it
   within a second of its stopping, on its last word that it has no slots; 11, a second host on one data directory refuses; 13, 1 MB written by a task is found by the asker within 30 s; 16, a task whose document reaches the
@@ -535,16 +636,17 @@ processes and say what they saw, one line per check or measurement:
   document travels between a task on a Node host and its asker through the sync server, per
   size: written by the task (`out`), made by the asker for the task (`in`), twenty at once
   (`many`), with the task waiting for the server (`ack`), and from a host stopped the moment
-  the asker reads succeeded (`term`). `probes/write-path/browser.mjs` (after `pnpm build`, in
-  the chrome slot) measures `out`, `in` and `ack` for a browser's run worker.
-- `probes/browser-run.mjs` (after `pnpm build`, in the chrome slot): the built package on a
+  the asker reads succeeded (`term`). `probes/write-path/browser.mjs` (after `pnpm build`) measures `out`, `in` and `ack` for a browser's run worker.
+- `probes/browser-run.mjs` (after `pnpm build`; one browser probe at a time): the built package on a
   stand-in page in a throwaway Chrome profile, with no sync server but for checks 24, 22, 26
   to 30, 41 and 42, 40 checks. The page mounts
   what a frame does: the components the package tags `background`, found by tag in its plugin
   list (nothing registers the package itself there), and the titlebar tool. One pool per profile across tabs; a
   closed, navigated, frozen or hidden holder tab; a newer build taking over; cancel of spinning
   code, also code that read and wrote through `ctx.repo`; two run workers at once; a pool worker
-  that errors or dies; `served()` and the queue browser; (15, 19) what a task writes reaches the
+  that errors or dies; `served()` and the queue browser; (52) a queue no account lists is served only while a page
+  lends this browser to it, from a tab that does not hold the pool; (51) in polite mode a key pressed in a tab that does not
+  hold the pool pauses the pool, a task asked then waits, and back in always mode it runs; (15, 19) what a task writes reaches the
   page's Repo through the pipe; (18) on a fresh account, the badge and the background component make own as
   they mount, with nothing pressed, it is served, the pool starts, and a task asked of it runs,
   then Join; with only the badge mounted no pool runs and the badge and queue browser say why; the
@@ -599,7 +701,7 @@ processes and say what they saw, one line per check or measurement:
   the network only, a page cut off by DevTools' network emulation has what a task wrote reach
   the sync server once it is mended, the task run once (37), and a page of another context, given
   the account, hears this browser's pool serving through the server alone (38).
-- `probes/real-run.mjs <automerge:package url>` (in the chrome slot): a published copy of the
+- `probes/real-run.mjs <automerge:package url>` (one browser probe at a time): a published copy of the
   package (a staging package will do) in the real Patchwork, https://patchwork.inkandswitch.com/,
   in a throwaway profile, 19 checks, the last two that neither the page nor the task system's
   workers logged an error of the task system's. It installs the package through the profile's
@@ -620,6 +722,20 @@ processes and say what they saw, one line per check or measurement:
 - `probes/solve-task.mjs`: a task that runs a child process, used by `node-run.mjs`
   (`probes/solve-task-lib.mjs`, a neighbour it imports, shows that a task's code can be more
   than one file).
+- `probes/burst-sim.ts` (the command is at its top; no network, about ten minutes): what a burst of
+  tasks costs on several pools, in virtual time, with the real Pool and rules: each pool has its
+  own copy of every document, and changes and messages take time to cross. It prints, for 500
+  tasks on one, two and five pools at four task lengths and four crossing delays, how long the
+  burst took against the ideal, how many runs were started and how many gave way, how evenly the
+  work spread, and what the pools' own reviewing cost. `probes/burst-sim.results.txt` is one whole
+  run; PLANS, "A burst of tasks on several pools", says what it showed.
+- `probes/page-load.mjs` (after `pnpm build`; one browser probe at a time; about four minutes):
+  what tasks cost the page that holds the pool. It samples that page's main thread (frame gaps,
+  timer lag, long tasks) while tasks compute, write many small changes, write and read 5 MB
+  documents, and while the page does the same writes itself. PLANS, "What tasks cost the page".
+- `probes/worker-kinds.mjs` (no build needed): what a browser lets a shared worker do that a pool
+  living in one would need. Headless Chrome by default; `--open Safari` for another browser.
+  PLANS, "A pool that outlives its tab".
 - `probes/cdp.mjs` and `probes/chrome-guard.mjs`: how the browser probes start, drive and always
   close a throwaway Chrome.
 
@@ -628,10 +744,9 @@ Not shown yet, of Offline and partition:
 - The pipe on the deployed site, whose Repo is keyhive's, with no network, by a probe of this
   package. `real-run.mjs` checks it there with the network only.
 - A partition healed through a real sync server. Every "When a partition heals" row is shown by
-  unit tests that merge the documents by hand (`task-client.test.ts`, `offline-check.test.ts`,
-  and `pool.test.ts` for a run finished while cut
-  off). One probe cuts one browser page off and lets it back (`browser-run.mjs --lifetimes`, check
+  unit tests that merge the documents by hand (`task-client.test.ts`, and `pool.test.ts` for a run
+  finished while cut off). One probe cuts one browser page off and lets it back (`browser-run.mjs --lifetimes`, check
   37); none does so to a Node host, or to two devices that each wrote while apart.
-- A cold start whose storage is slow. `own-load.test.ts` shows own waited for while this browser's
+- A cold start whose storage is slow. `task-client.test.ts` shows own waited for while this browser's
   storage reads it, on both Repo kinds, with a storage adapter of the test's own; no probe times a
   real IndexedDB.

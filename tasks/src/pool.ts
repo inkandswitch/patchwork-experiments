@@ -6,22 +6,22 @@
 // the documents and to what has been heard.
 //
 // It takes only work it has what for (`has`, see `satisfies`), and of what it
-// may take, it holds back for the pools ranked before it: it hears the other
-// pools serving each queue (their `serving`, within the lapse), and ranks
-// them once, when it first sees a task listed that it may take (as the entry
-// says, before the task's document is here), with itself as it last said it
-// was, never as it is this instant: every pool then ranks from the same
-// words. Ranked n-th from 0, it takes the task from n HOLD_MS after then, as
-// soon as it has a free slot; a HOLD_MS past its turn, only once every ranked
-// pool has had its turn, by when what another took has reached it. The
-// ranking is kept while the task stays takeable, so nothing is decided again
-// when another pool's slots fill or free; it is made anew only when a pool
-// ranked before this one says it has no slots, since that pool will not take
-// the task. Until it has listened to a queue for LISTEN_MS it does not know
-// who else serves it, and says it has no slots there (it is not taking), so
-// that nobody ranks it, itself included, and takes nothing there. It says `serving` every beat and whenever how many of
-// its slots are busy changes, and as it stops (or stops serving a queue) it
-// says it has no slots, so that nobody holds back for it.
+// may take, it takes its turn (task-advice.js): it hears the other pools
+// serving each queue (their `serving`, within the lapse), and ranks those
+// that are taking once, when it first sees a task listed that it may take
+// (as the entry says, before the task's document is here), with itself as it
+// last said it was, never as it is this instant: every pool then ranks from
+// the same words. The pools take turns at the task, a HOLD_MS each, round
+// the order, and a pool takes the task when it is its turn and it has a free
+// slot; the turn of a pool that has said it is full for a HOLD_MS, or is no
+// longer heard, passes to the next. The ranking is kept while the task stays
+// takeable, and made anew when the pools taking change: one in the order
+// says it has no slots, or one outside it says it has some. Until it has
+// listened to a queue for LISTEN_MS it does not know who else serves it:
+// it says it has no slots there (it is not taking), ranks nothing and takes
+// nothing. It says `serving` every beat and whenever how many of its slots
+// are busy changes, and as it stops (or stops serving a queue) it says it
+// has no slots, so that nobody waits for it.
 //
 // A run SETTLES (`settles`) once the pool has held it for BEAT_MS from when
 // its taking was saved and nothing stops it: the pool then tells its worker,
@@ -39,8 +39,8 @@
 // worker in a browser).
 
 import type { AutomergeUrl, DocumentId } from '@automerge/automerge-repo/slim';
-import * as channel from './task-client.js';
-import type { RunProgressMessage, ServingMessage } from './task-client.js';
+import * as channel from './messages.js';
+import type { RunProgressMessage, ServingMessage } from './messages.js';
 import {
   BEAT_MS,
   claimRun,
@@ -48,22 +48,23 @@ import {
   endRun,
   gone,
   GRACE_MS,
+  interrupted,
   Hearing,
-  HOLD_MS,
   LAPSE_MS,
-  LISTEN_MS,
   LOST_TOO_OFTEN,
   MAX_LOG_LINES,
   mayClaim,
   mayDelist,
   named,
   orphans,
-  ranked,
+  RULES,
+  rulesLabels,
   satisfies,
   settles,
   stopReason,
   waitingWork,
 } from './task-rules.js';
+import { HOLD_MS, LISTEN_MS, inTurn, ranked } from './task-advice.js';
 import type { Heard, LogLine, Queue, RunStatus, Task, Work } from './task-rules.js';
 
 /** Who sent a message and its number in that sender's series (see task-client.js). */
@@ -89,8 +90,10 @@ export interface WorkerEvents {
   progress(value: unknown): void;
   /** Its code returned this, and what the code wrote is saved. */
   done(result: unknown): void;
-  /** Its code threw, or would not load. */
+  /** Its code threw, or would not load for a reason that is the code's (it is not there, it does not parse). */
   threw(message: string): void;
+  /** Its code cannot be loaded on this machine, whatever it is, and was not called (see `declined` in task-rules.js). */
+  declined(message: string): void;
   /** The worker is gone, expected or not. Said at most once. */
   exit(): void;
 }
@@ -168,12 +171,21 @@ export interface PoolOptions {
   slots: number;
   /**
    * What this machine has, as plain labels (`node`, `browser`, `unix`): it
-   * takes only work that needs nothing else. `pool:<id>` is added.
+   * takes only work that needs nothing else. `pool:<id>` and the labels of
+   * its rules are added. Changed later with `label`.
    */
   has: string[];
+  /** Whose machine this is: their contact document's url, said with what the pool says of itself. For people; no rule reads it. */
+  contact?: string | null;
   executor: Executor;
   /** The queues it serves. Changed later with `serve`. */
   queues?: AutomergeUrl[];
+  /**
+   * Whether the pool that last had this id was ended on purpose (its page was
+   * left or frozen) with no time to record its runs: the open runs it left
+   * are then `interrupted`, not `lost` (see `interrupted` in task-rules.js).
+   */
+  leftOnPurpose?: boolean;
   ears?: Ears;
   clock?: Clock;
 }
@@ -235,9 +247,12 @@ interface FollowedTask extends Followed<Task> {
 interface Sight {
   at: number;
   queue: AutomergeUrl;
-  rank: number;
-  of: number;
-  ahead: string[];
+  /** The pools that take turns at the task, this one among them, in order (see task-advice.js). Ranked anew when the pools taking change. */
+  order: string[];
+  /** The pools that had said they were full when this was ranked, each with since when (`HeardPool.fullSince`): full, then, with something else. */
+  fullThen: Map<string, number>;
+  /** Whether this pool had said it was full itself, then: the others pass its turn on at once, as it does theirs. */
+  fullMyself: boolean;
 }
 
 /** Another pool heard serving a queue: what it last said of itself, and when, on this pool's clock. */
@@ -245,7 +260,11 @@ interface HeardPool {
   has: string[];
   slots: number;
   busy: number;
+  /** The number of the rules it goes by (see `RULES`). */
+  rules: number;
   at: number;
+  /** Since when, on this pool's clock, every word heard from it has said all its slots are busy; absent while it has one free. */
+  fullSince?: number;
 }
 
 interface Served extends Followed<Queue> {
@@ -300,17 +319,19 @@ export class Pool {
   private readonly runs = new Map<string, Running>();
   private idle: Slot[] = [];
   private stopped = false;
+  /** Not taking new tasks for now (see `taking`). */
+  private paused = false;
   private reviewing = false;
   private again = false;
   private readonly tick: unknown;
   private readonly stamp = channel.stamper();
-  /** What this pool has: what it was told, and its own `pool:<id>`. */
-  readonly has: string[];
+  /** What this pool has: what it was told, the labels of its rules, and its own `pool:<id>`. */
+  has: string[];
 
   constructor(private readonly options: PoolOptions) {
     this.clock = options.clock ?? realClock;
     this.ears = options.ears ?? realEars;
-    this.has = [...new Set([...options.has, `pool:${options.id}`])];
+    this.has = this.labelled(options.has);
     // The beat: says the pool serves, and looks again, so that a run gone
     // unheard is noticed without anything changing.
     this.tick = this.clock.setInterval(() => {
@@ -325,6 +346,26 @@ export class Pool {
   /** How many slots have a run in them, from the moment it is taken until its end is saved. */
   get busy() {
     return this.runs.size;
+  }
+
+  /**
+   * The queues it takes nothing from just now because a pool on newer rules
+   * is heard serving them (see `RULES`): its person should load the newer
+   * build.
+   */
+  get outdated(): AutomergeUrl[] {
+    const now = this.clock.now();
+    return [...this.queues].filter(([, served]) => this.outdatedOn(served, now)).map(([url]) => url);
+  }
+
+  /** Whether a pool on newer rules than this one's is heard serving the queue. */
+  private outdatedOn(served: Served, now: number) {
+    for (const pool of served.heard.values()) {
+      if (pool.rules > RULES && now - pool.at < LAPSE_MS) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -354,9 +395,48 @@ export class Pool {
     this.review();
   }
 
+  private labelled(has: string[]) {
+    return [...new Set([...has, ...rulesLabels(), `pool:${this.options.id}`])];
+  }
+
+  /**
+   * Says anew what this machine has (its person gave it a label, or took one
+   * away). It says so on every queue and looks again at what is listed; the
+   * runs it has go on, whatever they needed.
+   */
+  label(has: string[]) {
+    const next = this.labelled(has);
+    if (this.stopped || JSON.stringify(next) === JSON.stringify(this.has)) {
+      return;
+    }
+    this.has = next;
+    for (const queue of this.queues.values()) {
+      this.sayServing(queue);
+    }
+    this.review();
+  }
+
+  /**
+   * Whether it takes new tasks. Told not to (its machine's person is busy,
+   * see availability.ts), it says it has no slots on every queue, as it does
+   * while still listening, so that nobody holds back for it, and takes
+   * nothing; the runs it has go on. Told to again, it says its slots and
+   * looks at what is listed.
+   */
+  taking(on: boolean) {
+    if (this.stopped || this.paused === !on) {
+      return;
+    }
+    this.paused = !on;
+    for (const queue of this.queues.values()) {
+      this.sayServing(queue);
+    }
+    this.review();
+  }
+
   /**
    * Takes nothing more, stops every run with `stopping`, which records it
-   * `lost` (killing its worker GRACE_MS later if need be), saves, and resolves.
+   * `interrupted` (killing its worker GRACE_MS later if need be), saves, and resolves.
    */
   async stop() {
     if (!this.stopped) {
@@ -447,11 +527,14 @@ export class Pool {
       attempt('reading a task', () => {
         const task = handle.isDeleted?.() ? undefined : handle.doc();
         followed.hearing.saw(task?.runs);
-        // Its own past: runs it started and no longer has. A task followed
-        // without a run of this pool's is one a served queue lists.
+        // Its own past: runs the pool that had this id before started and
+        // never completed, because it crashed (`gone`) or was ended on
+        // purpose (`interrupted`). A task followed without a run of this
+        // pool's is one a served queue lists.
+        const missing = this.options.leftOnPurpose ? interrupted : gone;
         for (const run of orphans(task, id, (runId) => this.runs.get(runId)?.task.url === url)) {
           handle.change((doc) => {
-            const status = gone(doc, run.id, 'this');
+            const status = missing(doc, run.id, 'this');
             const logs = status === 'failed' ? [{ timestampMillis: now, message: LOST_TOO_OFTEN }] : [];
             endRun(doc, run.id, { status, end: now, logs });
           });
@@ -480,7 +563,8 @@ export class Pool {
       }
       attempt('looking at a task its queue lists', () => {
         // What it needs is asked of the entry first and of the task last (see `mayClaim`).
-        if (this.stopped || !satisfies(this.has, work.needs)) {
+        // (not from a queue a pool on newer rules serves: the two would read its tasks differently)
+        if (this.stopped || this.paused || this.outdatedOn(served, now) || !satisfies(this.has, work.needs)) {
           followed.firstSight = undefined;
           followed.unhold?.();
           return;
@@ -489,7 +573,12 @@ export class Pool {
         // before the task's document is here: by the time that has been
         // fetched, the preferred pool may have taken the task and said it is
         // full, and a pool that ranked then would read that as room left for it.
-        followed.firstSight ??= this.rank(work, queue.url, served, now);
+        // Not while it is still listening: it has said it has no slots and
+        // has not heard who else serves the queue, and a ranking made then
+        // would stand once it was done (the listening's end looks again).
+        if (!this.listening(served, now)) {
+          followed.firstSight ??= this.rank(work, queue.url, served, now);
+        }
         const handle = followed.handle;
         const task = !handle || handle.isDeleted?.() ? undefined : handle.doc();
         if (!handle || !task) {
@@ -507,8 +596,8 @@ export class Pool {
           followed.unhold?.();
           return;
         }
-        // A pool still listening says it is not taking, and takes nothing: the listening's end looks again.
-        if (this.runs.size < slots && !this.listening(served, now) && this.mayTakeNow(followed, served, work, now)) {
+        // A pool still listening says it is not taking, has ranked nothing, and takes nothing.
+        if (this.runs.size < slots && followed.firstSight && this.mayTakeNow(followed, served, work, now)) {
           this.claim(work, queue, handle, task);
         }
       });
@@ -517,12 +606,12 @@ export class Pool {
 
   /**
    * Ranks the pools for a task (`ranked`): those heard serving the queue
-   * within the lapse that have what the entry says the task needs, each as it
-   * last said, and this pool as it last said too, so that its place is the one
-   * the others give it. The entry's `near` is the asker's word for which pool
-   * it is next to. Where none is ranked, this pool is first if it said it has
-   * slots and hears no other that has: a pool alone never waits, full or not.
-   * A pool still listening said it has no slots, and so is ranked nowhere.
+   * within the lapse that have what the entry says the task needs and say
+   * they are taking, each as it last said, and this pool as it last said
+   * too, so that its place is the one the others give it. The entry's `near`
+   * is the asker's word for which pool it is next to. A pool ranks only once
+   * it has done listening, so it has said it has slots and is in the order;
+   * were it not, it would go after them all.
    */
   private rank(work: Work, queue: AutomergeUrl, served: Served, now: number): Sight {
     const { id } = this.options;
@@ -530,29 +619,62 @@ export class Pool {
       .filter(([, pool]) => now - pool.at < LAPSE_MS && satisfies(pool.has, work.needs))
       .map(([pool, { slots, busy }]) => ({ pool, slots, busy }));
     const said = served.said ?? { slots: 0, busy: 0 };
-    let order = ranked(work.taskUrl, work.near ?? null, [{ pool: id, ...said }, ...others]);
-    if (order.length === 0 && said.slots > 0 && !this.othersCould(served, work, now)) {
-      order = [id];
+    const order = ranked(work.taskUrl, work.near ?? null, [{ pool: id, ...said }, ...others]);
+    const fullThen = new Map<string, number>();
+    for (const [pool, heard] of served.heard) {
+      if (heard.fullSince !== undefined) {
+        fullThen.set(pool, heard.fullSince);
+      }
     }
-    const placed = order.indexOf(id);
-    const rank = placed >= 0 ? placed : Math.max(1, order.length);
-    return { at: now, queue, rank, of: order.length, ahead: order.slice(0, rank) };
+    // a pool that is not taking does not rank; were it to, it would go after them all
+    return { at: now, queue, order: order.includes(id) ? order : [...order, id], fullThen, fullMyself: said.slots > 0 && said.busy >= said.slots };
   }
 
   /**
-   * Whether to take a task this pool may take, now that it has a free slot.
-   * Ranked n-th, from n HOLD_MS after it ranked, for a HOLD_MS, which is its
-   * turn; past that, only once every ranked pool has had its turn, so that a
-   * run another took in its turn reaches this one first, unless it hears no
-   * other pool that could have taken it. Where it may not yet, a timer is set
-   * to look again at the moment it may.
+   * Whether to take a task this pool may take, now that it has a free slot:
+   * whether it is this pool's turn at it (`inTurn` in task-advice.js). The
+   * turns are a HOLD_MS each and go round the order; the turn of a pool that
+   * is no longer heard, or is full, passes to the next that is not, so this
+   * pool does not sit on a free slot for a pool that cannot take the task.
+   * But a pool that has become full since this one ranked the task may be
+   * full with this very task, its run still on its way here: its turn stands
+   * for a HOLD_MS from when it said so, which is for that run to arrive. Where it is not its turn, a timer is set to
+   * look again when the next turn begins, or when a pool before it will have
+   * been full that long.
    */
-  private mayTakeNow(followed: FollowedTask, served: Served, work: Work, now: number): boolean {
-    const { at, rank, of } = followed.firstSight!;
+  private mayTakeNow(followed: FollowedTask, served: Served, _work: Work, now: number): boolean {
+    const { at, order, fullThen, fullMyself } = followed.firstSight!;
+    const { id } = this.options;
     const waited = now - at;
-    const turn = rank * HOLD_MS;
-    const from = waited < turn + HOLD_MS || !this.othersCould(served, work, now) ? turn : Math.max(turn, of * HOLD_MS);
-    if (waited >= from) {
+    /** When the turn of a pool that has become full will pass on, for the soonest such in the order. */
+    let passes = Infinity;
+    const free = (pool: string) => {
+      if (pool === id) {
+        // Asked only with a slot free. If this pool had said it was full when it ranked the task, the
+        // others passed its turn on at once, and one of them may have the task, the run still on its way:
+        // a slot freed just after waits out the HOLD_MS from the ranking, unless no other is heard.
+        if (fullMyself && waited < HOLD_MS && order.some((other) => other !== id && now - (served.heard.get(other)?.at ?? -Infinity) < LAPSE_MS)) {
+          passes = Math.min(passes, HOLD_MS - waited);
+          return false;
+        }
+        return true;
+      }
+      const heard = served.heard.get(pool);
+      if (!heard || now - heard.at >= LAPSE_MS) {
+        return false;
+      }
+      if (heard.fullSince === undefined) {
+        return true;
+      }
+      // Full already when this pool ranked the task, and ever since: not with this task, so its turn
+      // passes at once. Full since then: perhaps with this very task, and its turn stands for a HOLD_MS.
+      if (fullThen.get(pool) !== heard.fullSince && now - heard.fullSince < HOLD_MS) {
+        passes = Math.min(passes, heard.fullSince + HOLD_MS - now);
+        return true;
+      }
+      return false;
+    };
+    if (inTurn(order, waited, free) === id) {
       followed.unhold?.();
       return true;
     }
@@ -560,18 +682,13 @@ export class Pool {
       const timer = this.clock.setTimeout(() => {
         followed.unhold = undefined;
         this.review();
-      }, from - waited);
+      }, Math.min(HOLD_MS - (waited % HOLD_MS), passes));
       followed.unhold = () => {
         this.clock.clearTimeout(timer);
         followed.unhold = undefined;
       };
     }
     return false;
-  }
-
-  /** Whether a pool heard serving the queue within the lapse, with slots, has what the entry says the task needs. */
-  private othersCould(served: Served, work: Work, now: number): boolean {
-    return [...served.heard.values()].some((pool) => now - pool.at < LAPSE_MS && pool.slots > 0 && satisfies(pool.has, work.needs));
   }
 
   /**
@@ -676,16 +793,26 @@ export class Pool {
       return; // a queue no longer served
     }
     const slots = Number(message.slots) || 0;
+    const wasOutdated = this.outdatedOn(served, this.clock.now());
+    const before = served.heard.get(message.pool);
+    const wasTaking = !!before && before.slots > 0 && this.clock.now() - before.at < LAPSE_MS;
     served.heard.set(message.pool, {
       has: Array.isArray(message.has) ? message.has.filter((label): label is string => typeof label === 'string') : [],
       slots,
       busy: Number(message.busy) || 0,
+      rules: Number(message.rules) || 1,
       at: this.clock.now(),
+      ...((Number(message.busy) || 0) >= slots ? { fullSince: before?.fullSince ?? this.clock.now() } : {}),
     });
-    if (slots <= 0) {
-      // A pool that says it is not taking will not take what this one holds back for it: those are ranked anew.
+    if (!wasOutdated && this.outdatedOn(served, this.clock.now())) {
+      // a pool on newer rules has come: this one says at once that it is not taking here
+      this.sayServing(served);
+    }
+    if (wasTaking !== slots > 0) {
+      // The pools taking have changed: one that was in the order will not take its turns, or one that
+      // was not now wants some. What this pool has not taken is ranked anew, as the others rank it.
       for (const task of this.tasks.values()) {
-        if (task.firstSight?.queue === handle.url && task.firstSight.ahead.includes(message.pool)) {
+        if (task.firstSight?.queue === handle.url && task.firstSight.order.includes(message.pool) !== slots > 0) {
           task.firstSight = undefined;
           task.unhold?.();
         }
@@ -759,16 +886,21 @@ export class Pool {
     }, ms);
   }
 
-  /** What a stopped run is recorded as: its reason, and for a pool that is itself stopping, a run it no longer has. */
+  /** What a stopped run is recorded as: its reason, and for a pool that is itself stopping, a run it ended on purpose (see `interrupted`). */
   private statusOf(run: Running, reason: StopReason): RunStatus {
-    return reason === 'stopping' ? this.lostAs(run) : reason;
+    if (reason !== 'stopping') {
+      return reason;
+    }
+    const task = run.task.isDeleted?.() ? undefined : run.task.doc();
+    const queue = run.queue.isDeleted?.() ? undefined : run.queue.doc();
+    return task ? interrupted(task, run.id, named(queue, run.key, run.task.url)) : 'interrupted';
   }
 
   /**
-   * What a run this pool no longer has is recorded as (see `gone`): the pool
-   * is stopping, or the run's worker died or could not be started. None of
-   * these is the task's doing, so the run is lost, not failed; when it is the
-   * last loss a task may have, its log says so.
+   * What a run this pool lost without meaning to is recorded as (see `gone`):
+   * its start could not be saved, or its worker died or could not be
+   * started. The run is lost, not failed; when it is the last loss a task
+   * may have, its log says so.
    */
   private lostAs(run: Running): RunStatus {
     const task = run.task.isDeleted?.() ? undefined : run.task.doc();
@@ -873,6 +1005,11 @@ export class Pool {
       }),
       done: forRun((run, result: unknown) => this.ended(run, { status: 'succeeded', result })),
       threw: forRun(fail),
+      // Not the task's failing: this machine is the wrong one for its code. The worker is kept.
+      declined: forRun((run, message: string) => {
+        this.log(run, message);
+        this.ended(run, { status: 'declined' });
+      }),
       exit: () => {
         const run = slot.gone ? null : slot.run;
         slot.gone = true;
@@ -1023,16 +1160,19 @@ export class Pool {
 
   /**
    * Says it serves the queue, with its slots; with none while it is still
-   * listening to the queue, and none, `leaving`, as its last word there. What
-   * it says is what it ranks itself by.
+   * listening to the queue, is not taking (`taking`), or hears a pool on
+   * newer rules there (`outdated`), and none, `leaving`, as its last word
+   * there. What it says is what it ranks itself by.
    */
   private sayServing(served: Served, leaving = false) {
     const handle = served.handle;
     if (handle) {
       const { id: pool, name } = this.options;
-      const slots = leaving || this.listening(served, this.clock.now()) ? 0 : this.options.slots;
+      const now = this.clock.now();
+      const slots = leaving || this.paused || this.outdatedOn(served, now) || this.listening(served, now) ? 0 : this.options.slots;
       served.said = { slots, busy: this.busy };
-      this.send(handle, { type: 'serving', pool, name, slots, busy: this.busy, has: this.has } satisfies Omit<ServingMessage, keyof Stamp>);
+      const contact = this.options.contact ? { contact: this.options.contact } : {};
+      this.send(handle, { type: 'serving', pool, name, slots, busy: this.busy, has: this.has, rules: RULES, ...contact } satisfies Omit<ServingMessage, keyof Stamp>);
     }
   }
 
