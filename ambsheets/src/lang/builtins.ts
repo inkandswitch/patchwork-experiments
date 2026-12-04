@@ -113,6 +113,7 @@ export const builtins: Record<string, Builtin> = {
     const nonNulls = flatten(xs).filter(notNull);
     return nonNulls.length === new Set(nonNulls).size;
   },
+  countunique: (xs) => new Set(flatten(xs).filter(notNull)).size,
   vlookup: ([key, range, index]) => {
     if (!isRange(range) || typeof index !== 'number') {
       return new ASError('#VALUE!', 'vlookup() expects a key, a range, and a column number');

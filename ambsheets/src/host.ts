@@ -18,6 +18,13 @@ export interface Host {
    * Called once for each sheet that is shown, where an onCleanup is heard.
    */
   sharing(handle: AmbsheetHandle, doc: Accessor<AmbsheetDoc | undefined>): Sharing;
+  /**
+   * True where the host lists the example sheets itself (the web page has them next to
+   * the person's own sheets, each opening as a sheet of its own), so that a sheet doesn't
+   * offer them a second time. Elsewhere a sheet has an Examples button, and an example
+   * takes the place of what is in the sheet (ui/Examples.tsx).
+   */
+  listsExamples?: boolean;
 }
 
 /**

@@ -35,8 +35,8 @@ A cell holds a literal, an amb, or a formula.
 | `total = SUM(B3:B5)` | a formula with a name, which other formulas can use |
 | `=A6:B11` | a range as a value; the cell is shown as a line chart (one line per scenario) |
 
-Functions: `sum product count avg min max and or not concat unique vlookup index abs sqrt
-exp ln floor ceil round pow mod`.
+Functions: `sum product count avg min max and or not concat unique countunique vlookup
+index abs sqrt exp ln floor ceil round pow mod`.
 
 The parameters of a distribution are formulas, and they may themselves be uncertain:
 `=normal(B1, 2)` with B1 a distribution is a value spread around an uncertain centre.
@@ -67,6 +67,17 @@ in every run under its id (`B7`, or `D4#1`), and filters are keyed by that id.
 - **Reference.** The Reference button at the end of the formula bar opens a searchable
   page of the whole language. Clicking an example puts it in the formula bar for the
   selected cell.
+- **Examples.** The Examples button next to it shows the example sheets
+  (`src/examples.ts`) in the same panel, from any sheet. The one that is picked takes the
+  place of what is in the sheet, filters included (Undo brings the cells back, and the
+  panel says so). The web page lists the examples next to the person's sheets instead,
+  each opening as a sheet of its own, so a sheet there has no such button: that is
+  `listsExamples` in `src/host.ts`.
+
+The panels on either side of the grid (the filters, and the selected cell's details) can
+be put away with the button at the grid's end of their titles, to leave the grid the
+room. Each is then a strip with its name on it, which brings it back. This is remembered
+in the browser, for every sheet (`src/ui/layout.ts`).
 
 All three are generated from one table, `src/lang/reference.ts`, and a test checks that
 it documents exactly the functions that exist and that every example parses. What to
@@ -102,11 +113,15 @@ suggest where is decided in `src/lang/complete.ts` (no DOM, unit-tested).
 
 ## One scenario at a time
 
-A cell normally shows everything it could be. "One at a time" in the status bar shows the
-whole sheet as it *is* in a single scenario, like an ordinary spreadsheet, with buttons
-(and Alt+← / Alt+→) to step through the scenarios; Esc goes back to showing them all.
+A cell normally shows everything it could be. The strip above the grid switches between
+that ("All at once") and "One at a time", which shows the whole sheet as it *is* in a
+single scenario, like an ordinary spreadsheet, with buttons (and Alt+← / Alt+→) to step
+through the scenarios; Esc goes back to showing them all (`src/ui/ScenarioBar.tsx`).
 The scenarios stepped through are the ones that match the filters, including ones that
-focused sampling sought out. The details panel shows the selected cell's value in the
+focused sampling sought out, each of them once. (A sample holds a scenario as many times
+as it came up, which is what makes a common one count for more. A search for something
+rare comes up with the same ones over and over: of the 20,000 scenarios found for the
+Ten dice example about 7,300 are different, and for the Sudoku one is.) The details panel shows the selected cell's value in the
 scenario, and what each choice it depends on came out as.
 
 ## Filters that hardly anything matches
@@ -218,9 +233,11 @@ Pieces only add to it (`src/model/share.ts`):
   has enough, pieces still waiting are cancelled and the ones under way are left for
   whoever else wanted them.
 
-Three of the examples ask about something rare, to try this with: **Poker hands** (a
-straight flush), **Will the money last?** (broke by 80 on the 4% rule) and **Kitchen
-renovation** (a third over budget). `probes/share-run.mjs` runs the whole thing in a
+Some of the examples ask about something rare, to try this with: **Ten dice** (a total of
+54 or more), **Poker hands** (a straight flush), **Will the money last?** (broke by 80 on
+the 4% rule), **Kitchen renovation** (a third over budget) and **Sudoku** (below). Each
+opens with its filter already on, so that the first thing seen is the search at work;
+"Clear" at the top of the filters shows the sheet without it. `probes/share-run.mjs` runs the whole thing in a
 throwaway Chrome with the built Tasks package, alone and then shared, and prints the times.
 One browser's pool stands in for several people there.
 
@@ -231,6 +248,26 @@ straight flush and a hand four cards from one are both just "no". The example ha
 that counts how far a hand is from a straight flush, and asks whether that is 0. With it
 the estimate lands within a factor of two of the true 1 in 64,974; with the `AND` it
 ranged from 1 in 30,000 to 1 in 1,000,000 over five runs.
+
+The **Sudoku** example takes this as far as it goes: a full-size puzzle, where one way
+of filling it in out of 2.4 × 10^23 is right. It is written to suit the search. Each row
+is a `permutation` of the digits it lacks, so rows are right from the start and a move
+of the search swaps two squares of a row. And the columns and boxes say how far off they
+are: `9 - COUNTUNIQUE(A3:A11)` is the number of digits a column still lacks (`UNIQUE`
+would only say that it lacks some). The filter on "Solved?" then finds the solution in
+about 7 seconds with six other cores at it, and in about 40 without them (one run each,
+on a ten-core laptop). The searches that the cores do are small (250 scenarios each),
+and about one in three of those gets stuck a digit or two short and gives up, which is
+why several of them at once is what makes it quick. The estimate of how rare a solution
+is came out at 1 in 2.8 × 10^23 from the one big search, and between 1 in 4 × 10^22 and
+1 in 6 × 10^22 from the small ones.
+
+This works for a puzzle of the easy kind, and it is not how to solve a sudoku. The
+search only ever moves downhill or sideways, and a hard puzzle has many fillings that are
+nearly right and nowhere near the answer: on two hard ones (a 17-clue puzzle and "AI
+Escargot") it got to within a digit or two after 100 seconds, from four million tries,
+and gave up there. A solver that reasons about which digits a square can still hold does
+any of them in milliseconds.
 
 ## What changed from the original
 
@@ -283,7 +320,8 @@ What the page does in Patchwork's place:
 - **It keeps the documents** (`standalone/library.ts`). Sheets are Automerge documents in
   the browser's IndexedDB, with a list of them ("Your sheets"), and New, Duplicate and
   Delete. Nothing is sent anywhere: there is no server. Two tabs of the same browser keep
-  each other up to date.
+  each other up to date. The Sheets button at the top puts the list (and the examples
+  under it) away and brings it back.
 - **Every sheet has an address**: the page's, then `#` and the sheet's id. `#example=poker-hands`
   (an example's name, in lower case with dashes) opens that example, as a sheet of your
   own. A first visit opens the first example.
@@ -318,15 +356,15 @@ server, which is a websocket adapter added to the `Repo` in `standalone/main.tsx
 decision about whose server it is.
 
 On a screen as narrow as a phone's, the sheet's three columns are stacked (the end of
-`src/ui/styles.css`, so this holds in Patchwork too) and the list of sheets is behind a
-button. It is for looking and filtering more than for typing formulas.
+`src/ui/styles.css`, so this holds in Patchwork too) and the list of sheets is a drawer
+that the Sheets button opens. It is for looking and filtering more than for typing formulas.
 
 ## Development
 
 ```sh
 pnpm install
 pnpm test        # the language and the evaluation model (vitest, no DOM)
-pnpm dev         # the tool on an in-memory Automerge doc; add ?example=0..8 to the URL
+pnpm dev         # the tool on an in-memory Automerge doc; add ?example=0..9 to the URL
                  # (4 to 8 have a rare true/false cell to filter on)
 pnpm build       # dist/index.js + lazy chunks
 pnpm dev:site    # the web page (standalone/), with sheets kept in the browser

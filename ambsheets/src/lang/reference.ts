@@ -229,6 +229,15 @@ export const FUNCTIONS: FunctionDoc[] = [
     example: '=UNIQUE(A1:A9)',
   },
   {
+    name: 'COUNTUNIQUE',
+    category: 'Text and lookup',
+    params: [{ name: 'values', doc: 'Values, cells or ranges.', rest: true }],
+    summary:
+      'How many different values there are (ignoring empty cells). Unlike UNIQUE it says how far the values are from all being different, which a search can follow.',
+    example: '=COUNTUNIQUE(A1:A9)',
+    keywords: ['different', 'duplicates'],
+  },
+  {
     name: 'INDEX',
     category: 'Text and lookup',
     params: [

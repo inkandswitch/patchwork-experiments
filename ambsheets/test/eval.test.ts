@@ -17,7 +17,7 @@ import {
   density,
   histogram,
   lineChart,
-  matchingRow,
+  distinctRows,
   passMask,
   pivot,
   summarize,
@@ -577,6 +577,13 @@ describe('permutations', () => {
     expect((constant(r, 'C3') as ASError).shortMsg).toBe('#REF!');
   });
 
+  test('COUNTUNIQUE counts the different values, and so says how far they are from all being different', () => {
+    const r = run({ A1: '3', B1: '3', A2: 'x', B2: '4', C1: '=COUNTUNIQUE(A1:B2)', C2: '=COUNTUNIQUE(A1:B2, 4, 5)', C3: '=COUNTUNIQUE(D1:D3)' });
+    expect(constant(r, 'C1')).toBe(3);
+    expect(constant(r, 'C2')).toBe(4);
+    expect(constant(r, 'C3')).toBe(0); // (empty cells are not values)
+  });
+
   test('the digits puzzle: AB x CDE = FGHI has seven answers among 362,880 orders', async () => {
     const { examples } = await import('../src/examples');
     const puzzle = examples.find((example) => example.name === 'Digits puzzle')!;
@@ -646,23 +653,34 @@ describe('histograms of whole numbers', () => {
 describe('one scenario at a time', () => {
   test('the scenarios that match the filters, in order', () => {
     const r = run(BUDGET);
-    const all = viewOf(r);
-    expect([0, 5, 6].map((k) => matchingRow(all, k))).toEqual([0, 5, null]);
-    expect(matchingRow(all, -1)).toBeNull();
+    const choices = r.compiled.ambs.map((amb) => amb.key);
+    expect(distinctRows(viewOf(r), choices)).toEqual([0, 1, 2, 3, 4, 5]);
 
     // the scenarios with the cheaper car: rows 0, 1 and 2 (the car is the outermost choice)
-    const cheap = viewOf(r, new Map([['B3', only(500)]]));
-    const rows = [0, 1, 2, 3].map((k) => matchingRow(cheap, k));
-    expect(rows).toEqual([0, 1, 2, null]);
-    expect(rows.slice(0, 3).map((row) => [r.columns.B3[row!], r.columns.B4[row!], r.columns.B7[row!]])).toEqual([
+    const rows = distinctRows(viewOf(r, new Map([['B3', only(500)]])), choices);
+    expect(rows).toEqual([0, 1, 2]);
+    expect(rows.map((row) => [r.columns.B3[row], r.columns.B4[row], r.columns.B7[row]])).toEqual([
       [500, 2800, 3318],
       [500, 3700, 4218],
       [500, 4200, 4718],
     ]);
 
     // the affordable ones are not next to each other
-    const affordable = viewOf(r, new Map([['B8', only(true)]]));
-    expect([0, 1, 2].map((k) => matchingRow(affordable, k))).toEqual([0, 3, null]);
+    expect(distinctRows(viewOf(r, new Map([['B8', only(true)]])), choices)).toEqual([0, 3]);
+  });
+
+  test('a scenario that a sample has many times over is stepped through once', () => {
+    // six scenarios, sampled 500 times: each of them comes up about 80 times
+    const r = run(BUDGET, { mode: 'montecarlo', samples: 500, seed: 0.5 });
+    const choices = r.compiled.ambs.map((amb) => amb.key);
+    const rows = distinctRows(viewOf(r), choices);
+    expect(rows.length).toBe(6);
+    expect(new Set(rows.map((row) => r.columns.B3[row] + '/' + r.columns.B4[row])).size).toBe(6);
+    // (each is where the sample first has it, so going through them is going through the sample)
+    expect(rows[0]).toBe(0);
+    expect([...rows].sort((a, b) => a - b)).toEqual(rows);
+    // and of the ones with the cheaper car there are three
+    expect(distinctRows(viewOf(r, new Map([['B3', only(500)]])), choices).length).toBe(3);
   });
 
   test('when the matching scenarios were sought out, they are the ones stepped through', () => {
@@ -670,9 +688,13 @@ describe('one scenario at a time', () => {
     const r = evaluate(compiled, { mode: 'auto', samples: 1_000, seed: 0.5 });
     const focus = findMatching(compiled, new Map([['A2', only(true)]]), { target: 50, seed: 0.5 });
     const view = { all: r, matching: focus, mask: null };
-    const row = matchingRow(view, 49)!;
-    expect(row).toBe(49);
-    expect(view.matching.columns.A1[row]).toBeGreaterThan(4);
-    expect(matchingRow(view, 50)).toBeNull();
+    const rows = distinctRows(view, compiled.ambs.map((amb) => amb.key));
+    expect(rows[0]).toBe(0);
+    expect(rows.every((row) => focus.columns.A1[row] > 4)).toBe(true);
+    // (a search goes from one scenario to the next by small changes, and sometimes by none:
+    // those it finds twice are stepped through once)
+    expect(rows.length).toBeLessThanOrEqual(50);
+    expect(rows.length).toBeGreaterThan(10);
+    expect(new Set(rows.map((row) => focus.columns.A1[row])).size).toBe(rows.length);
   });
 });

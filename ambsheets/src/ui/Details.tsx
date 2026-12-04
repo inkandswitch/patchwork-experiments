@@ -3,7 +3,6 @@
 // on) those values.
 
 import { For, Index, Show, createMemo, createSignal } from 'solid-js';
-import { examples } from '../examples';
 import { isError, posOf, printNumber, printPercent, printValue } from '../lang/values';
 import { ambLabel, ambSize, displayName, options, type AmbInfo, type CellInfo } from '../model/compile';
 import {
@@ -21,6 +20,8 @@ import {
   type NumberSummary,
   type Summary,
 } from '../model/analysis';
+import { ExampleList, ExamplesPanel, fill } from './Examples';
+import { isOpen, setOpen } from './layout';
 import { RangeSlider } from './RangeSlider';
 import { Reference } from './Reference';
 import { useSheet } from './state';
@@ -31,11 +32,23 @@ export function Details() {
   const summary = () => (info() ? s.summaries().get(info()!.addr) : undefined);
   const isEmptySheet = () => s.run().compiled.cells.size === 0;
 
+  const title = () =>
+    s.panel() === 'reference' ? 'Reference' : s.panel() === 'examples' ? 'Examples' : info() ? displayName(info()!) : s.activeAddr();
+
   return (
-    <aside class="details">
+    <aside class="details" data-closed={isOpen('details') ? undefined : ''}>
+      <Show when={!isOpen('details')}>
+        <button class="rail" title="Show this panel" onClick={() => setOpen('details', true)}>
+          <span class="chevron">‹</span>
+          <span>{title()}</span>
+        </button>
+      </Show>
       <div class="panel-title">
-        <span>{s.panel() === 'reference' ? 'Reference' : info() ? displayName(info()!) : s.activeAddr()}</span>
-        <Show when={s.panel() === 'reference'}>
+        <button class="fold" title="Put this panel away, to leave the grid the room" onClick={() => setOpen('details', false)}>
+          <span class="chevron">›</span>
+        </button>
+        <span class="name">{title()}</span>
+        <Show when={s.panel() !== 'cell'}>
           <button class="link" onClick={() => s.setPanel('cell')}>
             Back to the cell
           </button>
@@ -46,7 +59,12 @@ export function Details() {
           <Reference />
         </div>
       </Show>
-      <div class="panel-body" hidden={s.panel() === 'reference'}>
+      <Show when={s.panel() === 'examples'}>
+        <div class="panel-body">
+          <ExamplesPanel />
+        </div>
+      </Show>
+      <div class="panel-body" hidden={s.panel() !== 'cell'}>
         <Show when={isEmptySheet()}>
           <Welcome />
         </Show>
@@ -98,8 +116,6 @@ function describe(info: CellInfo): string {
 
 function Welcome() {
   const s = useSheet();
-  const load = (cells: Record<string, string>) =>
-    s.setCells(Object.entries(cells).map(([addr, text]) => ({ ...posOf(addr), text })));
   return (
     <div class="welcome">
       <p>
@@ -107,14 +123,7 @@ function Welcome() {
         every formula that uses it is computed for both.
       </p>
       <p>Or start from an example:</p>
-      <For each={examples}>
-        {(example) => (
-          <button class="example" onClick={() => load(example.cells)}>
-            <b>{example.name}</b>
-            <span>{example.blurb}</span>
-          </button>
-        )}
-      </For>
+      <ExampleList onPick={(example) => fill(s, example)} />
     </div>
   );
 }

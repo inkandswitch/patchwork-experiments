@@ -87,17 +87,45 @@ export function viewOf(run: Run, filters: Filters = new Map()): View {
 }
 
 /**
- * Where the k-th scenario that satisfies the filters is (a row of view.matching), counting
- * from 0. Null if there aren't that many.
+ * Where the scenarios that satisfy the filters are (rows of view.matching, in order), each
+ * scenario once. Two rows are the same scenario when every choice (`choices`: the columns
+ * of the ambs) has the same value in both, since everything else follows from the choices.
+ *
+ * A sample can hold a scenario many times over, and it should: how often is how likely.
+ * (Scenarios that were sought out repeat a lot. A sudoku has one solution, and a search
+ * that is asked for 20,000 matching scenarios finds it 20,000 times.) But to someone
+ * looking at scenarios one at a time, the second time is nothing new.
  */
-export function matchingRow(view: View, k: number): number | null {
+export function distinctRows(view: View, choices: string[]): number[] {
   const { matching, mask } = view;
-  if (k < 0) return null;
-  if (!mask) return k < matching.n ? k : null;
+  const columns = cannotRepeat(view) ? [] : choices.map((id) => matching.columns[id] ?? []);
+  const seen = new Set<string>();
+  const rows: number[] = [];
   for (let i = 0; i < matching.n; i++) {
-    if (mask[i] && k-- === 0) return i;
+    if (mask && !mask[i]) continue;
+    if (columns.length > 0) {
+      let key = '';
+      for (const column of columns) key += valueKey(column[i]) + '\n';
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    rows.push(i);
   }
-  return null;
+  return rows;
+}
+
+/**
+ * True where there is no need to look for repeats, which saves comparing 100,000 rows
+ * choice by choice. An exhaustive run visits each scenario once. And draws made
+ * independently don't come out the same twice when a choice is continuous, or when
+ * there are so many scenarios that the chance of any two of the draws being the same is
+ * under one in a million. (None of this holds for scenarios that were sought out: each
+ * of those is a small change from another, or no change.)
+ */
+function cannotRepeat(view: View): boolean {
+  if (isFocused(view)) return false;
+  const { mode, compiled, n } = view.all;
+  return mode === 'exhaustive' || compiled.continuous || compiled.cardinality > n * n * 500_000;
 }
 
 /** How many scenarios satisfy the filters (out of view.matching.n). */

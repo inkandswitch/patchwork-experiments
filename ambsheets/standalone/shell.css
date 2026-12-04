@@ -46,7 +46,7 @@ noscript {
 
 .shell {
   display: grid;
-  grid-template: auto minmax(0, 1fr) / 232px minmax(0, 1fr);
+  grid-template: auto minmax(0, 1fr) / 204px minmax(0, 1fr);
   height: 100%;
 }
 
@@ -78,9 +78,9 @@ noscript {
 .masthead {
   grid-column: 1 / -1;
   display: flex;
-  align-items: baseline;
-  gap: 14px;
-  padding: 9px 16px;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 12px;
   border-bottom: 1px solid var(--shell-border);
 }
 
@@ -106,8 +106,19 @@ noscript {
   white-space: nowrap;
 }
 
-.menu-button {
-  display: none;
+/* The Sheets button puts the list away and brings it back. */
+.menu-button[aria-expanded='true'] {
+  background: var(--shell-chosen);
+}
+
+@media (min-width: 1001px) {
+  .shell[data-list-hidden] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shell[data-list-hidden] .shelf {
+    display: none;
+  }
 }
 
 /* ---------- the shelf ---------- */
@@ -160,6 +171,12 @@ noscript {
   display: flex;
   gap: 6px;
   margin: 8px 6px 22px;
+}
+
+.shelf-actions button {
+  flex: 1;
+  padding: 3px 4px;
+  white-space: nowrap;
 }
 
 .shelf .examples a {
@@ -263,13 +280,8 @@ main {
   }
 
   .masthead {
-    align-items: center;
     gap: 10px;
     padding: 7px 10px;
-  }
-
-  .menu-button {
-    display: block;
   }
 
   .shelf {
