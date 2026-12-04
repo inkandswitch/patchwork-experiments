@@ -11,9 +11,13 @@ import { writeCatalogue } from "../providers/catalogue.js"
 import { readKey, readRelay, SEARCH_KEY_ID } from "../providers/keys.js"
 import { TIERS, DEFAULT_TIER_MODELS } from "../workflow/plan.js"
 
+// The sessions here run on OpenRouter with an API key; the default provider
+// is the ChatGPT plan, so they say so.
+const ON_OPENROUTER = { providerId: "openrouter", model: "~anthropic/claude-opus-latest" }
+
 const session = (config = {}) => {
   const doc = {}
-  initSession(doc, {})
+  initSession(doc, { config: ON_OPENROUTER })
   Object.assign(doc.config, config)
   return doc
 }

@@ -88,14 +88,19 @@ export function _resetIds() {
 // what sends open-weight reasoning models into verbatim thinking loops. The
 // model catalogue carries each model's defaults; the settings panel shows them.
 // Anything set here is an explicit override and travels with the session.
+// The provider a session starts on, and the one read when a session's config
+// names none. The ChatGPT plan (OpenAI); OpenRouter is a choice in settings.
+export const DEFAULT_PROVIDER_ID = "chatgpt"
+
 export const DEFAULT_CONFIG = {
-  providerId: "openrouter",
-  // The alias follows the newest Opus, so the default does not age.
-  model: "~anthropic/claude-opus-latest",
+  providerId: DEFAULT_PROVIDER_ID,
+  // The ChatGPT provider's own DEFAULT_MODEL (providers/chatgpt.js), written
+  // out because this module imports nothing; a test holds the two together.
+  model: "gpt-6.2-sol",
   // Room for a long tool call — a whole file, a workflow's steps. At 8192 a
   // real session's workflow_start was cut off mid-arguments and the turn was
   // lost. Only what is generated is paid for; it is capped at each model's own
-  // limit (providers/openrouter.js).
+  // limit.
   params: { maxTokens: 16000 },
   // On: a session can split a large job across several. The limits and the
   // tier models are the plan's defaults (workflow/plan.js) until set here.

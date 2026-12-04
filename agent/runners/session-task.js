@@ -41,6 +41,7 @@ import { relayFetch, laneFetch, throughRelay } from "../net/relay.js"
 import { braveSearch } from "../tools/web.js"
 import { Automerge } from "../host/modules.js"
 import { taskClient, tryHostImport } from "../host/import.js"
+import { DEFAULT_PROVIDER_ID } from "../session/schema.js"
 
 /** Whether this is a Node host's thread rather than a browser's run worker. */
 const inNode = () => typeof process !== "undefined" && !!process.versions?.node
@@ -101,7 +102,7 @@ export default async function sessionTask(input, ctx) {
 
   const handle = await ctx.repo.find(input.session, { signal: ctx.signal })
   const config = () => handle.doc()?.config ?? {}
-  const providerId = () => config().providerId ?? "openrouter"
+  const providerId = () => config().providerId ?? DEFAULT_PROVIDER_ID
   const { fetchImpl, direct } = await runFetch({ relay: keys.relay })
   const plugins = await tryHostImport("plugins")
 

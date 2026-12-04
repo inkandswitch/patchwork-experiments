@@ -21,6 +21,10 @@ import { AmbientAgent } from "./ambient.js"
 import { initSession } from "../session/schema.js"
 import { _reset as resetRunners } from "../runners/page.js"
 
+// The sessions here run on OpenRouter with an API key; the default provider
+// is the ChatGPT plan, so they say so.
+const ON_OPENROUTER = { providerId: "openrouter", model: "~anthropic/claude-opus-latest" }
+
 // ---- the seam itself (real implementation) --------------------------------
 
 const realVoice = await vi.importActual("./voice.js")
@@ -99,7 +103,7 @@ describe("loadTranscript", () => {
 let counter = 0
 function fakeHandle() {
   const doc = {}
-  initSession(doc, { subject: "automerge:subject" })
+  initSession(doc, { subject: "automerge:subject", config: ON_OPENROUTER })
   const listeners = new Set()
   return {
     url: `automerge:voice${++counter}`,

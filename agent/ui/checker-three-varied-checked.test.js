@@ -23,6 +23,10 @@ import { workflowReopen, workflowStop } from "../workflow/tools.js"
 import { WorkflowView } from "./workflow-view.js"
 import { standIn } from "../fixtures/tasks-stand-in.js"
 
+// The sessions here run on OpenRouter with an API key; the default provider
+// is the ChatGPT plan, so they say so.
+const ON_OPENROUTER = { providerId: "openrouter", model: "~anthropic/claude-opus-latest" }
+
 await initSubduction()
 
 /** Made up. */
@@ -46,7 +50,7 @@ afterEach(() => {
 function sessionIn(repo, turns) {
   const handle = repo.create()
   handle.change((d) => {
-    initSession(d, {})
+    initSession(d, { config: ON_OPENROUTER })
     d.turns.push(...turns)
     d.burst = null
   })

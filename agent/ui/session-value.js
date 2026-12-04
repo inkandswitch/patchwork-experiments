@@ -34,7 +34,7 @@
  *   }
  */
 
-import { STATUS, WHERE, CALL, unknownBlocks, versionStanding } from "../session/schema.js"
+import { STATUS, WHERE, CALL, unknownBlocks, versionStanding, DEFAULT_PROVIDER_ID } from "../session/schema.js"
 import { callsAwaitingApproval, questionsAwaitingAnswer, runnableCalls, unansweredCalls } from "../session/calls.js"
 import { sessionTitle } from "../session/title.js"
 import { formatCost } from "../session/usage.js"
@@ -250,7 +250,7 @@ export function sessionValue(doc, local) {
     title: titleLine(doc, local.subjectTitle ?? null),
     cost: costLine(doc.usage),
     model: modelLabel(doc.config),
-    provider: doc.config?.providerId ?? "openrouter",
+    provider: doc.config?.providerId ?? DEFAULT_PROVIDER_ID,
     workflow: workflowLink(doc, local.workflowTitle ?? null),
     place: local.place ?? null,
     hint: hintOf(facts),

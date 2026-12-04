@@ -19,6 +19,7 @@
  */
 
 import { defaultsOf } from "../providers/index.js"
+import { DEFAULT_PROVIDER_ID } from "../session/schema.js"
 
 export const TIERS = ["deep", "standard", "fast"]
 
@@ -37,7 +38,7 @@ export const DEFAULT_TIER_MODELS = {
  * names them (a ChatGPT plan's slugs are not OpenRouter's), else the above.
  */
 export function tierModelsFor(providerId) {
-  return { ...DEFAULT_TIER_MODELS, ...(defaultsOf(providerId ?? "openrouter").tiers ?? {}) }
+  return { ...DEFAULT_TIER_MODELS, ...(defaultsOf(providerId ?? DEFAULT_PROVIDER_ID).tiers ?? {}) }
 }
 
 /**

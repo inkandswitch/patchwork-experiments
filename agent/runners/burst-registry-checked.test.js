@@ -25,6 +25,10 @@ import { loadPluginTools } from "../assembly/plugins.js"
 import { pageCalls } from "./page.js"
 import sessionTask from "./session-task.js"
 
+// The sessions here run on OpenRouter with an API key; the default provider
+// is the ChatGPT plan, so they say so.
+const ON_OPENROUTER = { providerId: "openrouter", model: "~anthropic/claude-opus-latest" }
+
 await initSubduction()
 
 _holdClient(standIn({ recordsOf: (task) => task?.runs ?? [], isStop: (record) => record.id.startsWith("stop-") }))
@@ -67,7 +71,7 @@ async function world() {
   const repo = new Repo({ network: [] })
   const session = repo.create()
   session.change((d) => {
-    initSession(d, {})
+    initSession(d, { config: ON_OPENROUTER })
     d.config.model = "made/up-model"
     d.turns.push(makeTurn("user", [textBlock("hello")]))
     d.burst = null

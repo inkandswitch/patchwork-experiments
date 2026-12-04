@@ -28,6 +28,10 @@ import { _reset, askFor, stopFor, takeOverFor, retireEarlier } from "../runners/
 import { handleStore } from "../kernel/store.js"
 import { standIn } from "../fixtures/tasks-stand-in.js"
 
+// The sessions here run on OpenRouter with an API key; the default provider
+// is the ChatGPT plan, so they say so.
+const ON_OPENROUTER = { providerId: "openrouter", model: "~anthropic/claude-opus-latest" }
+
 const handleStoreOf = (handle) => handleStore(handle, A.splice)
 
 await initSubduction()
@@ -146,7 +150,7 @@ function makePool({ repo, provider, poolId = "pool-here", waitForNetwork = undef
 function sessionIn(repo, turns = [], fields = {}) {
   const handle = repo.create()
   handle.change((d) => {
-    initSession(d, {})
+    initSession(d, { config: ON_OPENROUTER })
     d.turns.push(...turns)
     Object.assign(d, fields)
   })
@@ -345,7 +349,7 @@ describe("marks nobody will release", () => {
   // page" with no Take over); fixed: a claim not held here offers it.
   it("Take over is offered for a page that died mid-call (its claim in `burst`, its call running), as the specification names", () => {
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     doc.turns.push(makeTurn("user", [textBlock("make a note")]))
     const call = callBlock("doc_create", { datatype: "note" }, { id: "p1", status: CALL.running, where: "host" })
     call.runner = "claim-dead"

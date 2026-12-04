@@ -49,6 +49,7 @@ import { createSettingsPanel, switchProvider } from "./settings-panel.js"
 import { sessionValue } from "./session-value.js"
 import { watchNames, myContactUrl } from "./names.js"
 import { ensureStyles } from "./styles.js"
+import { DEFAULT_PROVIDER_ID } from "../session/schema.js"
 
 ensureStyles()
 
@@ -341,8 +342,8 @@ export function AgentTool(handle, element, options = {}) {
     const tasks = clientHere()
     return sessionValue(doc, {
       mode,
-      hasKey: hasCredential(doc.config?.providerId ?? "openrouter"),
-      signIn: signsIn(doc.config?.providerId ?? "openrouter"),
+      hasKey: hasCredential(doc.config?.providerId ?? DEFAULT_PROVIDER_ID),
+      signIn: signsIn(doc.config?.providerId ?? DEFAULT_PROVIDER_ID),
       keysSettled,
       work,
       askFailed,

@@ -34,7 +34,7 @@
  * its plan does not name ends before it writes (`not-the-step`).
  */
 
-import { initSession, CALL } from "../session/schema.js"
+import { initSession, CALL, DEFAULT_PROVIDER_ID } from "../session/schema.js"
 import { STOP, stopOf, statusOf, isMoneyStop } from "../session/status.js"
 import { makeTurn, textBlock, lastTurn } from "../session/blocks.js"
 import { stopSession, speak } from "../session/recovery.js"
@@ -641,7 +641,7 @@ export class WorkflowDriver {
         // person's.
         subject: web ? null : step.subject ?? plan.subject ?? null,
         config: {
-          providerId: orchestrator?.config?.providerId ?? "openrouter",
+          providerId: orchestrator?.config?.providerId ?? DEFAULT_PROVIDER_ID,
           model: plan.tiers?.[step.tier],
           params: { maxTokens: orchestrator?.config?.params?.maxTokens ?? 16000 },
           // Workflows do not nest: a step never orchestrates.

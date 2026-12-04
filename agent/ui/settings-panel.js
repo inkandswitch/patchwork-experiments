@@ -42,7 +42,7 @@ import { loadCatalogue } from "../providers/catalogue.js"
 import { laneFetch } from "../net/relay.js"
 import { getProvider, listProviders, defaultsOf } from "../providers/index.js"
 import { USAGE_URL } from "../providers/chatgpt.js"
-import { DEFAULT_CONFIG } from "../session/schema.js"
+import { DEFAULT_CONFIG, DEFAULT_PROVIDER_ID } from "../session/schema.js"
 import { DEFAULT_LIMITS, TIERS, tierModelsFor } from "../workflow/plan.js"
 import { morph } from "./morph.js"
 
@@ -67,7 +67,7 @@ const PROVIDER_BLURB = {
  */
 export function settingsValue(doc, models = null) {
   const config = doc?.config ?? {}
-  const providerId = config.providerId ?? "openrouter"
+  const providerId = config.providerId ?? DEFAULT_PROVIDER_ID
   const info = (models ?? []).find((m) => m.id === config.model) ?? null
   const chosen = config.params?.reasoning?.effort ?? ""
   const efforts = info?.efforts ?? []
@@ -131,7 +131,7 @@ function defaultsNote(info, params) {
  * between OpenRouter and a ChatGPT plan and back keeps both choices.
  */
 export function switchProvider(config, next) {
-  const from = config.providerId ?? "openrouter"
+  const from = config.providerId ?? DEFAULT_PROVIDER_ID
   if (from === next) return false
   if (!config.models) config.models = {}
   if (config.model) config.models[from] = config.model
@@ -155,7 +155,7 @@ export function chatGPTState(status) {
 export function createSettingsPanel({ store, onKey = () => {}, onChange = () => {} }) {
   const element = el("dialog", "agent-settings")
   element.setAttribute("aria-label", "Agent settings")
-  const providerId = () => store.doc()?.config?.providerId ?? "openrouter"
+  const providerId = () => store.doc()?.config?.providerId ?? DEFAULT_PROVIDER_ID
 
   const head = el("header", "agent-settings-head")
   const close = el("button", "agent-settings-close", "×")
@@ -680,7 +680,7 @@ export function createSettingsPanel({ store, onKey = () => {}, onChange = () => 
   })
 
   function render(doc) {
-    const v = settingsValue(doc, modelsFor === (doc?.config?.providerId ?? "openrouter") ? models : null)
+    const v = settingsValue(doc, modelsFor === (doc?.config?.providerId ?? DEFAULT_PROVIDER_ID) ? models : null)
     // `doc` is the session document; the focused element lives on the DOM one.
     // Never overwrite a field while it is being typed in.
     const focused = element.ownerDocument?.activeElement

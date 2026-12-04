@@ -19,12 +19,16 @@ import { standIn, install } from "../fixtures/tasks-stand-in.js"
 import { setHostUrls } from "../host/urls.js"
 import { join } from "node:path"
 
+// The sessions here run on OpenRouter with an API key; the default provider
+// is the ChatGPT plan, so they say so.
+const ON_OPENROUTER = { providerId: "openrouter", model: "~anthropic/claude-opus-latest" }
+
 /** A DocHandle double with the parts the tool actually uses. */
 let handleCounter = 0
 
 function fakeHandle(seed = {}) {
   const doc = {}
-  initSession(doc, seed)
+  initSession(doc, { ...seed, config: { ...ON_OPENROUTER, ...seed.config } })
   const listeners = new Set()
   return {
     // Distinct per handle: a page follows a session by its url, so a shared
@@ -410,7 +414,7 @@ describe("transcript rendering", () => {
 
   it("renders text as text, never as markup", () => {
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     doc.turns.push(makeTurn("user", [textBlock("<img src=x onerror=alert(1)>")]))
 
     const container = document.createElement("div")
@@ -422,7 +426,7 @@ describe("transcript rendering", () => {
 
   it("collapses a tool call to one line, with its result inside", () => {
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     doc.turns.push(makeTurn("assistant", [callBlock("fs_read", { path: "tool.js" }, { id: "c1", status: CALL.done })]))
     doc.turns.push(makeTurn("tool", [resultBlock("c1", "line one\nline two")]))
 
@@ -439,7 +443,7 @@ describe("transcript rendering", () => {
 
   it("leaves a failed call open, because failure should not need a click", () => {
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     doc.turns.push(makeTurn("assistant", [callBlock("doc_edit", {}, { id: "c1", status: CALL.error })]))
     doc.turns.push(makeTurn("tool", [resultBlock("c1", "Error: no such path", { isError: true })]))
 
@@ -453,7 +457,7 @@ describe("transcript rendering", () => {
 
   it("shows an approval card with the exact input, and reports the choice", () => {
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     doc.turns.push(
       makeTurn("assistant", [
         pendingCall({ id: "doc_edit", risk: "write", target: "none" }, { ops: [{ path: [], range: "title", value: "Soup" }] }, { id: "c1" }),
@@ -479,7 +483,7 @@ describe("transcript rendering", () => {
 
   it("offers page, section and site scopes when the call names a URL", () => {
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     doc.turns.push(
       makeTurn("assistant", [
         pendingCall(toolOf("web_fetch"), { url: "https://docs.python.org/3/library/os.html" }, { id: "c1" }),
@@ -507,7 +511,7 @@ describe("transcript rendering", () => {
   it("shows a captured image in the log, not only inside the call", () => {
     const image = "data:image/jpeg;base64,AAAA"
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     doc.turns.push(makeTurn("assistant", [callBlock("view_screenshot", {}, { id: "c1", status: CALL.done })]))
     doc.turns.push(makeTurn("tool", [resultBlock("c1", "Captured 400×200 via dom.", { image, summary: "screenshot" })]))
 
@@ -527,7 +531,7 @@ describe("transcript rendering", () => {
 
   it("labels a tall screenshot's cropped preview and enlarges the original image", () => {
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     const image = "data:image/jpeg;base64,AAAA"
     doc.turns.push(makeTurn("assistant", [callBlock("view_screenshot", {}, { id: "c1", status: CALL.done })]))
     doc.turns.push(makeTurn("tool", [resultBlock("c1", "Captured.", { image })]))
@@ -547,7 +551,7 @@ describe("transcript rendering", () => {
   it("keeps an enlarged image enlarged across a re-render", () => {
     const image = "data:image/jpeg;base64,BBBB"
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     doc.turns.push(makeTurn("assistant", [callBlock("view_screenshot", {}, { id: "c1", status: CALL.done })]))
     doc.turns.push(makeTurn("tool", [resultBlock("c1", "Captured.", { image })]))
 
@@ -562,7 +566,7 @@ describe("transcript rendering", () => {
 
   it("links the document a tool saved its content into", () => {
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     doc.turns.push(makeTurn("assistant", [callBlock("web_fetch", { url: "https://x.test/a" }, { id: "c1", status: CALL.done })]))
     doc.turns.push(
       makeTurn("tool", [
@@ -584,7 +588,7 @@ describe("transcript rendering", () => {
 
   it("renders prose as markdown rather than as a wall of text", () => {
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     doc.turns.push(
       makeTurn("assistant", [textBlock("## Findings\n\n- one **important** thing\n- see [the docs](https://x.test/)")])
     )
@@ -600,7 +604,7 @@ describe("transcript rendering", () => {
 
   it("keeps a call open across re-renders once you have opened it", () => {
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     doc.turns.push(makeTurn("assistant", [callBlock("fs_read", {}, { id: "c1", status: CALL.done })]))
 
     const uiState = state()
@@ -617,7 +621,7 @@ describe("transcript rendering", () => {
 
   it("hides reasoning behind a summary", () => {
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     doc.turns.push(makeTurn("assistant", [{ type: "reasoning", id: "r1", text: "one two three" }]))
 
     const container = document.createElement("div")
@@ -692,7 +696,7 @@ describe("an approval a person can actually see", () => {
 
   function pendingCall(tool = "web_fetch", input = { url: "https://docs.python.org/3/library/os.html" }) {
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     doc.turns.push(makeTurn("assistant", [callBlock(tool, input, { id: "c1", status: CALL.pending })]))
     const container = document.createElement("div")
     renderTranscript(container, doc, state(), { decide: () => {} })
@@ -720,7 +724,7 @@ describe("an approval for a call that will ask again anyway", () => {
 
   function card(tool, input) {
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     doc.turns.push(makeTurn("assistant", [pendingCall(toolOf(tool), input, { id: "c1" })]))
     const container = document.createElement("div")
     renderTranscript(container, doc, state(), { decide: () => {} })
@@ -748,7 +752,7 @@ describe("an approval for a call that will ask again anyway", () => {
 
   it("offers none for a call that does not say what it asks: a call to a tool its runner did not know", () => {
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     doc.turns.push(makeTurn("assistant", [callBlock("gone_tool", { url: "https://x.test/" }, { id: "c1", status: CALL.pending })]))
     const container = document.createElement("div")
     renderTranscript(container, doc, state(), { decide: () => {} })

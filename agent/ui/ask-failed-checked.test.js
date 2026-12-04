@@ -15,6 +15,10 @@ import { askFor, followWorkFor, _reset } from "../runners/page.js"
 import { sessionValue } from "./session-value.js"
 import { standIn as taskClientOf } from "../fixtures/tasks-stand-in.js"
 
+// The sessions here run on OpenRouter with an API key; the default provider
+// is the ChatGPT plan, so they say so.
+const ON_OPENROUTER = { providerId: "openrouter", model: "~anthropic/claude-opus-latest" }
+
 await initSubduction()
 
 const KEY = "patchwork-agent:key:openrouter"
@@ -52,7 +56,7 @@ function standIn({ why = `Invalid AutomergeUrl: 'null' while opening ${QUEUE}#4a
 function sessionIn(repo) {
   const handle = repo.create()
   handle.change((d) => {
-    initSession(d, {})
+    initSession(d, { config: ON_OPENROUTER })
     d.burst = null
     d.turns.push(makeTurn("user", [textBlock("hello")]))
   })

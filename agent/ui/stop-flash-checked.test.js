@@ -18,6 +18,10 @@ import { _reset } from "../runners/page.js"
 import { AgentTool } from "./session-view.js"
 import { standIn } from "../fixtures/tasks-stand-in.js"
 
+// The sessions here run on OpenRouter with an API key; the default provider
+// is the ChatGPT plan, so they say so.
+const ON_OPENROUTER = { providerId: "openrouter", model: "~anthropic/claude-opus-latest" }
+
 await initSubduction()
 
 /** Real time, kept before the clock is faked: a step lets real work (a dynamic import) finish. */
@@ -97,7 +101,7 @@ function mounted(opts) {
   const repo = new Repo({ network: [] })
   const handle = repo.create()
   handle.change((d) => {
-    initSession(d, {})
+    initSession(d, { config: ON_OPENROUTER })
     d.burst = null
     d.turns.push(makeTurn("user", [textBlock("hello")]))
   })

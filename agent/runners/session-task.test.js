@@ -23,6 +23,10 @@ import { loadPluginTools } from "../assembly/plugins.js"
 import { pageCalls } from "./page.js"
 import sessionTask, { runFetch, rebased, runsOfTask } from "./session-task.js"
 
+// The sessions here run on OpenRouter with an API key; the default provider
+// is the ChatGPT plan, so they say so.
+const ON_OPENROUTER = { providerId: "openrouter", model: "~anthropic/claude-opus-latest" }
+
 await initSubduction()
 
 // A stop is what the client's isStop says it is: here, a record whose id says so.
@@ -71,7 +75,7 @@ async function world({ burst = null, runs = ["run-1"] } = {}) {
   await noteWrite.execute({ name: "Boat names", content: "# Boat names\nThe sloop is called Kestrel.\n" }, { repo, rootFolderUrl: root.url, splice })
   const session = repo.create()
   session.change((d) => {
-    initSession(d, {})
+    initSession(d, { config: ON_OPENROUTER })
     d.config.model = "made/up-model"
     d.turns.push(makeTurn("user", [textBlock("hello")]))
     d.burst = burst

@@ -43,6 +43,16 @@ const CALL = { id: "fc_1", type: "function_call", call_id: "call_a", name: "doc_
 
 beforeEach(() => _resetTurnedDown())
 
+describe("the default", () => {
+  it("is where a new session starts, on the provider's own model", async () => {
+    const { DEFAULT_CONFIG, DEFAULT_PROVIDER_ID } = await import("../session/schema.js")
+    const chatgpt = await import("./chatgpt.js")
+    expect(DEFAULT_PROVIDER_ID).toBe(chatgpt.id)
+    expect(DEFAULT_CONFIG.providerId).toBe(chatgpt.id)
+    expect(DEFAULT_CONFIG.model).toBe(chatgpt.DEFAULT_MODEL)
+  })
+})
+
 describe("the request", () => {
   it("sends the system prompt as the first input, a developer message, with no cache breakpoint (the plan route refuses one)", () => {
     const body = buildBody({ system: "Be useful.", messages: [], model: "m" })

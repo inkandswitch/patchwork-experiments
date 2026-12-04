@@ -11,6 +11,10 @@ import { say } from "../kernel/loop.js"
 import { memoryStore } from "../kernel/store.js"
 import { _reset as resetRunners } from "../runners/page.js"
 
+// The sessions here run on OpenRouter with an API key; the default provider
+// is the ChatGPT plan, so they say so.
+const ON_OPENROUTER = { providerId: "openrouter", model: "~anthropic/claude-opus-latest" }
+
 // ---- doubles -------------------------------------------------------------
 
 let counter = 0
@@ -147,7 +151,7 @@ describe("the context block", () => {
 
   it("is sent ahead of the words it explains", () => {
     const doc = {}
-    initSession(doc)
+    initSession(doc, { config: ON_OPENROUTER })
     const store = memoryStore(doc)
     say(store, "fix the typo here", null, { focused: { url: "automerge:a", title: "Soup" } })
     const [message] = toRequest(store.doc()).messages
@@ -158,7 +162,7 @@ describe("the context block", () => {
 
   it("is left out when nothing was open", () => {
     const doc = {}
-    initSession(doc)
+    initSession(doc, { config: ON_OPENROUTER })
     const store = memoryStore(doc)
     say(store, "hello", null, { focused: null, open: [] })
     expect(store.doc().turns[0].blocks.map((b) => b.type)).toEqual(["text"])
@@ -167,7 +171,7 @@ describe("the context block", () => {
   it("does not become the session's title", async () => {
     const { sessionTitle } = await import("../session/title.js")
     const doc = {}
-    initSession(doc)
+    initSession(doc, { config: ON_OPENROUTER })
     doc.turns.push(
       makeTurn("user", [contextBlock({ focused: { url: "automerge:a", title: "Soup" } }), textBlock("rename it")])
     )
@@ -311,6 +315,8 @@ describe("the ambient box", () => {
     press("j")
     await vi.waitFor(() => expect(box().querySelector("textarea")).toBeTruthy())
     const session = repo.handles.get(storage().sessionUrl)
+    // The box starts a session on the default provider; this one has a key.
+    session.change((d) => Object.assign(d.config, ON_OPENROUTER))
 
     // Docked or not, clicking into the session itself does not make the agent
     // the subject of its own conversation: "this" is still the soup.

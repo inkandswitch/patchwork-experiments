@@ -17,6 +17,10 @@ import { getDriver, sessionHolder, _resetDrivers } from "../workflow/driver.js"
 import { initPlan, beginStep, cancelStep, changePlan, STEP } from "../workflow/plan.js"
 import { standIn } from "../fixtures/tasks-stand-in.js"
 
+// The sessions here run on OpenRouter with an API key; the default provider
+// is the ChatGPT plan, so they say so.
+const ON_OPENROUTER = { providerId: "openrouter", model: "~anthropic/claude-opus-latest" }
+
 await initSubduction()
 
 const KEY = "patchwork-agent:key:openrouter"
@@ -39,7 +43,7 @@ afterEach(() => {
 function sessionIn(repo, turns = [makeTurn("user", [textBlock("hello")])], fields = {}) {
   const handle = repo.create()
   handle.change((d) => {
-    initSession(d, {})
+    initSession(d, { config: ON_OPENROUTER })
     d.turns.push(...turns)
     d.burst = null
     Object.assign(d, fields)

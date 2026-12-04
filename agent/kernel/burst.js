@@ -41,7 +41,7 @@ import { maintainSessionFolder } from "../session/folders.js"
 import { STOP, stopOf, stoppedFromOutside } from "../session/status.js"
 import { settleDebris, markReconnecting } from "../session/recovery.js"
 import { makeTurn, noticeBlock } from "../session/blocks.js"
-import { WHERE, unknownBlocks, versionStanding } from "../session/schema.js"
+import { WHERE, unknownBlocks, versionStanding, DEFAULT_PROVIDER_ID } from "../session/schema.js"
 import { needsWork, prepareRun, fullContext } from "./runner.js"
 import { run as runLoop, OUTCOME } from "./loop.js"
 import { guardedStore, handleStore } from "./store.js"
@@ -288,7 +288,7 @@ export async function runBurst(ctx, opts) {
     if (opts.getModelInfo) {
       try {
         const config = store.doc()?.config ?? {}
-        modelInfo = await opts.getModelInfo(config.model ?? null, config.providerId ?? "openrouter")
+        modelInfo = await opts.getModelInfo(config.model ?? null, config.providerId ?? DEFAULT_PROVIDER_ID)
       } catch {
         modelInfo = null
       }

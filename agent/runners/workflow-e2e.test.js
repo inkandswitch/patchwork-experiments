@@ -26,6 +26,10 @@ import { guardedFetch } from "../net/guard.js"
 import { BUILTIN_TOOLS } from "../assembly/builtin.js"
 import { statusOf } from "../session/status.js"
 
+// The sessions here run on OpenRouter with an API key; the default provider
+// is the ChatGPT plan, so they say so.
+const ON_OPENROUTER = { providerId: "openrouter", model: "~anthropic/claude-opus-latest" }
+
 await initSubduction()
 
 const STEPS = [
@@ -80,7 +84,7 @@ describe("a workflow, end to end", () => {
     // The orchestrator: starts the workflow, says so, and on being woken sums up.
     const orchestrator = repo.create({})
     orchestrator.change((d) => {
-      initSession(d, { subject: "automerge:subject", config: { workflows: { enabled: true, parallel: 2 } } })
+      initSession(d, { subject: "automerge:subject", config: { ...ON_OPENROUTER, workflows: { enabled: true, parallel: 2 } } })
       d.turns.push(makeTurn("user", [textBlock("review A and B")]))
     })
     // After starting, it answers every wake; it may be woken more than once as
@@ -176,7 +180,7 @@ describe("a workflow, end to end", () => {
 
     const orchestrator = repo.create({})
     orchestrator.change((d) => {
-      initSession(d, { config: { workflows: { enabled: true } } })
+      initSession(d, { config: { ...ON_OPENROUTER, workflows: { enabled: true } } })
       d.turns.push(makeTurn("user", [textBlock("find pack options")]))
     })
     const steps = [
@@ -219,7 +223,7 @@ describe("a workflow, end to end", () => {
   it("refuses to start when the session's switch is off", async () => {
     const repo = new Repo({ network: [] })
     const session = repo.create({})
-    session.change((d) => initSession(d, { config: { workflows: { enabled: false } } }))
+    session.change((d) => initSession(d, { config: { ...ON_OPENROUTER, workflows: { enabled: false } } }))
     const { workflowStart } = await import("../workflow/tools.js")
     await expect(workflowStart.execute({ title: "T", goal: "G", steps: STEPS }, { session: { url: session.url, doc: () => session.doc() }, workflows: { repo } })).rejects.toThrow(/switched off/)
   })
@@ -227,7 +231,7 @@ describe("a workflow, end to end", () => {
   it("refuses a plan that cannot run, saying why", async () => {
     const repo = new Repo({ network: [] })
     const session = repo.create({})
-    session.change((d) => initSession(d, { config: { workflows: { enabled: true } } }))
+    session.change((d) => initSession(d, { config: { ...ON_OPENROUTER, workflows: { enabled: true } } }))
     const { workflowStart } = await import("../workflow/tools.js")
     const circular = [STEPS[0], { ...STEPS[1], after: ["judge"] }, STEPS[2]]
     await expect(workflowStart.execute({ title: "T", goal: "G", steps: circular }, { session: { url: session.url, doc: () => session.doc() }, workflows: { repo } })).rejects.toThrow(/in a circle/)

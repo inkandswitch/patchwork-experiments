@@ -78,7 +78,7 @@ describe("reading an image file shows the image", () => {
 describe("a message with attachments", () => {
   function session() {
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     return memoryStore(doc)
   }
 
@@ -103,7 +103,7 @@ describe("a message with attachments", () => {
 
   it("shares the image budget with screenshots: the older are named, not re-sent", () => {
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     doc.turns = [makeTurn("user", [textBlock("one"), attachmentBlock({ url: "automerge:a", name: "a.png", image: "data:image/png;base64,A" })])]
     for (let i = 0; i < 2; i++) {
       doc.turns.push(makeTurn("assistant", [callBlock("view_screenshot", {}, { id: `c${i}`, status: CALL.done })]))
@@ -117,7 +117,7 @@ describe("a message with attachments", () => {
 
   it("a refused image is not sent again", () => {
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     doc.turns = [makeTurn("user", [textBlock("see"), attachmentBlock({ url: "automerge:a", name: "a.png", image: "data:image/png;base64,A" })])]
     rejectSentImages(doc)
     expect(toRequest(doc).messages[0].content.some((p) => p.type === "image")).toBe(false)
@@ -134,7 +134,7 @@ describe("a message with attachments", () => {
 
   it("shows each attachment on the message, as a link, with the image", () => {
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     doc.turns = [makeTurn("user", [textBlock("see"), attachmentBlock({ url: "automerge:hull", name: "hull.png", image: "data:image/png;base64,A" })])]
     const container = document.createElement("div")
     renderTranscript(container, doc, { open: new Set(), names: new Map(), subject: null, heads: {} }, {})
@@ -236,6 +236,10 @@ describe("the tray of what goes with the next message", () => {
 import { AgentTool } from "./session-view.js"
 import { _reset as resetRunners } from "../runners/page.js"
 
+// The sessions here run on OpenRouter with an API key; the default provider
+// is the ChatGPT plan, so they say so.
+const ON_OPENROUTER = { providerId: "openrouter", model: "~anthropic/claude-opus-latest" }
+
 describe("in the session view", () => {
   it("a document dropped on the composer goes with the next message", async () => {
     resetRunners()
@@ -243,7 +247,7 @@ describe("in the session view", () => {
     // Send is disabled without a key.
     localStorage.setItem("patchwork-agent:key:openrouter", "sk-or-test")
     const doc = {}
-    initSession(doc, {})
+    initSession(doc, { config: ON_OPENROUTER })
     const listeners = new Set()
     const handle = {
       url: "automerge:dropsession",

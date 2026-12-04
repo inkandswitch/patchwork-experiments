@@ -85,7 +85,7 @@ import { makeTurn, resultBlock } from "../session/blocks.js"
 import { maintainSessionFolder } from "../session/folders.js"
 import { recordArtifact } from "../session/made.js"
 import { INTERRUPTED, hasDebris } from "../session/recovery.js"
-import { WHERE, CALL, unknownBlocks, versionStanding } from "../session/schema.js"
+import { WHERE, CALL, unknownBlocks, versionStanding, DEFAULT_PROVIDER_ID } from "../session/schema.js"
 import { AGENT } from "../assembly/agent.js"
 import { BUILTIN_TOOLS } from "../assembly/builtin.js"
 import { loadPluginTools, packageOf } from "../assembly/plugins.js"
@@ -271,7 +271,7 @@ export async function askFor(repo, sessionUrl, opts = {}) {
     // A sign-in's token is renewed here, by the page, so a run is handed one
     // with time in it; one that runs out mid-run ends the run, and this asks
     // again (providers/chatgpt.js renewal).
-    const providerId = doc.config?.providerId ?? "openrouter"
+    const providerId = doc.config?.providerId ?? DEFAULT_PROVIDER_ID
     let model
     try {
       model = await freshCredential(providerId)

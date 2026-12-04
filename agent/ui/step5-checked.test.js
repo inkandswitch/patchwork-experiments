@@ -23,6 +23,10 @@ import { askWork } from "../runners/ask.js"
 import { _reset } from "../runners/page.js"
 import { standIn } from "../fixtures/tasks-stand-in.js"
 
+// The sessions here run on OpenRouter with an API key; the default provider
+// is the ChatGPT plan, so they say so.
+const ON_OPENROUTER = { providerId: "openrouter", model: "~anthropic/claude-opus-latest" }
+
 await initSubduction()
 
 const KEY = "patchwork-agent:key:openrouter"
@@ -166,7 +170,7 @@ describe("a workflow with only its view open", () => {
     const repo = new Repo({ network: [] })
     const orchestrator = repo.create()
     orchestrator.change((d) => {
-      initSession(d, {})
+      initSession(d, { config: ON_OPENROUTER })
       d.config.workflows = { enabled: true, parallel: 2 }
     })
     const plan = repo.create()

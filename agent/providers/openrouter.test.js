@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest"
 import { toOpenAIMessages, toOpenAITools, buildBody, sseEvents, decodeStream, stream, models, describeModel, describeDefaults, effortsOf, ALL_EFFORTS, providerSays, refusal } from "./openrouter.js"
-import { DEFAULT_CONFIG } from "../session/schema.js"
 
 /** A ReadableStream of SSE chunks, the shape `response.body` actually has. */
 function streamOf(chunks) {
@@ -444,9 +443,6 @@ describe("effort", () => {
     expect(buildBody({ messages: [], model: "m", params: { reasoning: { effort: "max" } } }).reasoning).toEqual({ effort: "max" })
   })
 
-  it("defaults new sessions to the latest Opus", () => {
-    expect(DEFAULT_CONFIG.model).toBe("~anthropic/claude-opus-latest")
-  })
 })
 
 describe("a refused request, in words", () => {
