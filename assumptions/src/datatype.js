@@ -3,7 +3,7 @@
  */
 
 import { renderExport } from "./export.js"
-import { ASSUMPTIONS } from "./register.js"
+import { ASSUMPTIONS, writeSet } from "./register.js"
 
 const SOURCE_FORMATS = { py: "python", scad: "scad", json: "json" }
 
@@ -32,18 +32,19 @@ export const AssumptionsDatatype = {
    * through the datatype registry, so it always reads the register as it
    * is, not a pasted copy.
    *
-   * `options.for`: the URL of the document asking. The results that document
-   * computes itself (model entries whose model is it) are left out: a model
-   * reads its inputs from the register, not its own outputs, and in
-   * OpenSCAD an included `id = value` would take the place of the model's own
-   * assignment and leave it undef.
+   * `options.for`: the URL of the document asking. What a run of that
+   * document writes in the register is left out (writeSet: its own results,
+   * and every formula and check computed from them). So a model that imports
+   * the register whole never reads its own writes: its read set and write
+   * set can't meet, and its results going into the register can't change
+   * what it read. In OpenSCAD it also keeps an included `id = value` from
+   * taking the place of the model's own assignment and leaving it undef.
    */
   asSource(doc, ext, options = {}) {
     const format = SOURCE_FORMATS[String(ext ?? "").replace(/^\./, "").toLowerCase()]
     if (!format) return null
-    const asking = options?.for ? String(options.for).split("#")[0] : null
-    const own = (entry) => entry?.basis === "model" && (String(entry.model?.url ?? "").split("#")[0] === asking || Object.keys(entry.model?.ran ?? {}).includes(asking))
-    const entries = Object.fromEntries(Object.entries(doc?.entries ?? {}).filter(([, entry]) => !asking || !own(entry)))
+    const writes = options?.for ? writeSet(doc?.entries ?? {}, [options.for]) : new Set()
+    const entries = Object.fromEntries(Object.entries(doc?.entries ?? {}).filter(([id]) => !writes.has(id)))
     return renderExport(entries, { format, title: doc?.title ?? "" })
   },
 }

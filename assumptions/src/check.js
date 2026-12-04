@@ -13,17 +13,26 @@
  *               the values its own code assigns (what it ran with). Nobody
  *               copies a result by hand. A linked notebook's run record
  *               (metadata.patchwork.run, from jupyter-linked) says more: only
- *               a run that finished well counts, and its inputs are the
- *               register's entries at the heads the run read them.
+ *               a run that finished well counts, and its read set is what
+ *               it read of the register, per entry, with the value there at
+ *               the heads it read it (`model.reads`).
  * runRecord     what a model run records about the documents it read: each
  *               one's heads and code fingerprint, and when. For a model that
  *               prints nothing, a person records a run from the panel, the
  *               agent with assumptions_set.
  *
- * A run is stale when an input moved beyond its tolerance or when the code
- * of a document it read no longer has the fingerprint it ran with (see
- * evaluate in register.js). Re-running is manual for now, by a person or the
- * agent; the register only says what is out of date.
+ * A run is stale when a value it read is now different beyond its tolerance,
+ * or when the code of a document it read no longer has the fingerprint it
+ * ran with; a read of what the run itself writes is a cycle (see evaluate in
+ * register.js). Re-running is manual for now, by a person or the agent; the
+ * register only says what is out of date.
+ *
+ * A check writes only what changes a value or a verdict. Heads, times and
+ * run fingerprints say when, not what: a run that gives the same result from
+ * the same values and code is the same run, and a document whose version
+ * moved with nothing else new is the same document, so neither writes. That
+ * is what keeps the register and a model that re-renders on every change to
+ * it from answering each other.
  *
  * Sources the same way: every claim records the version of its kept source
  * its quote was found in (`seen`). When the source's fingerprint moves, the
@@ -33,10 +42,10 @@
  */
 
 import { locate, quoteIn } from "./quote.js"
-import { evaluate, materialize } from "./register.js"
+import { evaluate, materialize, writeSet } from "./register.js"
 import { observedUse } from "./uses.js"
 import { plainValue } from "./values.js"
-import { codeOf, limiter, openWithin, scanFolder, sourceFingerprint, sourceText, stopped } from "./where.js"
+import { codeOf, limiter, nameIndex, openWithin, scanFolder, sourceFingerprint, sourceText, stopped } from "./where.js"
 
 const CONCURRENCY = 8
 
@@ -152,9 +161,9 @@ async function recheckSources(repo, entries, previous, { signal = null, onProgre
 }
 
 /** Re-evaluate and write every entry's results back. Inside a change. */
-export function settle(d, at) {
+export function settle(d) {
   const evaluation = evaluate(d)
-  materialize(d, evaluation, { at })
+  materialize(d, evaluation)
   return evaluation
 }
 
@@ -183,30 +192,105 @@ function ranWith(input, record, now) {
 }
 
 /**
- * The register as a run read it, from a linked notebook's run record: for
- * each entry the run read, the heads it read the register at. An import of
- * the register (bound as a module) or a read of the whole document reads
- * every entry; a read with paths reads the entries they name — `[id, …]`
- * against the json view, `["entries", id, …]` against the raw document. The
- * first access that reads an entry wins. Map<id | "*", heads>.
+ * What a linked notebook's run record says it read of this register, per
+ * version read: [{ heads, whole, names, ids }], in the order first read.
+ * `whole` is "export" when it read the export whole (an import of the
+ * register, or the json view's root), "document" when it read the raw
+ * document whole (path [] or ["entries"]), else null. `names` are names it
+ * read from the json view (`[name, …]`, an id or id_min / id_max); `ids` are
+ * entries it read from the raw document (`["entries", id, …]`). A read with no
+ * paths reads the whole. Raw paths outside `entries` (title, scan) are not
+ * values and aren't counted.
  */
 export function registerReads(run, registerUrl) {
-  const out = new Map()
-  if (!run || !registerUrl) return out
+  const groups = new Map()
+  if (!run || !registerUrl) return []
   const mine = (url) => strip(url) === strip(registerUrl)
-  const put = (key, heads) => {
-    if (heads?.length && !out.has(key)) out.set(key, heads)
+  const group = (heads) => {
+    if (!heads?.length) return null
+    const key = [...heads].sort().join(",")
+    if (!groups.has(key)) groups.set(key, { heads: [...heads], whole: null, names: [], ids: [] })
+    return groups.get(key)
   }
-  for (const i of run.imports ?? []) if (mine(i.docUrl) && i.as !== "missing") put("*", i.heads)
+  const widen = (g, whole) => (g.whole = g.whole === "document" || whole === "document" ? "document" : whole)
+  for (const i of run.imports ?? []) {
+    const g = mine(i.docUrl) && i.as !== "missing" ? group(i.heads) : null
+    if (g) widen(g, "export")
+  }
   for (const r of run.reads ?? []) {
-    if (!mine(r.docUrl)) continue
-    if (!r.paths || r.paths.some((p) => p.length === 0)) put("*", r.heads)
+    const g = mine(r.docUrl) ? group(r.heads) : null
+    if (!g) continue
+    const json = r.as === "json"
+    if (!r.paths || r.paths.some((p) => p.length === 0 || (!json && p.length === 1 && p[0] === "entries"))) widen(g, json ? "export" : "document")
     for (const p of r.paths ?? []) {
-      const id = r.as === "json" ? p[0] : p[0] === "entries" ? p[1] : null
-      if (id) put(id, r.heads)
+      if (json && p.length) g.names.push(String(p[0]))
+      else if (!json && p.length > 1 && p[0] === "entries") g.ids.push(String(p[1]))
     }
   }
-  return out
+  return [...groups.values()]
+}
+
+/**
+ * The values a run read, for `model.reads`: for each version of the register
+ * it read (registerReads), every entry it read and its value there. What the
+ * export gave it leaves out what the run's document writes (asSource's
+ * `for`), so an export or json read can't include its own writes; a raw read
+ * can. `registerAt(heads)` gives the register's entries at those heads, or
+ * null when they aren't in its history: then the values are null, and the
+ * run's result is stale until it runs again.
+ */
+export function readValues(groups, registerAt, url) {
+  return groups.map(({ heads, whole, names, ids }) => {
+    const then = registerAt?.(heads) ?? null
+    if (!then) return { heads, whole, values: null }
+    const writes = writeSet(then, [url])
+    const exported = (id) => id in then && then[id]?.basis !== "check" && !writes.has(id)
+    const index = nameIndex(then)
+    const read = new Set()
+    if (whole === "document") for (const id of Object.keys(then)) read.add(id)
+    if (whole === "export") for (const id of Object.keys(then)) if (exported(id)) read.add(id)
+    for (const name of names) if (exported(index.get(name))) read.add(index.get(name))
+    for (const id of ids) read.add(id)
+    return { heads, whole, values: Object.fromEntries([...read].sort().map((id) => [id, plainValue(then[id]?.value ?? null)])) }
+  })
+}
+
+/** What a model record says, without when: its value, the values it read, and the code of each document. Equal for the same run read again. */
+function substance(model) {
+  return canonical({
+    value: plainValue(model?.value ?? null),
+    inputs: Object.fromEntries(Object.entries(model?.inputs ?? {}).map(([id, v]) => [id, plainValue(v ?? null)])),
+    reads: Array.isArray(model?.reads) ? model.reads.map((g) => ({ whole: g.whole ?? null, values: g.values ?? null })) : null,
+    code: Object.fromEntries(Object.entries(model?.ran ?? {}).map(([url, r]) => [url, r?.code ?? null])),
+  })
+}
+
+/**
+ * Write a model record over the one an entry has, field by field, so a run
+ * that changes one value read rewrites that value and not the whole record.
+ * Inside a change.
+ */
+export function writeModel(entry, model) {
+  if (!entry.model) {
+    entry.model = plain(model)
+    return
+  }
+  const m = entry.model
+  for (const key of Object.keys(m)) if (!(key in model)) delete m[key]
+  for (const [key, want] of Object.entries(model)) {
+    if (canonical(m[key] ?? null) === canonical(want ?? null)) continue
+    const sameShape = key === "reads" && Array.isArray(m.reads) && Array.isArray(want) && m.reads.length === want.length && want.every((g, i) => g.values && m.reads[i]?.values && (g.whole ?? null) === (m.reads[i].whole ?? null))
+    if (!sameShape) {
+      m[key] = plain(want)
+      continue
+    }
+    want.forEach((g, i) => {
+      const have = m.reads[i]
+      if (canonical(have.heads) !== canonical(g.heads)) have.heads = plain(g.heads)
+      for (const id of Object.keys(have.values)) if (!(id in g.values)) delete have.values[id]
+      for (const [id, v] of Object.entries(g.values)) if (canonical(have.values[id] ?? null) !== canonical(v ?? null)) have.values[id] = plain(v)
+    })
+  }
 }
 
 /**
@@ -243,7 +327,11 @@ export function runsToRead(doc, scan, evaluation = evaluate(doc), { registerUrl 
       if (record.run?.status === "running") break
       const run = record.run && record.run.outputs === record.runKey ? record.run : null
       if (run && (run.status !== "ok" || !run.finished)) break
-      const read = registerReads(run, registerUrl)
+      // Its read set: what the run record says it read of the register, with
+      // the values there. A run that says nothing about reading the register
+      // read its declared inputs.
+      const groups = registerReads(run, registerUrl)
+      const reads = groups.length ? readValues(groups, registerAt, url) : null
       const ran = {}
       for (const other of Object.keys(entry.model?.ran ?? {})) {
         const r = scan.docs?.[other]
@@ -255,10 +343,8 @@ export function runsToRead(doc, scan, evaluation = evaluate(doc), { registerUrl 
       // register as the run record says it read it; else what the code assigns,
       // over the register now.
       const atHeads = (input) => {
-        const heads = read.get(input) ?? read.get("*")
-        if (!heads || !registerAt) return undefined
-        const then = registerAt(heads)
-        return then ? plainValue(then[input]?.value ?? null) : undefined
+        const group = reads?.find((g) => g.values && input in g.values)
+        return group ? group.values[input] : undefined
       }
       const inputs = Object.fromEntries(
         Object.keys(entry.model?.inputs ?? {}).map((input) => {
@@ -268,25 +354,36 @@ export function runsToRead(doc, scan, evaluation = evaluate(doc), { registerUrl 
         }),
       )
       const by = { kind: "document", url, line: `${mine.part}:${mine.line}`, ...(run?.by ? { runBy: run.by } : {}) }
-      out.push({ id, url, path: record.path, value: mine.value, was: entry.model?.value ?? null, model: { ...plain(entry.model), value: mine.value, ran, ranAt: scan.time, inputs, by } })
+      const model = { ...plain(entry.model), value: mine.value, ran, ranAt: scan.time, at: [...(scan.at ?? [])], inputs, by, reads }
+      if (!reads) delete model.reads
+      // The same result from the same values and code is the run already
+      // recorded, whatever its heads, time or fingerprint: nothing to write.
+      if (substance(entry.model) !== substance(model)) out.push({ id, url, path: record.path, value: mine.value, was: entry.model?.value ?? null, model })
       break
     }
   }
   return out
 }
 
+/**
+ * What a scanned document says: its uses, code, outputs and run, without its
+ * heads, its run's fingerprint or the heads and times in its run record,
+ * which say when, not what.
+ */
+export function said(record) {
+  if (!record) return "null"
+  const { heads, runKey, run, ...rest } = record
+  const what = run ? { status: run.status ?? null, by: run.by ?? null, imports: (run.imports ?? []).map((i) => ({ docUrl: i.docUrl, as: i.as })), reads: (run.reads ?? []).map((r) => ({ docUrl: r.docUrl, as: r.as, paths: r.paths ?? null })) } : null
+  return canonical({ ...rest, run: what })
+}
+
 /** Whether a rescan says anything the saved one doesn't: a document changed, or a run is newer than the saved scan. */
-function worthSaving(previous, scan, entries) {
+export function worthSaving(previous, scan, entries) {
   if (!previous) return true
   if (Boolean(previous.truncated) !== Boolean(scan.truncated)) return true
   if (canonical(previous.unopened ?? []) !== canonical(scan.unopened ?? [])) return true
   const before = Object.keys(previous.docs ?? {})
   if (before.length !== Object.keys(scan.docs).length) return true
-  // A document whose heads moved but whose uses, code, outputs and run are the
-  // same says nothing new: saving it anyway would make a model that imports
-  // this register (and re-renders on every change to it) and the register
-  // answer each other forever.
-  const said = (record) => (record ? canonical({ ...record, heads: undefined }) : "null")
   for (const [url, record] of Object.entries(scan.docs)) if (said(previous.docs?.[url]) !== said(record)) return true
   return Object.values(entries ?? {}).some((e) => e?.basis === "model" && e.model?.ranAt && !(previous.time >= e.model.ranAt))
 }
@@ -314,13 +411,16 @@ export async function checkFolder(handle, repo, { folderUrl = null, message = "c
   if (signal?.aborted) return { scan: null, saved: false, stopped: true, runs: [] }
   scan.sources = sources
   const sourcesMoved = canonical(sources) !== canonical(doc.scan?.sources ?? {})
-  // The register at the heads a run record says the run read it at (cached per heads).
+  // The register at the heads a run record says the run read it at (cached
+  // per heads); null when they aren't in its history (a register replaced by a
+  // shallow copy, say), where a view would be the empty document.
   const views = new Map()
   const registerAt = (heads) => {
     const key = [...heads].sort().join(",")
     if (!views.has(key)) {
       try {
-        views.set(key, typeof handle.view === "function" ? plain(handle.view([...heads]).doc()?.entries ?? null) : null)
+        const known = typeof handle.containsHeads === "function" ? handle.containsHeads([...heads]) : true
+        views.set(key, known && typeof handle.view === "function" ? plain(handle.view([...heads]).doc()?.entries ?? null) : null)
       } catch {
         views.set(key, null)
       }
@@ -332,12 +432,12 @@ export async function checkFolder(handle, repo, { folderUrl = null, message = "c
   handle.change(
     (d) => {
       writeScan(d, scan)
-      for (const run of runs) if (d.entries?.[run.id]?.basis === "model") d.entries[run.id].model = plain(run.model)
+      for (const run of runs) if (d.entries?.[run.id]?.basis === "model") writeModel(d.entries[run.id], run.model)
       for (const { id, key, set } of rechecks) {
         const claim = (d.entries?.[id]?.claims ?? []).find((c) => c.key === key)
         if (claim) for (const [field, value] of Object.entries(set)) claim[field] = plain(value)
       }
-      const evaluation = settle(d, headsOf(handle))
+      const evaluation = settle(d)
       // A reference entry a model now reads: the mark is outdated, so correct it quietly.
       for (const [id, entry] of Object.entries(d.entries ?? {})) {
         if (entry.use?.intent === "reference" && observedUse(id, entry, evaluation.readers, d.scan) === "model") entry.use.intent = "model"

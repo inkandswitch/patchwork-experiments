@@ -500,17 +500,23 @@ describe("check and where", () => {
     expect(doc.entries.thermal_battery_cooling.model.inputs.pack_heat_W.nominal).toBe(60)
   })
 
-  it("knows which entries a run read: a module import or the whole document reads all; paths name entries by view", () => {
+  it("knows what a run read of the register, per version read: an import or a root reads the whole, paths name entries by view", () => {
     const R = "automerge:reg"
     const at = (h) => [h]
     const run = (imports, reads) => ({ imports, reads })
-    expect([...registerReads(run([{ docUrl: R, heads: at("a"), as: "hook" }], []), R)]).toEqual([["*", ["a"]]])
-    expect([...registerReads(run([{ docUrl: R, heads: at("a"), as: "missing" }], []), R)]).toEqual([])
-    expect([...registerReads(run([], [{ docUrl: `${R}#x`, heads: at("b"), as: "raw", paths: [["entries", "x_y", "value"], ["title"]] }]), R)]).toEqual([["x_y", ["b"]]])
-    expect([...registerReads(run([], [{ docUrl: R, heads: at("c"), as: "json", paths: [["x_y"], ["z_w"]] }]), R)]).toEqual([["x_y", ["c"]], ["z_w", ["c"]]])
-    expect([...registerReads(run([], [{ docUrl: R, heads: at("d"), as: "raw", paths: [[]] }]), R)]).toEqual([["*", ["d"]]])
-    // The first access to read an entry wins; other documents don't count.
-    expect([...registerReads(run([], [{ docUrl: "automerge:other", heads: at("e"), as: "json", paths: [["x_y"]] }, { docUrl: R, heads: at("f"), as: "json", paths: [["x_y"]] }, { docUrl: R, heads: at("g"), as: "json", paths: [["x_y"]] }]), R)]).toEqual([["x_y", ["f"]]])
+    const g = (heads, whole, names = [], ids = []) => ({ heads, whole, names, ids })
+    expect(registerReads(run([{ docUrl: R, heads: at("a"), as: "hook" }], []), R)).toEqual([g(["a"], "export")])
+    expect(registerReads(run([{ docUrl: R, heads: at("a"), as: "missing" }], []), R)).toEqual([])
+    expect(registerReads(run([], [{ docUrl: `${R}#x`, heads: at("b"), as: "raw", paths: [["entries", "x_y", "value"], ["title"]] }]), R)).toEqual([g(["b"], null, [], ["x_y"])])
+    expect(registerReads(run([], [{ docUrl: R, heads: at("c"), as: "json", paths: [["x_y"], ["z_w_max"]] }]), R)).toEqual([g(["c"], null, ["x_y", "z_w_max"])])
+    expect(registerReads(run([], [{ docUrl: R, heads: at("c"), as: "json", paths: [[]] }]), R)).toEqual([g(["c"], "export")])
+    expect(registerReads(run([], [{ docUrl: R, heads: at("d"), as: "raw", paths: [[]] }]), R)).toEqual([g(["d"], "document")])
+    expect(registerReads(run([], [{ docUrl: R, heads: at("d"), as: "raw", paths: [["entries"]] }]), R)).toEqual([g(["d"], "document")])
+    expect(registerReads(run([], [{ docUrl: R, heads: at("d"), as: "raw", paths: null }]), R)).toEqual([g(["d"], "document")])
+    // An import and a raw read of the whole at the same version: the raw read is the wider.
+    expect(registerReads(run([{ docUrl: R, heads: at("e"), as: "hook" }], [{ docUrl: R, heads: at("e"), as: "raw", paths: [[]] }]), R)).toEqual([g(["e"], "document")])
+    // Each version it read, in the order read; other documents don't count.
+    expect(registerReads(run([], [{ docUrl: "automerge:other", heads: at("e"), as: "json", paths: [["x_y"]] }, { docUrl: R, heads: at("f"), as: "json", paths: [["x_y"]] }, { docUrl: R, heads: at("g"), as: "json", paths: [["x_y"]] }]), R)).toEqual([g(["f"], null, ["x_y"]), g(["g"], null, ["x_y"])])
   })
 
   it("looks for a quote again when its source changes: still there, nothing to do; gone, the claim is no longer verified", async () => {
