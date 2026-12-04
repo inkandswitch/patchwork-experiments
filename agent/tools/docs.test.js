@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { ImmutableString } from "@automerge/automerge"
+import { Counter, ImmutableString } from "@automerge/automerge"
 import { docRead, docEdit, matchLine } from "./docs.js"
 import { docWatch } from "./watch.js"
 
@@ -113,9 +113,31 @@ describe("reading text written once", () => {
   const body = "0123456789".repeat(100)
   const repo = { async find() { return { url: "automerge:kept", doc: () => ({ content: new ImmutableString(body) }) } } }
 
+  it("shows its shape as a string, never as {val}", async () => {
+    const out = await docRead.execute({ url: "automerge:kept", shapeOnly: true }, { repo })
+    expect(out).toBe("automerge:kept /\n{ content: string(1000) }")
+  })
+
+  it("a path into it says it is text to read whole, and never offers val", async () => {
+    const at = (path) => docRead.execute({ url: "automerge:kept", path }, { repo })
+    await expect(at(["content", "val"])).rejects.toThrow('No value at /content/val. /content is text, so it has no "val": read /content itself (offset and limit page through long text).')
+    await expect(at(["contents"])).rejects.toThrow("No value at /contents. The document root has keys: content.")
+  })
+
+  it("shows a counter as its number and a date as its ISO time, never their insides", async () => {
+    const when = "2026-01-02T03:04:05.000Z"
+    const doc = { n: new Counter(3), when: new Date(when), log: [{ at: new Date(when) }] }
+    const read = (input) => docRead.execute({ url: "automerge:c", ...input }, { repo: { find: async () => ({ doc: () => doc }) } })
+    expect(JSON.parse(await read({}))).toEqual({ n: 3, when, log: [{ at: when }] })
+    expect(await read({ path: ["n"] })).toBe("3")
+    expect(await read({ shapeOnly: true })).toBe("automerge:c /\n{ n: number, when: date, log: [{ at: date } ×1] }")
+    await expect(read({ path: ["n", "value"] })).rejects.toThrow('No value at /n/value. /n is a number, so it has no "value".')
+    await expect(read({ path: ["when", "x"] })).rejects.toThrow('No value at /when/x. /when is a date, so it has no "x".')
+  })
+
   it("pages an ImmutableString like a string", async () => {
     const out = await docRead.execute({ url: "automerge:kept", path: ["content"], offset: 10, limit: 5 }, { repo })
-    expect(out).toBe("automerge:kept /content — an ImmutableString, characters 10–15 of 1000, 985 remaining (read on with offset: 15)\n\n01234")
+    expect(out).toBe("automerge:kept /content — characters 10–15 of 1000, 985 remaining (read on with offset: 15)\n\n01234")
   })
 })
 

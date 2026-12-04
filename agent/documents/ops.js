@@ -32,6 +32,11 @@
  *   cannot be spliced, by writing a new one.
  * - `set` with a value writes only what differs (writeValue), so an object
  *   sent back with one field changed is a one-field change, and merges.
+ * - A model never has to know a field is an ImmutableString, a counter or a
+ *   date: doc_read shows them as a string, a number and an ISO time, and a
+ *   value in that form written where one is (directly, inside an object sent
+ *   back, or as a new item in a list of them) is written in the field's own
+ *   form: a new ImmutableString, an increment, a Date.
  * - `test` is JSON Patch's (RFC 6902) optimistic-concurrency guard: the whole
  *   edit stops unless the document still holds what the model read.
  * - Long text goes in pieces: set or append to a missing field creates it, so
@@ -66,10 +71,10 @@ export function kindOf(value) {
   if (value === undefined) return "missing"
   if (value === null) return "null"
   if (typeof value === "string") return "text"
-  if (isImmutable(value)) return "text (an ImmutableString)"
+  if (isImmutable(value)) return "text"
   if (Array.isArray(value)) return `a list of ${value.length} item${value.length === 1 ? "" : "s"}`
   if (isBytes(value)) return `${value.byteLength} bytes`
-  if (isCounter(value)) return "a counter"
+  if (isCounter(value)) return "a number"
   if (value instanceof Date) return "a date"
   if (typeof value === "object") return "a map"
   return `a ${typeof value}`
@@ -380,7 +385,10 @@ export function sameValue(current, value) {
     return typeof a === "string" && a === b
   }
   if (isCounter(current)) return current.value === (isCounter(value) ? value.value : value)
-  if (current instanceof Date && value instanceof Date) return current.getTime() === value.getTime()
+  if (current instanceof Date) {
+    const other = value instanceof Date ? value : isoDate(value)
+    return other != null && current.getTime() === other.getTime()
+  }
   if (Array.isArray(current) && Array.isArray(value)) {
     return current.length === value.length && value.every((item, i) => sameValue(current[i], item))
   }
@@ -393,6 +401,39 @@ export function sameValue(current, value) {
 
 /** Nothing to write: equal, and not a string standing where an ImmutableString is (or the reverse). */
 const unchanged = (current, value) => sameValue(current, value) && isImmutable(current) === isImmutable(value)
+
+/**
+ * A string `value` in the form of what it replaces. doc_read shows an
+ * ImmutableString as a plain string, so a model sends a string back; written
+ * as is, it would quietly turn the field into collaborative text, and code
+ * that expects an ImmutableString there would stop finding one.
+ */
+function inFormOf(current, value) {
+  if (isImmutable(current) && typeof value === "string") return new ImmutableString(value)
+  // Dates are shown as their ISO time (documents/format.js shown).
+  if (current instanceof Date && typeof value === "string") return isoDate(value) ?? value
+  return value
+}
+
+/**
+ * A `value` in the form of the items of `list`, when they all share a form a
+ * model is shown as something else: ImmutableStrings, counters or dates. A
+ * counter written in place is incremented (writeValue); a new one is made.
+ */
+function asItemOf(list, value) {
+  if (!list.length) return value
+  if (list.every(isImmutable)) return inFormOf(list[0], value)
+  if (list.every((item) => item instanceof Date)) return inFormOf(list[0], value)
+  if (list.every(isCounter) && typeof value === "number") return new Counter(value)
+  return value
+}
+
+/** The Date an ISO time string names (as doc_read shows dates), or null for any other value. */
+function isoDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/.test(value)) return null
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? null : date
+}
 
 /**
  * Make the value at `path` equal `value`, writing only what differs.
@@ -411,6 +452,7 @@ const unchanged = (current, value) => sameValue(current, value) && isImmutable(c
 export function writeValue(draft, path, value, spliceText = null) {
   const { parent, key } = parentOf(draft, path)
   const current = parent[key]
+  value = inFormOf(current, value)
   if (unchanged(current, value)) return
 
   if (typeof current === "string" && typeof value === "string") {
@@ -457,7 +499,10 @@ export function writeValue(draft, path, value, spliceText = null) {
     const paired = Math.min(oldMiddle, newMiddle)
     for (let i = 0; i < paired; i++) writeValue(draft, [...path, start + i], value[start + i], spliceText)
     if (oldMiddle > paired) current.splice(start + paired, oldMiddle - paired)
-    if (newMiddle > paired) current.splice(start + paired, 0, ...value.slice(start + paired, start + newMiddle))
+    if (newMiddle > paired) {
+      const added = value.slice(start + paired, start + newMiddle).map((item) => asItemOf(current, item))
+      current.splice(start + paired, 0, ...added)
+    }
     return
   }
 
@@ -621,6 +666,7 @@ function setValue(draft, path, value, spliceText) {
     parent[key] = value
     return `set ${label(path)}: ${brief(value)} (new)`
   }
+  value = inFormOf(current, value)
   if (unchanged(current, value)) return `set ${label(path)}: already ${brief(value)}, nothing written`
   if (typeof current === "string" && typeof value === "string") {
     const splice = minimalSplice(current, value)
@@ -632,7 +678,7 @@ function setValue(draft, path, value, spliceText) {
   return `set ${label(path)}: ${was} → ${brief(value)}`
 }
 
-const FORM_NOTE = { string: "", immutable: " (an ImmutableString, written anew)", lines: " (a list of lines)" }
+const FORM_NOTE = { string: "", immutable: "", lines: " (a list of lines)" }
 
 function textEdit(draft, path, op, { spliceText, read }) {
   if (!path.length) throw new OpError("the document root is a map, not text: give the path of the text")
@@ -688,7 +734,7 @@ function insertItem(draft, path, value) {
   if (key > parent.length) {
     throw new OpError(`index ${key} is past the end of ${label(path.slice(0, -1))}, which has ${parent.length} item${parent.length === 1 ? "" : "s"}: insert at 0–${parent.length}, or append.`)
   }
-  parent.splice(key, 0, value)
+  parent.splice(key, 0, asItemOf(parent, value))
   return `insert ${label(path)}: ${brief(value)}; the list now has ${count(parent.length, "item")}`
 }
 
@@ -706,7 +752,7 @@ function addItem(draft, path, op, value) {
     throw new OpError(`${label(path)} is ${kindOf(list)}, not a list.${hint}`)
   }
   const at = op.op === "append" ? list.length : 0
-  list.splice(at, 0, value)
+  list.splice(at, 0, asItemOf(list, value))
   return `${op.op} ${label([...path, at])}: ${brief(value)}; the list now has ${count(list.length, "item")}`
 }
 

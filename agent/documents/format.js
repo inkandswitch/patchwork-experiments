@@ -8,7 +8,20 @@
  * rather than silently assuming it saw everything.
  */
 
-import { isBytes, isImmutable } from "./values.js"
+import { isBytes, isCounter, isImmutable } from "./values.js"
+
+/**
+ * A value as a model sees it, when automerge holds it as an object of its own:
+ * an ImmutableString is its text, a counter its number, a date its ISO time.
+ * Their insides (`val`, `value`) are never shown, so never look like a place
+ * a path could go; doc_edit takes each back in the form shown.
+ */
+export function shown(value) {
+  if (isImmutable(value)) return String(value)
+  if (isCounter(value)) return value.value
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString()
+  return value
+}
 
 export const DEFAULTS = {
   maxString: 2000,
@@ -39,7 +52,8 @@ export function preview(value, opts = {}) {
   const walk = (node, depth, path) => {
     if (node === null || node === undefined) return null
     if (isBytes(node)) return `<${node.byteLength ?? node.length} bytes>`
-    if (isImmutable(node)) node = String(node)
+    node = shown(node)
+    if (node === null) return null
 
     const type = typeof node
     if (type === "string") {
@@ -113,6 +127,8 @@ export function bytes(n) {
 export function shape(value, depth = 0) {
   if (value === null || value === undefined) return "null"
   if (isBytes(value)) return `bytes(${value.byteLength ?? value.length})`
+  if (value instanceof Date) return "date"
+  value = shown(value) // as preview shows it: never an internal `val` or `value`
   if (Array.isArray(value)) {
     if (!value.length) return "[]"
     return depth >= 2 ? `array(${value.length})` : `[${shape(value[0], depth + 1)} ×${value.length}]`

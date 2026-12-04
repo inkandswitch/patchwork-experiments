@@ -12,8 +12,8 @@
 
 import { matchingActions, viewsForDatatype } from "../kernel/toolset.js"
 import { hostImport } from "../host/import.js"
-import { applyOps, opLabel, valueAtOrThrow, OP_NAMES } from "../documents/ops.js"
-import { isBytes, isLines, textForm, textOf, valueAt } from "../documents/values.js"
+import { applyOps, kindOf, opLabel, valueAtOrThrow, OP_NAMES } from "../documents/ops.js"
+import { isBytes, isContainer, isLines, textForm, textOf, valueAt } from "../documents/values.js"
 import { DEFAULTS, previewJson, preview, shape, bytes, truncate, noDocumentError } from "../documents/format.js"
 import { editsBetween, editsOfChange, headsAt, matchEdit, touchesPath } from "../documents/history.js"
 import { isCodePath } from "./folders.js"
@@ -56,7 +56,7 @@ function shownText(value) {
   const held = textForm(value)
   if (!held) return null
   if (held.form === "lines") return isLines(value) ? { text: held.text, what: `a list of ${value.length} lines, joined: ` } : null
-  return { text: held.text, what: held.form === "immutable" ? "an ImmutableString, " : "" }
+  return { text: held.text, what: "" } // an ImmutableString is text like any other; its form is doc_edit's business
 }
 
 /**
@@ -84,6 +84,28 @@ export function readRange(value, input, url, path, what = "") {
  * `find`, case-insensitively and literally: `{ count, strings, hits }`, with
  * at most `max` hits kept, each `{ path, at, text }`. Bytes are skipped.
  */
+/**
+ * Why `path` holds nothing in `doc`: where the path stops, and what is there.
+ * Text is text, a counter a number, whatever automerge holds them as: their
+ * own keys (`val`, `value`) are never offered as somewhere to go.
+ */
+export function noValueAt(doc, path) {
+  const where = (at) => (at.length ? `/${at.join("/")}` : "The document root")
+  let stop = 0
+  while (stop < path.length - 1 && valueAt(doc, path.slice(0, stop + 1)) !== undefined) stop++
+  const above = path.slice(0, stop)
+  const parent = valueAt(doc, above)
+  const step = JSON.stringify(path[stop])
+  const head = `No value at /${path.join("/")}.`
+  if (textOf(parent) != null) return `${head} ${where(above)} is text, so it has no ${step}: read ${where(above)} itself (offset and limit page through long text).`
+  if (Array.isArray(parent)) return `${head} ${where(above)} is a list of ${parent.length} item${parent.length === 1 ? "" : "s"}${parent.length ? ` (0–${parent.length - 1})` : ""}.`
+  if (isContainer(parent)) {
+    const keys = Object.keys(parent)
+    return `${head} ${where(above)} ${keys.length ? `has keys: ${keys.slice(0, 30).join(", ")}${keys.length > 30 ? ", …" : ""}` : "is empty"}.`
+  }
+  return `${head} ${where(above)} is ${kindOf(parent)}, so it has no ${step}.`
+}
+
 export function findInValue(value, path, find, max = MAX_MATCHES) {
   const hits = []
   let count = 0
@@ -263,14 +285,7 @@ export const docRead = {
     }
     const value = valueAt(doc, path)
 
-    if (value === undefined) {
-      const available = path.length
-        ? Object.keys(valueAt(doc, path.slice(0, -1)) ?? {}).join(", ")
-        : ""
-      throw new Error(
-        `No value at /${path.join("/")}.${available ? ` Available keys there: ${available}` : ""}`
-      )
-    }
+    if (value === undefined) throw new Error(noValueAt(doc, path))
 
     // A file is read in the form a model can use (documents/files.js), not as a count
     // of bytes: an image shown, a PDF's text read page by page (a scan handed over whole), an Office file's
@@ -406,7 +421,7 @@ export const docEdit = {
     "• {op:'append' | 'prepend', path, value} — add an item at the end or start of a list (made if missing).",
     "• {op:'test', path, value} — stop the whole edit unless path holds exactly this. Put it first to guard an edit on what you read.",
     "",
-    "Text (`text` is text) — in a string, an ImmutableString, or a list of lines such as a notebook cell's source; each keeps its form:",
+    "Text (`text` is text) — a string, or a list of lines such as a notebook cell's source, which stays a list:",
     "• {op:'replace', path, find, text, all?} — replace the exact text `find` (it must occur once, unless all: true). text '' deletes it.",
     "• {op:'insert', path, after | before, text} — insert next to an exact anchor that occurs once.",
     "• {op:'append' | 'prepend', path, text} — add text at the end or start (made if missing).",

@@ -37,7 +37,7 @@ const ROWS = [
   [
     "set value",
     (key) => ({ op: "set", path: [key], value: "X" }),
-    { s: { value: "X" }, im: { value: "X" }, lines: { value: "X" }, list: { value: "X" }, map: { value: "X" }, none: { value: "X" } },
+    { s: { value: "X" }, im: { immutable: "X" }, lines: { value: "X" }, list: { value: "X" }, map: { value: "X" }, none: { value: "X" } },
   ],
   [
     "set text",
@@ -61,7 +61,7 @@ const ROWS = [
     (key) => ({ op: "insert", path: [key, 0], value: 0 }),
     {
       s: /\/s is text, so it has no 0/,
-      im: /\/im is text \(an ImmutableString\), so it has no 0/,
+      im: /\/im is text, so it has no 0/,
       lines: { value: [0, "one two\n", "three\n"] },
       list: { value: [0, 1, 2] },
       map: /\/map is a map, not a list/,
@@ -97,7 +97,7 @@ const ROWS = [
     (key) => ({ op: "append", path: [key], value: 3 }),
     {
       s: /\/s is text, not a list\. To add text to it, give `text`/,
-      im: /\/im is text \(an ImmutableString\), not a list\. To add text/,
+      im: /\/im is text, not a list\. To add text/,
       lines: { value: ["one two\n", "three\n", 3] },
       list: { value: [1, 2, 3] },
       map: /\/map is a map, not a list\.$/,
@@ -437,6 +437,101 @@ describe("values are written as fresh copies", () => {
   })
 })
 
+// ---------------------------------------------------------------- text written once
+
+// doc_read shows an ImmutableString as a plain string, so a model always sends
+// back a plain string. Wherever one stands, the string is written as one.
+describe("text written once stays written once, though it comes back as a string", () => {
+  const im = (text) => new A.ImmutableString(text)
+  const forms = (list) => list.map((item) => (A.isImmutableString(item) ? { immutable: String(item) } : item))
+  const edit = (doc, ...ops) => A.change(doc, (d) => { applyOps(d, ops) })
+
+  it("a string set over one is written as one; the same text writes nothing", () => {
+    const doc = edit(fixture(), { op: "set", path: ["im"], value: "X" })
+    expect(held(doc, "im")).toEqual({ immutable: "X" })
+    let said
+    const same = A.change(doc, (d) => { said = applyOp(d, { op: "set", path: ["im"], value: "X" }) })
+    expect(said).toMatch(/already "X", nothing written/)
+    expect(A.getHeads(same)).toEqual(A.getHeads(doc))
+  })
+
+  it("an object sent back with one changed keeps its form, and its siblings'", () => {
+    const base = A.from({ entry: { url: im("a"), note: im("n"), plain: "p" } })
+    const doc = edit(base, { op: "set", path: ["entry"], value: { url: "b", note: "n", plain: "q" } })
+    expect(A.isImmutableString(doc.entry.url)).toBe(true)
+    expect(String(doc.entry.url)).toBe("b")
+    expect(A.isImmutableString(doc.entry.note)).toBe(true)
+    expect(doc.entry.plain).toBe("q")
+  })
+
+  it("a string added to a list of them is one, however it is added", () => {
+    const base = A.from({ urls: [im("a"), im("b")] })
+    const doc = edit(
+      base,
+      { op: "append", path: ["urls"], value: "c" },
+      { op: "prepend", path: ["urls"], value: "z" },
+      { op: "insert", path: ["urls", 1], value: "y" },
+    )
+    expect(forms(doc.urls)).toEqual(["z", "y", "a", "b", "c"].map((text) => ({ immutable: text })))
+    const set = edit(A.clone(base), { op: "set", path: ["urls"], value: ["a", "x", "b"] })
+    expect(forms(set.urls)).toEqual(["a", "x", "b"].map((text) => ({ immutable: text })))
+  })
+
+  it("a list that is not all of them takes plain strings as they come", () => {
+    const doc = edit(A.from({ mixed: [im("a"), "b"], empty: [] }), { op: "append", path: ["mixed"], value: "c" }, { op: "append", path: ["empty"], value: "c" })
+    expect(forms(doc.mixed)).toEqual([{ immutable: "a" }, "b", "c"])
+    expect(doc.empty).toEqual(["c"])
+  })
+})
+
+// doc_read shows a counter as its number and a date as its ISO time, so that
+// is what comes back; each is written in the field's own form.
+describe("counters and dates come back as numbers and ISO times", () => {
+  const T0 = "2026-01-02T03:04:05.000Z"
+  const T1 = "2026-06-07T08:09:10.000Z"
+  const edit = (doc, ...ops) => A.change(doc, (d) => { applyOps(d, ops) })
+
+  it("an ISO time set over a date is a date; the same time writes nothing", () => {
+    const base = A.from({ when: new Date(T0) })
+    const doc = edit(base, { op: "set", path: ["when"], value: T1 })
+    expect(doc.when).toBeInstanceOf(Date)
+    expect(doc.when.toISOString()).toBe(T1)
+    const same = edit(doc, { op: "set", path: ["when"], value: T1 })
+    expect(A.getHeads(same)).toEqual(A.getHeads(doc))
+  })
+
+  it("a string that is not a time replaces a date as a string", () => {
+    const doc = edit(A.from({ when: new Date(T0) }), { op: "set", path: ["when"], value: "next week" })
+    expect(doc.when).toBe("next week")
+  })
+
+  it("a test of a date passes on its ISO time, and of a counter on its number", () => {
+    const base = A.from({ when: new Date(T0), n: new A.Counter(3) })
+    const doc = edit(base, { op: "test", path: ["when"], value: T0 }, { op: "test", path: ["n"], value: 3 }, { op: "set", path: ["n"], value: 4 })
+    expect(doc.n.value).toBe(4)
+    expect(() => edit(A.clone(base), { op: "test", path: ["when"], value: T1 })).toThrow(/test failed/)
+  })
+
+  it("an object sent back as shown changes only what changed, in form", () => {
+    const base = A.from({ entry: { when: new Date(T0), votes: new A.Counter(2), name: "x" } })
+    const doc = edit(base, { op: "set", path: ["entry"], value: { when: T0, votes: 5, name: "y" } })
+    expect(doc.entry.when).toBeInstanceOf(Date)
+    expect(doc.entry.when.toISOString()).toBe(T0)
+    expect(doc.entry.votes).toBeInstanceOf(A.Counter)
+    expect(doc.entry.votes.value).toBe(5)
+    expect(doc.entry.name).toBe("y")
+  })
+
+  it("a number added to a list of counters, or a time to a list of dates, takes their form", () => {
+    const base = A.from({ scores: [new A.Counter(1)], times: [new Date(T0)] })
+    const doc = edit(base, { op: "append", path: ["scores"], value: 7 }, { op: "insert", path: ["times", 0], value: T1 })
+    expect(doc.scores[1]).toBeInstanceOf(A.Counter)
+    expect(doc.scores[1].value).toBe(7)
+    expect(doc.times[0]).toBeInstanceOf(Date)
+    expect(doc.times[0].toISOString()).toBe(T1)
+  })
+})
+
 // ---------------------------------------------------------------- what it says
 
 describe("each op says what it did", () => {
@@ -463,7 +558,7 @@ describe("each op says what it did", () => {
       "replace /s: 3 places (lines 1, 2)\n  line 1:\n  - one two\n  + onE two\n  line 2:\n  - three\n  + thrEE",
     ],
     ["a line inserted", { op: "insert", path: ["lines"], before: "three", text: "2.5\n" }, "insert /lines (a list of lines):\n  line 2:\n  + 2.5"],
-    ["an ImmutableString edit", { op: "append", path: ["im"], text: "four\n" }, "append /im (an ImmutableString, written anew): +5 chars; now 3 lines, 19 chars\n  line 3:\n  + four"],
+    ["an edit to text written once", { op: "append", path: ["im"], text: "four\n" }, "append /im: +5 chars; now 3 lines, 19 chars\n  line 3:\n  + four"],
     ["new text", { op: "append", path: ["notes"], text: "a\nb" }, "append /notes: new text, 3 chars in 2 lines"],
     ["text already so", { op: "set", path: ["s"], text: TEXT }, "set /s: the text is already so, nothing written"],
   ])("%s", (_name, op, expected) => {

@@ -10,7 +10,7 @@
  */
 
 import { previewJson, truncate, bytes } from "../documents/format.js"
-import { contentText } from "../documents/values.js"
+import { contentText, textOf } from "../documents/values.js"
 import { isFile, treeNode, treeEntries, treeEnter, treeLink, treeRemove, treeRepin, resolvePath, ensurePath, findPath, createFile } from "../documents/tree.js"
 import { editText, applySplices, lineOf, minimalSplice, spliceString, textDiff, OpError, TEXT_OPS } from "../documents/ops.js"
 import { baseName, languageOf } from "../documents/labels.js"
@@ -379,7 +379,7 @@ const BY_URL_NOTE =
  */
 function notAFile(url, doc) {
   const type = doc?.["@patchwork"]?.type
-  const texts = doc && typeof doc === "object" ? Object.keys(doc).filter((key) => typeof doc[key] === "string" && !["title", "name"].includes(key)) : []
+  const texts = doc && typeof doc === "object" ? Object.keys(doc).filter((key) => textOf(doc[key]) != null && !["title", "name"].includes(key)) : []
   const field = texts.length ? ` Its text is in ${texts.map((key) => `['${key}']`).join(", ")}.` : ""
   return `${url} is not a file document${type ? ` (it is a '${type}' document)` : ""}. Edit it with doc_edit, by path.${field}`
 }
