@@ -251,6 +251,30 @@ export function unsubscribe(server, file) {
   if (server.files) delete server.files[idOf(file)];
 }
 
+/**
+ * The daemon's write: the files open in Lean now (`{ id: { since } }`),
+ * inside a change of the server. Writes only what differs, key by key, so
+ * writing what is already there is no change at all, whatever order the
+ * keys come in (Automerge keeps a map's keys sorted; the daemon's are in
+ * the order files were opened). Returns whether it changed anything.
+ */
+export function setOpen(server, open) {
+  server.open ??= {};
+  let changed = false;
+  for (const id of Object.keys(server.open)) {
+    if (!(id in open)) {
+      delete server.open[id];
+      changed = true;
+    }
+  }
+  for (const [id, { since }] of Object.entries(open)) {
+    if (server.open[id]?.since === since) continue;
+    server.open[id] = { since };
+    changed = true;
+  }
+  return changed;
+}
+
 /** The files a server is asked to check, valid entries only. */
 export function subscriptions(server) {
   return Object.entries(server?.files ?? {})
