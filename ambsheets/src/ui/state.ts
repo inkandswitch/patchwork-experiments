@@ -9,7 +9,7 @@ import { cellText, compileSheet, type AmbInfo, type CellInfo } from '../model/co
 import {
   countMatching,
   isFiltering,
-  matchingRow,
+  distinctRows,
   passMask,
   summarize,
   type Filter,
@@ -352,17 +352,25 @@ export function createSheetState(handle: AmbsheetHandle, host: Host) {
   // Normally a cell shows everything it could be. Stepping through scenarios shows what
   // everything *is* in one of them: the whole sheet as an ordinary spreadsheet, for one
   // particular way things could turn out. The scenarios stepped through are the ones
-  // that match the filters (all of them, if there are no filters).
+  // that match the filters (all of them, if there are no filters), each of them once,
+  // however many times the sample has it.
 
   /** Which of the matching scenarios is on show (counting from 0). Null: none, show them all. */
   const [scenario, setScenarioIndex] = createSignal<number | null>(null);
+  /** Where the scenarios to step through are. (Worked out only while one is on show, or asked for.) */
+  const steps = createMemo(() =>
+    distinctRows(
+      view(),
+      run().compiled.ambs.map((amb) => amb.key),
+    ),
+  );
   const scenarioIndex = createMemo(() => {
     const k = scenario();
-    return k === null || passing() === 0 ? null : Math.min(k, passing() - 1);
+    return k === null || passing() === 0 ? null : Math.min(k, steps().length - 1);
   });
   const scenarioRow = createMemo(() => {
     const k = scenarioIndex();
-    return k === null ? null : matchingRow(view(), k);
+    return k === null ? null : steps()[k];
   });
   /** The value of a cell (or of an amb inside a formula) in the scenario on show. */
   const scenarioValue = (id: string): RawValue | undefined => {
@@ -370,10 +378,10 @@ export function createSheetState(handle: AmbsheetHandle, host: Host) {
     return row === null ? undefined : view().matching.columns[id]?.[row];
   };
   const setScenario = (k: number | null) =>
-    setScenarioIndex(k === null ? null : Math.max(0, Math.min(Math.round(k), Math.max(0, passing() - 1))));
+    setScenarioIndex(k === null ? null : Math.max(0, Math.min(Math.round(k), steps().length - 1)));
   const stepScenario = (by: number) => {
-    const k = scenarioIndex();
-    if (k !== null && passing() > 0) setScenarioIndex((k + by + passing()) % passing());
+    const [k, n] = [scenarioIndex(), steps().length];
+    if (k !== null && n > 0) setScenarioIndex((k + by + n) % n);
   };
   /** The filters that apply to cells that (still) vary. */
   const activeFilters = createMemo(() => [...filters().keys()].filter((addr) => addr in run().columns));
@@ -480,8 +488,8 @@ export function createSheetState(handle: AmbsheetHandle, host: Host) {
         .map((info) => ({ name: info.name!, addr: info.addr, text: text(info.pos) })),
   });
 
-  /** What the side panel shows: the selected cell, or the reference. */
-  const [panel, setPanel] = createSignal<'cell' | 'reference'>('cell');
+  /** What the side panel shows: the selected cell, the reference, or the example sheets. */
+  const [panel, setPanel] = createSignal<'cell' | 'reference' | 'examples'>('cell');
 
   // --- filling ---
 
@@ -611,6 +619,8 @@ export function createSheetState(handle: AmbsheetHandle, host: Host) {
     filtering,
     passing,
     scenarioIndex,
+    /** How many scenarios there are to step through. */
+    scenarioCount: () => steps().length,
     scenarioRow,
     scenarioValue,
     setScenario,

@@ -82,7 +82,7 @@ describe('completions', () => {
 
   test('typing narrows the list', () => {
     expect(at('=no|').labels).toEqual(['normal', 'NOT', 'lognormal']);
-    expect(at('=uni|').labels).toEqual(['uniform', 'UNIQUE']);
+    expect(at('=uni|').labels).toEqual(['uniform', 'UNIQUE', 'COUNTUNIQUE']);
     expect(at('=SU|').labels).toEqual(['SUM']);
     expect(at('=B3 + to|').labels).toEqual(['total']);
     expect(at('=IF(tr|').labels).toEqual(['triangular', 'true']);
@@ -99,7 +99,7 @@ describe('completions', () => {
 
   test('normal and friends are offered anywhere in a formula', () => {
     expect(at('=B3 + no|').labels).toEqual(['normal', 'NOT', 'lognormal']);
-    expect(at('=SUM(uni|').labels).toEqual(['uniform', 'UNIQUE']);
+    expect(at('=SUM(uni|').labels).toEqual(['uniform', 'UNIQUE', 'COUNTUNIQUE']);
     expect(at('budget = no|').labels).toEqual(['normal', 'NOT', 'lognormal']);
     expect(accept('=B3 * (1 + rand|', 'normal')).toBe('=B3 * (1 + normal(|');
   });

@@ -18,6 +18,10 @@ import { fromLink, snapshotOf, toLink, type Snapshot } from './snapshot';
 const NOTES = 'https://www.inkandswitch.com/ambsheets/notebook/';
 /** Where the sheet that was open last is remembered, to open it again on the next visit. */
 const LAST = 'ambsheets:last';
+/** Where it is remembered that the list of sheets is put away, on a screen that has room for it. */
+const LIST_HIDDEN = 'ambsheets:list-hidden';
+/** Narrower than this, the list is a drawer over the sheet, shut until asked for (as in shell.css). */
+const NARROW = '(max-width: 1000px)';
 /** A link longer than this is more than a link should be asked to carry: such a sheet goes as a file. */
 const LONGEST_LINK = 12_000;
 
@@ -31,11 +35,11 @@ type Showing =
 
 const idOf = (url: AutomergeUrl) => parseAutomergeUrl(url).documentId;
 const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-const asSnapshot = (example: Example): Snapshot => ({ title: example.name, cells: example.cells });
+const asSnapshot = (example: Example): Snapshot => ({ title: example.name, cells: example.cells, filters: example.filters });
 
-const recall = () => {
+const recall = (key = LAST) => {
   try {
-    return localStorage.getItem(LAST);
+    return localStorage.getItem(key);
   } catch {
     return null;
   }
@@ -96,7 +100,28 @@ export function Shell(props: { library: Library; host: Host }) {
   onCleanup(() => window.removeEventListener('hashchange', readAddress));
   void readAddress();
 
+  // The list of sheets and examples can be put away, to leave the sheet the room. On a
+  // wide screen that is remembered. On a narrow one the list is a drawer over the sheet
+  // (`menu`), which shuts again when something in it is picked.
   const [menu, setMenu] = createSignal(false);
+  const [hidden, setHidden] = createSignal(recall(LIST_HIDDEN) === 'yes');
+  const narrowScreen = window.matchMedia(NARROW);
+  const [narrow, setNarrow] = createSignal(narrowScreen.matches);
+  const onResize = () => setNarrow(narrowScreen.matches);
+  narrowScreen.addEventListener('change', onResize);
+  onCleanup(() => narrowScreen.removeEventListener('change', onResize));
+  const listShown = () => (narrow() ? menu() : !hidden());
+  const toggleList = () => {
+    if (narrow()) return setMenu(!menu());
+    setHidden(!hidden());
+    try {
+      localStorage.setItem(LIST_HIDDEN, hidden() ? 'yes' : 'no');
+    } catch {
+      // (it is shown again the next time)
+    }
+  };
+  // The list here has the examples, so the sheet need not offer them as well.
+  const host: Host = { ...props.host, listsExamples: true };
   const go = (fragment: string) => {
     setMenu(false);
     if (location.hash.slice(1) === fragment) void readAddress();
@@ -164,9 +189,14 @@ export function Shell(props: { library: Library; host: Host }) {
   let filePicker!: HTMLInputElement;
 
   return (
-    <div class="shell" data-menu={menu() ? '' : undefined}>
+    <div class="shell" data-menu={menu() ? '' : undefined} data-list-hidden={hidden() ? '' : undefined}>
       <header class="masthead">
-        <button class="menu-button" aria-expanded={menu()} onClick={() => setMenu(!menu())}>
+        <button
+          class="menu-button"
+          aria-expanded={listShown()}
+          title={listShown() ? 'Put the list of sheets and examples away' : 'Show the list of sheets and examples'}
+          onClick={toggleList}
+        >
           Sheets
         </button>
         <h1>Ambsheets</h1>
@@ -268,7 +298,7 @@ export function Shell(props: { library: Library; host: Host }) {
                     </button>
                   </span>
                 </div>
-                <Sheet handle={handle} host={props.host} />
+                <Sheet handle={handle} host={host} />
               </>
               );
             }}
