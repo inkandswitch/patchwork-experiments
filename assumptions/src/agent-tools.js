@@ -43,7 +43,7 @@ import {
   pickValue,
 } from "./register.js"
 import { SOURCE_KINDS } from "./support.js"
-import { checkText, detailText, readText, allProblems, structureText } from "./text.js"
+import { checkText, detailText, readText, allProblems, structureText, PAGE } from "./text.js"
 import { observedUse, scanProblems } from "./uses.js"
 import { constantsIn, driftIn, exportsIn, usesOf } from "./where.js"
 import { isText, parseValue, sameValue } from "./values.js"
@@ -575,18 +575,33 @@ export const where = {
       }
       return lines.join("\n")
     }
-    const extra = scanProblems(doc, evaluation)
-    return [
-      detailHeader(doc),
-      ...extra.filter((p) => p.kind === "UNUSED?").map((p) => `  UNUSED?  ${p.text}`),
-      ...extra.filter((p) => p.kind === "PROSE").map((p) => `  PROSE    ${p.text}`),
-      ...constantsIn(doc.scan, doc.entries).slice(0, 40).map((c) => `  CONSTANT ${place(c)}  ${c.name} = ${c.value}${c.comment ? `  # ${c.comment}` : ""}`),
-      ...driftIn(doc.scan, doc.entries).map((d) => `  DRIFT    ${place(d)}  ${d.name} = ${d.value}, register says ${d.register}`),
-    ].join("\n")
+    return whereText(doc, evaluation, { page: Number(input.page ?? 1) || 1 })
   },
   summarize(input) {
     return `where used${input?.id ? ` · ${input.id}` : ""}`
   },
+}
+
+/**
+ * assumptions_where without an id: the counts, then the flags themselves —
+ * drifted copies first (each is a wrong number in a model), then constants
+ * in model code, prose disagreements and unused entries — PAGE at a time.
+ */
+export function whereText(doc, evaluation, { page = 1 } = {}) {
+  const place = (u) => `${u.doc || "(doc)"}${u.part ? ` ${u.part}` : ""}:${u.line}`
+  const extra = scanProblems(doc, evaluation)
+  const drift = driftIn(doc.scan, doc.entries).map((d) => `  DRIFT    ${place(d)}  ${d.name} = ${d.value}, register says ${d.register}`)
+  const constants = constantsIn(doc.scan, doc.entries).map((c) => `  CONSTANT ${place(c)}  ${c.name} = ${c.value}${c.comment ? `  # ${c.comment}` : ""}`)
+  const prose = extra.filter((p) => p.kind === "PROSE").map((p) => `  PROSE    ${p.text}`)
+  const unused = extra.filter((p) => p.kind === "UNUSED?").map((p) => `  UNUSED?  ${p.text}`)
+  const rows = [...drift, ...constants, ...prose, ...unused]
+  const counts = [[drift, "drifted copies"], [constants, "constants in model code"], [prose, "prose disagreements"], [unused, "possibly unused"]]
+    .map(([list, what]) => `${list.length} ${what}`).join(", ")
+  const start = (Math.max(1, page) - 1) * PAGE
+  const lines = [detailHeader(doc), `${counts}.`, ...rows.slice(start, start + PAGE)]
+  const rest = rows.length - start - PAGE
+  if (rest > 0) lines.push(`  …${rest} more: ask for \`page\`: ${Math.max(1, page) + 1}, or an entry's own uses with \`id\``)
+  return lines.join("\n")
 }
 
 function detailHeader(doc) {

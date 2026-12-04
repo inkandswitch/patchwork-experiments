@@ -6,7 +6,15 @@
 import { makeTurn, noticeBlock } from "./blocks.js"
 import { STOP, stopOf } from "./status.js"
 
+/** A plan session's checkpoint when its model's list prices are unknown: input plus output tokens. */
 export const DEFAULT_TOKEN_BUDGET = 1_000_000
+
+/**
+ * A plan session's checkpoint when they are known: dollars at list prices.
+ * About a million fresh input tokens on a mid-priced model, many more read
+ * from the cache, far fewer on a large model.
+ */
+export const DEFAULT_LIST_BUDGET = 5
 
 /**
  * Accumulate usage so a session can show what it has cost.
@@ -77,6 +85,9 @@ export function compareRequestText(messages, previous) {
  */
 export function costOf(usage, prices = null) {
   if (typeof usage?.cost === "number" && Number.isFinite(usage.cost)) return { cost: usage.cost, estimated: false }
+  // Past a request size some models charge more for the whole request.
+  const tier = prices?.longContext
+  if (tier && (usage?.in ?? 0) >= tier.from) prices = { ...prices, ...withoutNulls(tier) }
   const input = prices?.promptPerM
   const output = prices?.completionPerM
   if (input == null && output == null) return { cost: null, estimated: false }
@@ -87,6 +98,16 @@ export function costOf(usage, prices = null) {
     reads * (prices.cacheReadPerM ?? input ?? 0) + writes * (prices.cacheWritePerM ?? input ?? 0)
   const cost = (inputCost + (usage?.out ?? 0) * (output ?? 0)) / 1e6
   return { cost, estimated: true }
+}
+
+const withoutNulls = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null))
+
+/**
+ * Whether a model's list prices are known: enough to put a dollar figure on a
+ * request, and so to budget a session in dollars rather than raw tokens.
+ */
+export function isPriced(prices) {
+  return Number.isFinite(prices?.promptPerM) && Number.isFinite(prices?.completionPerM)
 }
 
 /** Dollars to the cent: "$0.50", "$12.00"; anything not a number is "$0.00". */

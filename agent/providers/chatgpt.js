@@ -27,10 +27,10 @@
  *     changes in the prefix the prompt cache matches.
  *   - The system prompt is the first input item (a developer message, which
  *     the prompt cache can reuse, where top-level `instructions` are billed
- *     afresh every time), and `prompt_cache_key` keeps a session's requests
- *     together. No explicit cache breakpoint: every model on the plan route
- *     refused one (probes/live-chatgpt.mjs, 2026-11-27), and that route
- *     reported no cached tokens at all.
+ *     afresh every time), and a `session-id` header keeps a session's
+ *     requests on the cache (cacheHeaders: the route ignores the body's
+ *     `prompt_cache_key`, still sent). No explicit cache breakpoint: every
+ *     model on the plan route refused one (probes/live-chatgpt.mjs, 2026-11-27).
  *   - Screenshots and PDFs a tool hands back go inside the tool's own output,
  *     not as a message after it.
  *
@@ -40,7 +40,7 @@
  * limits move, and a refused request costs nothing.
  */
 
-import { DEFAULT_TOKEN_BUDGET } from "../session/usage.js"
+import { DEFAULT_TOKEN_BUDGET, DEFAULT_LIST_BUDGET } from "../session/usage.js"
 import { Interruption } from "../net/network.js"
 import { sseEvents, readBody, providerSays, watchdog, sleep, isRetryable, retryDelay, QUIET_MS } from "./http.js"
 
@@ -267,6 +267,16 @@ export function buildBody({ system, messages, tools, model, params = {}, dropIma
 
   if (params.verbosity != null && !drop.has("verbosity")) body.text = { verbosity: params.verbosity }
   return body
+}
+
+/**
+ * What keeps a session's requests on the prompt cache: a `session-id` header,
+ * as Codex sends. The plan route keys its cache on it and ignores the body's
+ * `prompt_cache_key` — measured 2026-12-02, an unchanged 15k-token prefix sent
+ * again: 0 of 20 cached with the key alone, 22 of 22 with the header.
+ */
+export function cacheHeaders(cacheKey) {
+  return cacheKey ? { "session-id": String(cacheKey) } : {}
 }
 
 // ---------------------------------------------------------------- inbound
@@ -555,7 +565,7 @@ export async function* stream({
       response = await fetchImpl(`${API}/responses`, {
         method: "POST",
         signal: dog.signal,
-        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...cacheHeaders(cacheKey) },
         body: text,
       })
     } catch (err) {
@@ -647,7 +657,9 @@ export async function models({ key, fetchImpl = fetch } = {}) {
         id: m.slug ?? m.id,
         label: m.display_name ?? m.name ?? m.slug ?? m.id,
         context: m.context_window ?? m.context_length ?? null,
-        // The plan pays: no price per token.
+        // The plan pays, so the route lists no price per token. What a
+        // request is worth is still told from the API's list prices
+        // (`listPricedAs` below; providers/catalogue.js modelInfo).
         promptPerM: null,
         completionPerM: null,
         tools: m.supports_tools !== false,
@@ -671,6 +683,16 @@ function effortsOf(m) {
   return { efforts, defaultEffort: typeof defaultEffort === "string" ? defaultEffort : null }
 }
 
+/**
+ * The OpenRouter catalogue entry that holds a plan model's list prices: the
+ * same model, sold by the token. The plan pays for the session, but a large
+ * model with nothing cached uses far more of it than a small one reading from
+ * the cache, and only prices tell those apart (session/usage.js costOf).
+ */
+export function listPricedAs(modelId) {
+  return typeof modelId === "string" && modelId ? `openai/${modelId}` : null
+}
+
 /** One line for a picker. */
 export function describeModel(model) {
   const parts = [model.label]
@@ -689,7 +711,10 @@ export default {
   id,
   name,
   signIn,
-  limits: { outputCap: false, sessionTokens: DEFAULT_TOKEN_BUDGET },
+  // A session checkpoint, in dollars at list prices when the model's are
+  // known, else in raw tokens (kernel/loop.js checkBudget).
+  limits: { outputCap: false, sessionDollars: DEFAULT_LIST_BUDGET, sessionTokens: DEFAULT_TOKEN_BUDGET },
+  listPricedAs,
   stream,
   models,
   describeModel,

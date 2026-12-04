@@ -68,7 +68,9 @@ export const LANES = {
 }
 
 /** What a lane passes on, each way. */
-const LANE_FORWARD = ["authorization", "content-type", "accept"]
+// `session-id` is what the plan route keys its prompt cache on: without it
+// every request is billed afresh (agent providers/chatgpt.js cacheHeaders).
+const LANE_FORWARD = ["authorization", "content-type", "accept", "session-id"]
 const LANE_RETURN = ["content-type", "x-request-id", "retry-after"]
 
 /** Response headers passed back; never set-cookie. */
@@ -148,7 +150,7 @@ export async function handle(request, options = {}) {
 async function laned(request, lane, config, cors) {
   const method = String(request.method ?? "GET").toUpperCase()
   if (method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: { ...cors, "access-control-allow-methods": lane.method, "access-control-allow-headers": "x-relay-key, authorization, content-type, accept", "access-control-max-age": "86400" } })
+    return new Response(null, { status: 204, headers: { ...cors, "access-control-allow-methods": lane.method, "access-control-allow-headers": `x-relay-key, ${LANE_FORWARD.join(", ")}`, "access-control-max-age": "86400" } })
   }
   if (method !== lane.method) return refuse(405, `only ${lane.method} is relayed here`, cors)
   if (config.key && request.headers.get("x-relay-key") !== config.key) return refuse(401, "missing or wrong x-relay-key", cors)

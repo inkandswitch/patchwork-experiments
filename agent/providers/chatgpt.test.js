@@ -265,6 +265,15 @@ describe("streaming a request", () => {
     expect(events.at(-1)).toEqual({ type: "stop", reason: "end" })
   })
 
+  it("names the session in a session-id header, which is what the route keys its prompt cache on", async () => {
+    const fetchImpl = vi.fn(async () => ok(DONE))
+    await run({ fetchImpl, cacheKey: "session-made-up" })
+    expect(fetchImpl.mock.calls[0][1].headers["session-id"]).toBe("session-made-up")
+    const without = vi.fn(async () => ok(DONE))
+    await run({ fetchImpl: without })
+    expect("session-id" in without.mock.calls[0][1].headers).toBe(false)
+  })
+
   it("does not send a token about to run out: the run stops for a fresh one", async () => {
     const fetchImpl = vi.fn()
     const err = await run({ fetchImpl, key: tokenFor(30) }).catch((e) => e)

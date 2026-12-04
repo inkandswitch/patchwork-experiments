@@ -597,6 +597,26 @@ function perMillion(price) {
 }
 
 /**
+ * The higher prices a model charges past a request size, from the catalogue's
+ * `overrides` (`min_prompt_tokens` plus the prices that apply from there), or
+ * null. Only the lowest such tier is kept: one is all any model lists.
+ */
+export function longContextPrices(overrides) {
+  const tiers = (Array.isArray(overrides) ? overrides : [])
+    .filter((o) => Number.isFinite(Number(o?.min_prompt_tokens)) && perMillion(o?.prompt) != null)
+    .sort((a, b) => Number(a.min_prompt_tokens) - Number(b.min_prompt_tokens))
+  const tier = tiers[0]
+  if (!tier) return null
+  return {
+    from: Number(tier.min_prompt_tokens),
+    promptPerM: perMillion(tier.prompt),
+    completionPerM: perMillion(tier.completion),
+    cacheReadPerM: perMillion(tier.input_cache_read),
+    cacheWritePerM: perMillion(tier.input_cache_write),
+  }
+}
+
+/**
  * Every model OpenRouter offers.
  *
  * No key required — the catalogue is public — so the picker can be populated
@@ -620,6 +640,8 @@ export async function models({ key, fetchImpl = fetch } = {}) {
       completionPerM: perMillion(model.pricing?.completion),
       cacheReadPerM: perMillion(model.pricing?.input_cache_read),
       cacheWritePerM: perMillion(model.pricing?.input_cache_write),
+      // Some models charge more per token once a request passes a size.
+      longContext: longContextPrices(model.pricing?.overrides),
       tools: (model.supported_parameters ?? []).includes("tools"),
       // Whether a screenshot can be sent at all. A model without this rejects
       // the WHOLE request with a 404, not just the image, so it is not an
