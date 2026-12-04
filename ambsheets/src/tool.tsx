@@ -1,23 +1,14 @@
-import { render } from 'solid-js/web';
 import type { AmbsheetHandle } from './datatype';
-import { App } from './ui/App';
-import css from './ui/styles.css?inline';
+import { mount } from './mount';
+import { createSharing } from './ui/sharing';
 
-/** The Patchwork tool: renders the ambsheet in `handle` into `element`. */
+/**
+ * The Patchwork tool: renders the ambsheet in `handle` into `element`. As a host (see
+ * host.ts), Patchwork offers the Tasks package for sharing a sheet's work, where that is
+ * installed (ui/sharing.ts).
+ */
 export default function AmbsheetTool(handle: AmbsheetHandle, element: HTMLElement) {
-  // Patchwork tools live in the light DOM, so the styles travel with the tool (and are
-  // all scoped under .ambsheet).
-  const style = document.createElement('style');
-  style.textContent = css;
-  const root = document.createElement('div');
-  root.className = 'ambsheet';
-  element.append(style, root);
-
-  const dispose = render(() => <App handle={handle} />, root);
-
-  return () => {
-    dispose();
-    root.remove();
-    style.remove();
-  };
+  // (Patchwork puts the Repo the document is in on the element it gives a tool)
+  const repo = (element as { repo?: unknown }).repo;
+  return mount(handle, element, { sharing: (handle, doc) => createSharing(handle, repo, doc) });
 }

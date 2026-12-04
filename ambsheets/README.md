@@ -131,7 +131,7 @@ status bar turns this off):
   out to an estimate of how rare matching is ("about 1 in 7,100 scenarios").
 
 A second opinion comes free when a sampled sheet has few enough scenarios to visit them
-all (up to 2 million): the true number that match the filters is counted in the
+all (up to 10 million for each core or machine at it): the true number that match the filters is counted in the
 background and shown next to the estimate ("Exactly: 1 in 7,560 scenarios"). See
 `src/model/exact.ts`.
 
@@ -140,6 +140,97 @@ bars all describe it, and "all" still describes the ordinary sample. The histogr
 the two to separate scales. The scenarios are correlated (each is a small change from
 another), which the status bar's tooltip reports as the share of attempted changes that
 succeeded.
+
+## Sharing the work
+
+An evaluation that has a lot to do gets help, in pieces. By default the help is the other
+cores of your machine: a small pool of Web Workers (`src/ui/pool.ts`; cores minus two, at
+most six, each let go after half a minute of nothing to do). The status bar says what they
+did ("20,000 found on other cores"). Nothing leaves the machine and there is nothing to
+turn on.
+
+Where the Tasks package is installed (`../tasks`, the library `tasks-next`), the status bar
+also has a **Share the work** button, and with it on the pieces go to the people who have
+the sheet open instead. Without the package there is no button: Ambsheets never imports
+Tasks, it asks Patchwork's library registry for it (`src/ui/sharing.ts`).
+
+Pressing the button does two things. It gives the sheet a queue of its own, named in the
+document as `taskQueue` (made the first time anyone presses it). And it lends this browser
+to that queue for as long as the sheet is open here: the browser's pool of workers takes
+work from it, and stops when the sheet is closed. The choice is remembered per sheet, per
+browser. So the people who have a sheet open and have said yes work on it together, and
+nobody else's machine is touched.
+
+What is shared is a **piece**: a bundle of scenarios that can be worked out anywhere from
+plain data (`src/model/pieces.ts`). No piece lists scenarios. A piece is the sheet's cells
+and then either a seed and a count (and for a search the filters), or a **pattern** that
+its scenarios fit. `src/model/piece-task.ts` is the code a Tasks worker runs: it compiles
+the sheet for itself, works the piece out, and returns the url of a document holding the
+scenarios it found, packed (or, for a count, just its two numbers). The page's own pool
+runs the same pieces in `src/model/worker.ts`. Nothing in amb-engine knows about any of
+this.
+
+A pattern (`src/model/patterns.ts`) says, for each amb in sheet order, which of its
+choices are meant: `*` for any, or a range of places in its list. `[0, 3], [0, 1], *` over
+`{1, 3, 5, 7}`, `{"church", "beach"}`, `{true, false}` is "1 to 5, church, anything": six
+scenarios in one line. Patterns are how **exact counts** are shared. A sampled sheet with
+few enough scenarios has the true number that match the filters counted in the background
+(`src/model/exact.ts`). The scenarios are cut into blocks of at most a million, each block
+a pattern; the count here goes through them from the first, and help is asked for from the
+last. A block comes back as two numbers. What counts as few enough grows with the help:
+10,000,000 scenarios for each core or machine at it, so 70,000,000 with a pool of six.
+That is more than an evaluation will visit, because a count is cheap: it goes through the
+scenarios lazily (`AmbEngine.scenarios()`), working out only the cells the filters are on
+and keeping nothing. A count of more than one block is seconds of work for certain, so
+help with it is asked for at once, without the second of watching described below.
+
+Measured on a ten-core laptop (four fast cores) with `node probes/share-run.mjs --count`:
+8.4 million scenarios take 13 s counted alone and 3.2 s with the page's pool or through
+Tasks; nine dice (10 million) take 3 to 4 s; ten dice (60 million) take 18 s.
+
+A count that took real work is **kept in the document** (`answers`, see
+`src/model/answers.ts`), so that asking the same thing of the same sheet again, on any
+machine, takes no counting. Only answers are kept, never scenarios: two numbers under a
+short name, at most sixteen of them, and all of them replaced when the sheet's cells
+change.
+
+The evaluation on your own machine goes on exactly as before and is never held up.
+Pieces only add to it (`src/model/share.ts`):
+
+- A piece is asked for only when it is worth carrying. After a second of watching its own
+  progress, the page asks for pieces only if one would take it at least 400 ms to work
+  out itself. Plain sampling never gets there on any sheet we have tried: a scenario costs
+  a few microseconds to compute and more than that to pack, send and unpack. So in
+  practice it is the *search* for rare scenarios that is shared.
+- A piece of a search is a whole search with a small population (250 instead of 2,000),
+  which homes in about eight times sooner. Several of these run side by side, one per
+  worker, each from its own seed and needing nothing from the others. What they find is
+  shown as it arrives ("1,960 found by others"), and their estimates of how rare matching
+  is are averaged until the full search here has its own.
+- Pieces are named by what they are, so several people asking for the same piece of the
+  same sheet have it worked out once.
+- Whoever did a piece is asked for the next the moment it is back.
+- A block of a count is asked for from the far end of the list, so that it is not the one
+  being counted here. If the count here gets to a block that is still out, it counts it
+  anyway, and whichever answer comes first is used.
+- When the sheet or its filters change, the pieces of the old question are stopped, even
+  the ones being worked on, and pieces of the new one are asked for. When the page simply
+  has enough, pieces still waiting are cancelled and the ones under way are left for
+  whoever else wanted them.
+
+Three of the examples ask about something rare, to try this with: **Poker hands** (a
+straight flush), **Will the money last?** (broke by 80 on the 4% rule) and **Kitchen
+renovation** (a third over budget). `probes/share-run.mjs` runs the whole thing in a
+throwaway Chrome with the built Tasks package, alone and then shared, and prints the times.
+One browser's pool stands in for several people there.
+
+Two things the search wants from a sheet, which the poker example shows. A filter on a
+true/false cell can only be climbed towards if the formula says how far off a scenario is
+(see the margins above), and `AND(straight, flush)` says little: a hand one card from a
+straight flush and a hand four cards from one are both just "no". The example has a cell
+that counts how far a hand is from a straight flush, and asks whether that is 0. With it
+the estimate lands within a factor of two of the true 1 in 64,974; with the `AND` it
+ranged from 1 in 30,000 to 1 in 1,000,000 over five runs.
 
 ## What changed from the original
 
@@ -171,14 +262,75 @@ succeeded.
 - The line chart viewer draws one line per combination of the choices a range-valued cell
   depends on; with continuous inputs it draws a sample of 150 lines.
 
+## On a web page, without Patchwork
+
+Patchwork is where Ambsheets lives, and the plugin is the real thing. `standalone/` is the
+same sheet on a web page of its own, for people who don't have Patchwork. `pnpm build:site`
+builds it into `static-dist/`, a folder that any static file server can serve, from any
+path. (The folder is listed in `.pushworkignore`: `pnpm sync` publishes the plugin, never
+the page.)
+
+It is one source with two builds, not two programs. Both show a sheet with
+`src/mount.tsx`, on an Automerge document, and all of `src/` is common to them. What a
+sheet needs from its surroundings besides the document is named in one place,
+`src/host.ts`, and each build supplies it: `src/tool.tsx` for Patchwork,
+`standalone/main.tsx` for the page. Nothing else in `src/` asks where it is running. And
+nothing in `standalone/` can be reached from `src/index.ts`, so the plugin carries none of
+it.
+
+What the page does in Patchwork's place:
+
+- **It keeps the documents** (`standalone/library.ts`). Sheets are Automerge documents in
+  the browser's IndexedDB, with a list of them ("Your sheets"), and New, Duplicate and
+  Delete. Nothing is sent anywhere: there is no server. Two tabs of the same browser keep
+  each other up to date.
+- **Every sheet has an address**: the page's, then `#` and the sheet's id. `#example=poker-hands`
+  (an example's name, in lower case with dashes) opens that example, as a sheet of your
+  own. A first visit opens the first example.
+- **A sheet is passed on as a link or as a file.** *Copy link* puts a snapshot of the sheet
+  (its cells, filters and settings: `standalone/snapshot.ts`) after the `#` of a link, where
+  it never reaches the server; the examples come to between 200 and 1,700 characters.
+  Opening the link makes a sheet of the receiver's own. *Download* saves the document
+  itself, with its history and under its own id. Opened in a browser that already has that
+  sheet, the file is merged into it, so a sheet can go back and forth between two people
+  who both change it.
+- **Help with the work comes from the machine's other cores, and from nowhere else.**
+  The page has no Tasks package, so its host supplies only the pool of workers
+  (`src/ui/pool.ts`), which is the same one the Patchwork tool uses until a sheet's work
+  is shared with other people. The pool is the machine's cores less two, and six at most
+  (so none at all on a two-core machine, where the sheet is simply worked out alone).
+  `src/model/share.ts` decides when a piece is worth asking for, exactly as in Patchwork,
+  so it is the search for rare scenarios, and the exact count of them, that gain. With six
+  workers on a ten-core laptop that was busy with other things, from the start of the
+  search to 20,000 matching scenarios (`?cores=0` before the `#` turns the pool off, to
+  compare; alone is one run, with the pool two or three):
+
+  | Example | Alone | With the pool |
+  |---|---|---|
+  | Poker hands (a straight flush) | 9.7 s | 3.3 to 3.4 s |
+  | Will the money last? (broke by 80) | 11.2 s | 5.0 to 5.7 s |
+  | Kitchen renovation (a third over budget) | 9.1 s | 4.2 to 7.4 s |
+
+  Nothing leaves the machine, so there is no switch for it.
+
+There is no live collaboration: two people don't see each other type. That needs a sync
+server, which is a websocket adapter added to the `Repo` in `standalone/main.tsx` and a
+decision about whose server it is.
+
+On a screen as narrow as a phone's, the sheet's three columns are stacked (the end of
+`src/ui/styles.css`, so this holds in Patchwork too) and the list of sheets is behind a
+button. It is for looking and filtering more than for typing formulas.
+
 ## Development
 
 ```sh
 pnpm install
 pnpm test        # the language and the evaluation model (vitest, no DOM)
-pnpm dev         # the tool on an in-memory Automerge doc; add ?example=0..4 to the URL
-                 # (2 and 4 have a rare true/false cell to filter on)
+pnpm dev         # the tool on an in-memory Automerge doc; add ?example=0..8 to the URL
+                 # (4 to 8 have a rare true/false cell to filter on)
 pnpm build       # dist/index.js + lazy chunks
+pnpm dev:site    # the web page (standalone/), with sheets kept in the browser
+pnpm build:site  # the web page, built into static-dist/
 pnpm sync        # build, then pushwork sync
 ```
 

@@ -14,6 +14,7 @@ import {
 } from '../src/model/run';
 import {
   aggregate,
+  density,
   histogram,
   lineChart,
   matchingRow,
@@ -606,7 +607,8 @@ describe('histograms of whole numbers', () => {
   test('two dice: one bar per total, with no gaps', () => {
     const r = run({ A1: '{1 to 6}', A2: '{1 to 6}', A3: '=A1 + A2' });
     const bars = histogram(viewOf(r), 'A3')!;
-    expect(bars.bins.map((bin) => [bin.x0, bin.count])).toEqual([
+    // (each bar is centred on its total)
+    expect(bars.bins.map((bin) => [(bin.x0 + bin.x1) / 2, bin.count])).toEqual([
       [2, 1], [3, 2], [4, 3], [5, 4], [6, 5], [7, 6], [8, 5], [9, 4], [10, 3], [11, 2], [12, 1],
     ]);
   });
@@ -616,20 +618,28 @@ describe('histograms of whole numbers', () => {
     for (let i = 1; i <= 10; i++) cells['A' + i] = '{1 to 6}';
     const r = run(cells, { samples: 50_000 });
     const bars = histogram(viewOf(r), 'B1')!;
-    const widths = new Set(bars.bins.map((bin) => bin.x1 - bin.x0));
-    expect(widths.size).toBe(1);
-    expect(Number.isInteger([...widths][0])).toBe(true);
+    // (all but the last, which also takes the whole numbers that are left over)
+    const widths = bars.bins.map((bin) => bin.x1 - bin.x0);
+    expect(new Set(widths.slice(0, -1)).size).toBe(1);
+    expect(widths.every((width) => Number.isInteger(width))).toBe(true);
+    expect(widths.at(-1)).toBeGreaterThanOrEqual(widths[0]);
+    expect(widths.at(-1)).toBeLessThan(2 * widths[0]);
+    expect(widths.reduce((a, b) => a + b, 0)).toBe(bars.max - bars.min + 1);
     // a bell shape with a single peak: up to the middle, then down
-    const counts = bars.bins.map((bin) => bin.count);
-    const peak = counts.indexOf(Math.max(...counts));
-    for (let i = 1; i <= peak; i++) expect(counts[i]).toBeGreaterThanOrEqual(counts[i - 1]);
-    for (let i = peak + 1; i < counts.length; i++) expect(counts[i]).toBeLessThanOrEqual(counts[i - 1]);
-    expect(counts.reduce((a, b) => a + b, 0)).toBe(50_000);
+    const heights = bars.bins.map((bin) => density(bin, bin.count));
+    const peak = heights.indexOf(Math.max(...heights));
+    for (let i = 1; i <= peak; i++) expect(heights[i]).toBeGreaterThanOrEqual(heights[i - 1]);
+    for (let i = peak + 1; i < heights.length; i++) expect(heights[i]).toBeLessThanOrEqual(heights[i - 1]);
+    expect(bars.bins.reduce((sum, bin) => sum + bin.count, 0)).toBe(50_000);
   });
 
-  test('other numbers are binned as before', () => {
-    const r = run({ A1: '{0 to 1 by 0.25}' });
-    expect(histogram(viewOf(r), 'A1')!.bins.length).toBe(20);
+  test('numbers that are evenly spaced, whole or not, get evenly spaced bars', () => {
+    const r = run({ A1: '{0 to 1 by 0.25}', A2: '{40 to 160 by 20}', A3: '{0 to 1 by 0.1}' });
+    for (const [addr, count] of [['A1', 5], ['A2', 7], ['A3', 11]] as const) {
+      const bars = histogram(viewOf(r), addr)!;
+      expect(bars.bins.length, addr).toBe(count);
+      expect(new Set(bars.bins.map((bin) => bin.count)).size, addr).toBe(1);
+    }
   });
 });
 

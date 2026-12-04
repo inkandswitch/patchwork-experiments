@@ -6,17 +6,30 @@
 
 import type { Filters } from '../model/analysis';
 import type { CompiledSheet } from '../model/compile';
-import { ExactCounter } from '../model/exact';
+import { ExactCounter, type Tally } from '../model/exact';
 import { Focuser, type FocusSettings } from '../model/focus';
-import { RemoteEvaluator, type FromWorker, type RemoteCallbacks, type ToWorker } from '../model/remote';
+import {
+  RemoteEvaluator,
+  received,
+  type Found,
+  type FromWorker,
+  type RemoteCallbacks,
+  type ToWorker,
+} from '../model/remote';
 import { Evaluation, Runner, type EvalSettings } from '../model/run';
 
 export interface Backend {
   evaluate(compiled: CompiledSheet, data: unknown, settings: EvalSettings): void;
   sampleMore(count: number): void;
+  /** Scenarios that were drawn somewhere else, for the evaluation that is going on... */
+  addToRun(found: Found): void;
+  /** ...and ones that were found somewhere else, for the search that is. (See model/share.ts.) */
+  addToFocus(found: Found): void;
   focus(compiled: CompiledSheet, filters: Filters, settings: FocusSettings): void;
   stopFocus(): void;
   exact(compiled: CompiledSheet, filters: Filters): void;
+  /** A block that was counted somewhere else, for the count that is going on. */
+  addToExact(block: number, tally: Tally): void;
   stopExact(): void;
   dispose(): void;
 }
@@ -29,9 +42,15 @@ function localBackend(callbacks: RemoteCallbacks): Backend {
   return {
     evaluate: (compiled, _data, settings) => runner.start(compiled, settings),
     sampleMore: (count) => runner.sampleMore(count),
+    addToRun: (found) => runner.add(received(found)),
+    addToFocus(found) {
+      const { status, ...scenarios } = received(found);
+      if (status) focuser.add({ ...scenarios, status });
+    },
     focus: (compiled, filters, settings) => focuser.start(compiled, filters, settings),
     stopFocus: () => focuser.stop(),
     exact: (compiled, filters) => counter.start(compiled, filters),
+    addToExact: (block, tally) => counter.add(block, tally),
     stopExact: () => counter.stop(),
     dispose: () => {
       runner.stop();
@@ -62,13 +81,19 @@ function workerBackend(worker: Worker, callbacks: RemoteCallbacks): Backend {
       callbacks.onRun({ ...run });
     },
     sampleMore: (count) => remote.sampleMore(count),
+    addToRun: (found) => remote.addToRun(found),
+    addToFocus: (found) => remote.addToFocus(found),
     focus: (_compiled, filters, settings) => remote.focus(filters, settings),
     stopFocus: () => remote.stopFocus(),
     exact: (_compiled, filters) => remote.exact(filters),
+    addToExact: (block, tally) => remote.addToExact(block, tally),
     stopExact: () => remote.stopExact(),
     dispose: () => worker.terminate(),
   };
 }
+
+/** Starts a worker of the page's (model/worker.ts). Throws where there are none to be had. */
+export const startWorker = () => new Worker(new URL('../model/worker.ts', import.meta.url), { type: 'module' });
 
 /** How long the worker has to show a sign of life before it is given up on. */
 const WORKER_GRACE_MS = 4_000;
@@ -80,7 +105,7 @@ const WORKER_GRACE_MS = 4_000;
 export function createBackend(callbacks: RemoteCallbacks): Backend {
   let worker: Worker;
   try {
-    worker = new Worker(new URL('../model/worker.ts', import.meta.url), { type: 'module' });
+    worker = startWorker();
   } catch {
     return localBackend(callbacks);
   }
@@ -114,6 +139,8 @@ export function createBackend(callbacks: RemoteCallbacks): Backend {
       active.evaluate(...args);
     },
     sampleMore: (count) => active.sampleMore(count),
+    addToRun: (found) => active.addToRun(found),
+    addToFocus: (found) => active.addToFocus(found),
     focus(...args) {
       lastFocus = args;
       active.focus(...args);
@@ -126,6 +153,7 @@ export function createBackend(callbacks: RemoteCallbacks): Backend {
       lastExact = args;
       active.exact(...args);
     },
+    addToExact: (block, tally) => active.addToExact(block, tally),
     stopExact() {
       lastExact = null;
       active.stopExact();

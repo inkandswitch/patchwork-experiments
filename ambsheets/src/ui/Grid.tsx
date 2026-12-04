@@ -488,6 +488,7 @@ function VaryingCell(props: { info: CellInfo }) {
   const showAverage = () =>
     s.scenarioRow() === null && stats() !== null && (values() === null || values()!.length > 1);
   const equals = () => (s.run().mode === 'montecarlo' ? '≈' : '=');
+  const outOfScenarios = () => summary()?.passing === 0;
 
   return (
     <div class="cell-amb" data-kind={props.info.kind}>
@@ -541,13 +542,16 @@ function VaryingCell(props: { info: CellInfo }) {
         </Match>
         <Match when={summary()?.passingStats ?? summary()?.stats}>
           {(spread) => (
-            <div class="cell-spread" title="smallest and largest value">
+            // (greyed, like a chip, when no scenario matches the filters)
+            <div class="cell-spread" title="smallest and largest value" data-out={outOfScenarios() ? '' : undefined}>
               {printNumber(spread().min)} … {printNumber(spread().max)}
             </div>
           )}
         </Match>
         <Match when={(summary()?.n ?? 0) > 0}>
-          <div class="cell-spread">many values</div>
+          <div class="cell-spread" data-out={outOfScenarios() ? '' : undefined}>
+            many values
+          </div>
         </Match>
       </Switch>
     </div>

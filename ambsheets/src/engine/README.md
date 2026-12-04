@@ -22,6 +22,12 @@ What has changed since that commit:
   once per sampler, instead of with `Object.defineProperty` on every scenario. The
   conditioned sampler uses this to evaluate only the cells its conditions read. The
   exhaustive and Monte Carlo samplers behave as before (and got faster).
+- **`AmbEngine.scenarios()`**: every scenario of an engine whose ambs are all finite, one
+  after another in the exhaustive sampler's order, as lazy scenarios and with no analysis
+  kept. The exhaustive sampler works out every formula of every scenario and analyses
+  every value, which whoever is only counting the scenarios that pass some test has no
+  use for: going through them this way took a third of the time on the sheet it was
+  measured on (nine dice and their total). Checked by `test/scenarios.test.ts`.
 
 `test/conditioned.test.ts` checks the sampler against cases whose exact answers are known.
 

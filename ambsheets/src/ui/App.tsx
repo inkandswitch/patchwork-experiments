@@ -1,5 +1,6 @@
 import { Show } from 'solid-js';
 import type { AmbsheetHandle } from '../datatype';
+import type { Host } from '../host';
 import { AssistPopup } from './Assist';
 import { ContextMenu } from './ContextMenu';
 import { Details } from './Details';
@@ -8,8 +9,8 @@ import { Grid } from './Grid';
 import { StatusBar } from './StatusBar';
 import { SheetProvider, createSheetState, useSheet } from './state';
 
-export function App(props: { handle: AmbsheetHandle }) {
-  const state = createSheetState(props.handle);
+export function App(props: { handle: AmbsheetHandle; host: Host }) {
+  const state = createSheetState(props.handle, props.host);
   return (
     <SheetProvider value={state}>
       <Show

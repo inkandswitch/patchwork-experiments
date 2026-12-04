@@ -1,3 +1,4 @@
+import type { SavedAnswers } from './model/answers';
 import type { EvalMode } from './model/run';
 import type { SavedFilters } from './model/savedFilters';
 
@@ -20,10 +21,22 @@ export interface AmbsheetDoc {
   evaluation?: { mode?: EvalMode; samples?: number };
   /** The filters in effect (see model/savedFilters.ts). Shared by everyone viewing the sheet. */
   filters?: SavedFilters;
+  /**
+   * The url of the task queue on which the people who have this sheet open share the work
+   * of evaluating it (see ui/sharing.ts). Made the first time someone turns sharing on.
+   */
+  taskQueue?: string;
+  /**
+   * Answers about the sheet that took long to work out, kept so that nobody has to work
+   * them out again (see model/answers.ts): a few numbers each, never scenarios.
+   */
+  answers?: SavedAnswers;
 }
 
 /** A DocHandle, as far as this tool is concerned. */
 export interface AmbsheetHandle {
+  /** The document's url. */
+  url?: string;
   doc(): AmbsheetDoc | undefined;
   change(fn: (doc: AmbsheetDoc) => void): void;
   on(event: 'change', listener: () => void): void;

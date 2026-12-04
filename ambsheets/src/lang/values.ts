@@ -52,10 +52,11 @@ export function valueKey(v: RawValue): string {
   }
 }
 
+/** Rounds to so many significant figures, but never to less than a whole number: 123,456.7 becomes 123,457, not 123,500. */
 function roundToSignificantFigures(num: number, figures: number) {
   if (num === 0 || !Number.isFinite(num)) return num;
   const order = Math.floor(Math.log10(Math.abs(num)));
-  const scale = Math.pow(10, figures - 1 - order);
+  const scale = Math.pow(10, Math.max(0, figures - 1 - order));
   return Math.round(num * scale) / scale;
 }
 
@@ -63,6 +64,12 @@ const numberFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 10 
 
 export function printNumber(num: number): string {
   if (!Number.isFinite(num)) return Number.isNaN(num) ? 'NaN' : num > 0 ? '∞' : '-∞';
+  // Numbers too large or too small to write out get an exponent: 2.688 × 10^43.
+  const size = Math.abs(num);
+  if (size >= 1e15 || (size > 0 && size < 1e-7)) {
+    const exp = Math.floor(Math.log10(size));
+    return `${numberFormat.format(roundToSignificantFigures(num / Math.pow(10, exp), 4))} × 10^${exp}`;
+  }
   // Integers print in full; everything else is rounded to 4 significant figures.
   return numberFormat.format(Number.isInteger(num) ? num : roundToSignificantFigures(num, 4));
 }
@@ -76,6 +83,17 @@ export function printValue(value: RawValue | undefined): string {
   }
   if (typeof value === 'number') return printNumber(value);
   return value.toString();
+}
+
+/**
+ * How much of `n` things `count` of them are, as a percentage with one decimal. Something
+ * that did turn up is never "0.0%", and something that didn't always is never "100.0%".
+ */
+export function printPercent(count: number, n: number): string {
+  const percent = (count / Math.max(1, n)) * 100;
+  if (count > 0 && percent < 0.05) return '<0.1%';
+  if (count < n && percent >= 99.95) return '>99.9%';
+  return `${percent.toFixed(1)}%`;
 }
 
 /** A share of things, in words: "4.6% of" them, or "1 in 2,400,000" when it is small. */

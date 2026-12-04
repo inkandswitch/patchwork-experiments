@@ -1,0 +1,311 @@
+/* The page around a sheet (Shell.tsx). The sheet itself brings its own styles
+   (../src/ui/styles.css), which take their colours from the same three variables that a
+   Patchwork theme sets, so the page sets them here. */
+
+:root {
+  --editor-fill: #ffffff;
+  --editor-line: #1d1d1f;
+  --studio-secondary: #2f6fdd;
+
+  --shell-muted: color-mix(in oklch, var(--editor-line), var(--editor-fill) 42%);
+  --shell-border: color-mix(in oklch, var(--editor-fill), var(--editor-line) 14%);
+  --shell-panel: color-mix(in oklch, var(--editor-fill), var(--editor-line) 4%);
+  --shell-hover: color-mix(in oklch, var(--editor-fill), var(--editor-line) 8%);
+  --shell-chosen: color-mix(in oklch, var(--studio-secondary), var(--editor-fill) 86%);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --editor-fill: #1b1b1d;
+    --editor-line: #e9e9ec;
+    --studio-secondary: #6ea0f5;
+    color-scheme: dark;
+  }
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--editor-fill);
+  color: var(--editor-line);
+  font: 13px/1.4 system-ui, sans-serif;
+}
+
+.loading,
+noscript {
+  display: block;
+  padding: 2rem;
+  color: var(--shell-muted);
+}
+
+.shell {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / 232px minmax(0, 1fr);
+  height: 100%;
+}
+
+.shell button,
+.shell input {
+  font: inherit;
+  color: inherit;
+}
+
+.shell button {
+  padding: 3px 9px;
+  border: 1px solid var(--shell-border);
+  border-radius: 5px;
+  background: var(--editor-fill);
+  cursor: pointer;
+}
+
+.shell button:hover {
+  background: var(--shell-hover);
+}
+
+.shell :focus-visible {
+  outline: 2px solid var(--studio-secondary);
+  outline-offset: 1px;
+}
+
+/* ---------- across the top ---------- */
+
+.masthead {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--shell-border);
+}
+
+.masthead h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.masthead p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--shell-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.masthead a {
+  color: inherit;
+  white-space: nowrap;
+}
+
+.menu-button {
+  display: none;
+}
+
+/* ---------- the shelf ---------- */
+
+.shelf {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 14px 10px 12px;
+  overflow-y: auto;
+  border-right: 1px solid var(--shell-border);
+  background: var(--shell-panel);
+}
+
+.shelf h2 {
+  margin: 0 6px 6px;
+  color: var(--shell-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.shelf ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shelf a {
+  display: block;
+  padding: 4px 6px;
+  border-radius: 5px;
+  color: inherit;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shelf a:hover {
+  background: var(--shell-hover);
+}
+
+.shelf a[aria-current] {
+  background: var(--shell-chosen);
+}
+
+.shelf-actions {
+  display: flex;
+  gap: 6px;
+  margin: 8px 6px 22px;
+}
+
+.shelf .examples a {
+  white-space: normal;
+}
+
+.shelf .examples b {
+  display: block;
+  font-weight: 550;
+}
+
+.shelf .examples span {
+  display: block;
+  color: var(--shell-muted);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.shelf .kept {
+  margin: auto 6px 0;
+  padding-top: 20px;
+  color: var(--shell-muted);
+  font-size: 12px;
+}
+
+/* ---------- the sheet ---------- */
+
+main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.sheet-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--shell-border);
+}
+
+.sheet-bar .title {
+  flex: 1;
+  min-width: 6em;
+  padding: 2px 5px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: none;
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.sheet-bar .title:hover {
+  border-color: var(--shell-border);
+}
+
+.sheet-bar .notice {
+  color: var(--shell-muted);
+  font-size: 12px;
+}
+
+.sheet-actions {
+  display: flex;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.sheet {
+  flex: 1;
+  min-height: 0;
+  /* (the sheet's menus and popups are placed against this) */
+  contain: layout;
+}
+
+.nothing {
+  max-width: 46em;
+  padding: 48px 32px;
+}
+
+.nothing h2 {
+  margin: 0 0 8px;
+  font-size: 17px;
+}
+
+.nothing p {
+  margin: 0;
+  color: var(--shell-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+/* ---------- on a narrow screen ---------- */
+
+/* The sheet needs the width (it has three columns of its own), so the shelf is put away
+   behind a button. */
+@media (max-width: 1000px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .masthead {
+    align-items: center;
+    gap: 10px;
+    padding: 7px 10px;
+  }
+
+  .menu-button {
+    display: block;
+  }
+
+  .shelf {
+    display: none;
+    position: absolute;
+    z-index: 20;
+    top: 44px;
+    bottom: 0;
+    left: 0;
+    width: min(300px, 86vw);
+    box-shadow: 8px 0 24px rgb(0 0 0 / 0.16);
+  }
+
+  .shell[data-menu] .shelf {
+    display: flex;
+  }
+
+}
+
+/* On a phone the line of explanation makes room, and the sheet's buttons go under its title. */
+@media (max-width: 700px) {
+  .masthead p {
+    visibility: hidden;
+  }
+
+  .sheet-bar {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 8px;
+  }
+
+  .sheet-bar .title {
+    flex-basis: 100%;
+  }
+
+  .sheet-actions {
+    flex-wrap: wrap;
+  }
+}

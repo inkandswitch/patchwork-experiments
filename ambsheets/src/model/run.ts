@@ -16,7 +16,7 @@
 // distinct values seen so far, and min/max/avg) that can be read at any moment.
 
 import type { NumberStats } from '../engine/amb-engine';
-import { printCount } from '../lang/values';
+import { printCount, valueKey } from '../lang/values';
 import type { CompiledSheet } from './compile';
 
 export type EvalMode = 'auto' | 'exhaustive' | 'montecarlo';
@@ -56,6 +56,8 @@ export interface Run {
   reason: string;
   /** Scenarios evaluated so far. */
   n: number;
+  /** How many of those were drawn somewhere else and added to this run (see Evaluation.add). */
+  helped: number;
   /** Scenarios this run will stop at: all of them (exhaustive) or the sample size. */
   target: number;
   done: boolean;
@@ -70,6 +72,58 @@ export interface Run {
   analysis: Record<string, CellAnalysis>;
   /** Measured cost of one scenario, in milliseconds (0 until known). */
   msPerScenario: number;
+}
+
+/** Scenarios that were drawn together, and amb-engine's analysis of them. */
+export interface Scenarios {
+  n: number;
+  columns: Record<string, any[]>;
+  analysis: Record<string, CellAnalysis>;
+}
+
+/** amb-engine stops listing a cell's distinct values when there are more than this. */
+const MAX_DISTINCT_VALUES = 25;
+
+/**
+ * What amb-engine's analysis would have said of two lots of scenarios (`nA` and `nB` of
+ * them) had it seen them as one. A histogram is only known for the whole if it is for
+ * both parts, and so are the statistics (which exist while every value is a number).
+ */
+export function mergeAnalysis(
+  a: Record<string, CellAnalysis>,
+  nA: number,
+  b: Record<string, CellAnalysis>,
+  nB: number,
+): Record<string, CellAnalysis> {
+  if (nA === 0) return b;
+  if (nB === 0) return a;
+  const merged: Record<string, CellAnalysis> = {};
+  for (const id of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    const [x, y] = [a[id], b[id]];
+    const subject: CellAnalysis = {};
+    if (x?.histogram && y?.histogram) {
+      // Values are grouped by identity, and an error that was drawn elsewhere is not the
+      // same object as that error drawn here. So equal values are found by their keys.
+      const known = new Map<string, any>();
+      const histogram = new Map<any, number>();
+      for (const [value, count] of [...x.histogram, ...y.histogram]) {
+        const key = valueKey(value);
+        if (!known.has(key)) known.set(key, value);
+        const same = known.get(key);
+        histogram.set(same, (histogram.get(same) ?? 0) + count);
+      }
+      if (histogram.size <= MAX_DISTINCT_VALUES) subject.histogram = histogram;
+    }
+    if (x?.stats && y?.stats) {
+      subject.stats = {
+        min: Math.min(x.stats.min, y.stats.min),
+        max: Math.max(x.stats.max, y.stats.max),
+        avg: (x.stats.avg * nA + y.stats.avg * nB) / (nA + nB),
+      };
+    }
+    if (subject.histogram || subject.stats) merged[id] = subject;
+  }
+  return merged;
 }
 
 export interface ModeChoice {
@@ -173,9 +227,11 @@ export class Evaluation {
   readonly run: Run;
   private sampler: ReturnType<NonNullable<CompiledSheet['engine']>['sampler']> | null = null;
   private readonly keys: string[] = [];
+  /** What is known about the scenarios that were drawn somewhere else (see add). */
+  private elsewhere: Record<string, CellAnalysis> | null = null;
 
   constructor(compiled: CompiledSheet, settings: EvalSettings) {
-    const base = { compiled, requested: settings.mode, columns: {}, analysis: {}, msPerScenario: 0 };
+    const base = { compiled, requested: settings.mode, columns: {}, analysis: {}, msPerScenario: 0, helped: 0 };
 
     if (!compiled.engine) {
       // Nothing varies: there is one scenario, and compiling the sheet already evaluated it.
@@ -229,7 +285,36 @@ export class Evaluation {
     }
 
     run.done = run.n >= run.target;
-    run.analysis = sampler.getLatestAnalysisResults() as Record<string, CellAnalysis>;
+    this.analyse();
+  }
+
+  /**
+   * Monte Carlo only: adds scenarios that were drawn somewhere else to a run that is still
+   * going, which then has that many fewer to draw itself. One sample is as good as
+   * another, so it doesn't matter who drew which (as long as they were drawn from
+   * different seeds: see pieces.ts). `analysis` is what amb-engine's analysis made of them
+   * where they were drawn.
+   */
+  add(scenarios: Scenarios): void {
+    const { run, keys } = this;
+    if (run.mode !== 'montecarlo' || run.done || !this.sampler || scenarios.n <= 0) return;
+    for (const key of keys) {
+      const [from, to] = [scenarios.columns[key] ?? [], run.columns[key]];
+      for (let i = 0; i < scenarios.n; i++) to.push(from[i]);
+    }
+    this.elsewhere = this.elsewhere
+      ? mergeAnalysis(this.elsewhere, run.helped, scenarios.analysis, scenarios.n)
+      : scenarios.analysis;
+    run.helped += scenarios.n;
+    run.n += scenarios.n;
+    this.analyse();
+  }
+
+  /** The analysis of every scenario of the run: the ones drawn here, and the ones added. */
+  private analyse(): void {
+    const { run } = this;
+    const here = this.sampler!.getLatestAnalysisResults() as Record<string, CellAnalysis>;
+    run.analysis = this.elsewhere ? mergeAnalysis(here, run.n - run.helped, this.elsewhere, run.helped) : here;
   }
 
   /** Monte Carlo only: asks for `count` more samples from a run that had finished. */
@@ -280,6 +365,11 @@ export class Runner {
     if (!this.evaluation || this.timer !== null) return;
     this.evaluation.extend(count);
     this.step();
+  }
+
+  /** Adds scenarios that were drawn somewhere else to the current run (see Evaluation.add). */
+  add(scenarios: Scenarios): void {
+    this.evaluation?.add(scenarios);
   }
 
   stop(): void {
