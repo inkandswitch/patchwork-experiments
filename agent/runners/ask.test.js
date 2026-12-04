@@ -140,7 +140,7 @@ describe("askWork", () => {
     const repo = new Repo({ network: [] })
     const h = session(repo)
     const s = standIn()
-    const asking = askWork(repo, h.url, optsOf(s.client, { account: { rootFolderUrl: null, sensitiveDocs: [] }, keys: { model: "k", search: null, relay: null } }))
+    const asking = askWork(repo, h.url, optsOf(s.client, { account: { rootFolderUrl: null }, keys: { model: "k", search: null, relay: null } }))
     await flush()
     expect(s.asks).toHaveLength(1)
     const [repoGiven, request, options] = s.asks[0]

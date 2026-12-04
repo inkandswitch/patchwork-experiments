@@ -207,7 +207,6 @@ async function world() {
     accountDocHandle: user.account,
     contactUrl: user.account.url,
     moduleSettingsUrl: user.modules.url,
-    sensitiveDocs: [user.modules.url, user.account.url],
     sessionUrl: user.own.url,
     element: {},
     getMount: () => null,
@@ -459,7 +458,7 @@ describe("confine", () => {
   const ALLOWED = ["direct", "events", "fetchImpl", "reader", "repo", "scope", "search", "signal"]
   const FORBIDDEN = [
     "subject", "rootFolderUrl", "notesFolderUrl", "skillsFolderUrl", "accountDocHandle", "contactUrl", "moduleSettingsUrl",
-    "sessionUrl", "element", "getMount", "workflows", "session", "startStepSession", "sensitiveDocs",
+    "sessionUrl", "element", "getMount", "workflows", "session", "startStepSession",
   ]
 
   it("is built from its allowlist: nothing else of the runner's context is there", async () => {

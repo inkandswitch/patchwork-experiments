@@ -177,15 +177,16 @@ export function tabFetch({ relay = () => readRelay() } = {}) {
 
 /**
  * What of the account a run's context carries: where its documents are
- * filed, and which of them always need an explicit yes, whatever touches
- * them. Plain data, so it travels in a task's input; the account's own
- * handle is not in it, and no tool is given one.
+ * filed. Plain data, so it travels in a task's input. Nothing else of the
+ * account is in it: not its handle, and not the url of any document a run
+ * must keep out of (the account, its module settings, its task queues). A
+ * run that is never told where they are cannot reach them, and a list of
+ * them, however meant, would tell it.
  */
 export function accountContext(account = globalThis.accountDocHandle) {
   const doc = account?.doc?.() ?? null
   return {
     rootFolderUrl: doc?.rootFolderUrl ?? null,
-    sensitiveDocs: [doc?.moduleSettingsUrl, account?.url].filter(Boolean),
   }
 }
 

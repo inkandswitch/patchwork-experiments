@@ -16,7 +16,7 @@ const fresh = () => { const d = {}; initSession(d, {}); return d }
 const editTool = { id: "doc_edit", risk: "write", target: { fields: ["url"], fallback: "subject" } }
 
 /** Does a call to `tool` with this block's input wait for the person? */
-const needsApproval = (doc, tool, block = null, subject = null, sensitive = []) => waits(doc, tool, block?.input ?? {}, { subject, sensitive })
+const needsApproval = (doc, tool, block = null, subject = null) => waits(doc, tool, block?.input ?? {}, { subject })
 /** What a call is about. */
 const callTarget = (block, subject, tool) => callScope(block.input, tool, subject).target
 /** The key a grant on `target` for the tool with this id is kept under. */
@@ -290,12 +290,6 @@ describe("a grant on a subtree", () => {
     expect(needsApproval(doc, { id: "http_request", risk: "external" }, at("https://docs.python.org/3/"))).toBe(true)
   })
 
-  it("still refuses a sensitive document however broad the grant", () => {
-    const doc = granted("doc_edit@*")
-    const edit = { id: "doc_edit", risk: "write" }
-    expect(needsApproval(doc, edit, { input: { url: "automerge:ordinary" } })).toBe(false)
-    expect(needsApproval(doc, edit, { input: { url: "automerge:settings" } }, null, ["automerge:settings"])).toBe(true)
-  })
 })
 
 describe("the scopes offered to a human", () => {

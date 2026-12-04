@@ -44,17 +44,9 @@ describe("doc_read across documents", () => {
     expect(output).toContain("remaining (read on with offset:")
   })
 
-  it("does not open sensitive search matches", async () => {
-    const ctx = context({ sensitiveDocs: [A] })
-    const output = await docRead.execute({ query: "Budget", path: ["text"], find: "Costs:" }, ctx)
-    expect(ctx.opened).not.toContain(A)
-    expect(output).toContain("go through approval")
-    expect(output).toContain("Costs: 150")
-  })
-
   it("does not turn a URL list into a single approval target", () => {
-    expect(askOf(docRead, { url: [B] }, { subject: A, sensitive: [A] })).toMatchObject({ target: null, always: false })
-    expect(askOf(docRead, { url: A }, { sensitive: [A] })).toMatchObject({ target: A, always: true })
+    expect(askOf(docRead, { url: [B] }, { subject: A })).toMatchObject({ target: null, always: false })
+    expect(askOf(docRead, { url: A })).toMatchObject({ target: A, always: false })
   })
 
   it("rejects an empty list and honors cancellation", async () => {

@@ -1,8 +1,7 @@
 /**
  * A checker's tests of a burst going round again (kernel/burst.js, after
- * the fix for a message written while it runs) and of reads that ask in a
- * burst (`sensitiveReads`): what goes round, what stays bounded, and what
- * still runs without asking.
+ * the fix for a message written while it runs): what goes round and what
+ * stays bounded.
  */
 import { describe, it, expect, beforeEach } from "vitest"
 import { Repo, initSubduction } from "@automerge/automerge-repo"
@@ -99,52 +98,5 @@ describe("a burst going round again", () => {
     expect(result.outcome).toBe(OUTCOME.awaitingApproval)
     expect(provider.requests).toHaveLength(1)
     expect(post.runs).toBe(0)
-  })
-})
-
-describe("reads in a burst (sensitiveReads)", () => {
-  const readOf = (url, name = "doc_read", risk = "read") => ({ provider: makeMock([[{ type: "call", id: "c1", name, input: { url } }], [{ type: "text", delta: "Read." }]]), t: tool(name, { risk }) })
-
-  it("a read of an ordinary document runs without asking, though the burst has sensitive documents", async () => {
-    const repo = new Repo({ network: [] })
-    const queue = repo.create({ jobs: {} })
-    const ordinary = repo.create({ title: "ordinary" })
-    const handle = sessionIn(repo)
-    const { provider, t } = readOf(ordinary.url)
-    const result = await burstOf(handle, taskOf(repo), { provider, tools: [t], context: { sensitiveDocs: [queue.url] } })
-    expect(result.outcome).toBe(OUTCOME.idle)
-    expect(t.runs).toBe(1)
-    expect(findCall(plain(handle), "c1").block.status).toBe(CALL.done)
-  })
-
-  it("a read of the account (in sensitiveDocs) asks, as the own queue does", async () => {
-    const repo = new Repo({ network: [] })
-    const account = repo.create({ name: "a person" })
-    const handle = sessionIn(repo)
-    const { provider, t } = readOf(account.url)
-    const result = await burstOf(handle, taskOf(repo), { provider, tools: [t], context: { sensitiveDocs: [account.url] } })
-    expect(result.outcome).toBe(OUTCOME.awaitingApproval)
-    expect(t.runs).toBe(0)
-  })
-
-  it("a self call (doc_watch) on the own queue asks too", async () => {
-    const repo = new Repo({ network: [] })
-    const queue = repo.create({ jobs: {} })
-    const handle = sessionIn(repo)
-    const { provider, t } = readOf(queue.url, "doc_watch", "self")
-    const result = await burstOf(handle, taskOf(repo), { provider, tools: [t], context: { sensitiveDocs: [queue.url] } })
-    expect(result.outcome).toBe(OUTCOME.awaitingApproval)
-    expect(findCall(plain(handle), "c1").block.status).toBe(CALL.pending)
-    expect(t.runs).toBe(0)
-  })
-
-  it("a read of the own queue named with a path after its id asks", async () => {
-    const repo = new Repo({ network: [] })
-    const queue = repo.create({ jobs: {} })
-    const handle = sessionIn(repo)
-    const { provider, t } = readOf(`${queue.url}/jobs`)
-    const result = await burstOf(handle, taskOf(repo), { provider, tools: [t], context: { sensitiveDocs: [queue.url] } })
-    expect(result.outcome).toBe(OUTCOME.awaitingApproval)
-    expect(t.runs).toBe(0)
   })
 })

@@ -73,7 +73,7 @@ describe("asking", () => {
     await askFor(repo, handle.url)
     const { opts } = asks[0]
     expect(opts.keys).toEqual({ model: "sk-test", search: "brave-test", relay: null })
-    expect(opts.account).toEqual({ rootFolderUrl: null, sensitiveDocs: [] })
+    expect(opts.account).toEqual({ rootFolderUrl: null })
     await opts.reask()
     expect(asks).toHaveLength(2)
   })

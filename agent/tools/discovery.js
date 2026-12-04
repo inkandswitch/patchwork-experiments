@@ -15,7 +15,6 @@ import { previewJson, truncate } from "../documents/format.js"
 import { ROOT_DESCRIPTION } from "./folders.js"
 import { isTreeEntry, treeEntries, treeNode } from "../documents/tree.js"
 import { decodeIfText, isBytes, textOf, valueAt } from "../documents/values.js"
-import { isSensitive } from "../session/grants.js"
 
 const DEFAULT_MAX_VISITS = 300
 
@@ -58,7 +57,7 @@ export async function walkTree(
   repo,
   rootUrl,
   visit,
-  { maxVisits = DEFAULT_MAX_VISITS, budgetMs = WALK_BUDGET_MS, now = () => Date.now(), canOpen = () => true } = {}
+  { maxVisits = DEFAULT_MAX_VISITS, budgetMs = WALK_BUDGET_MS, now = () => Date.now() } = {}
 ) {
   const seen = new Set([rootUrl])
   const queue = [{ url: rootUrl, node: null, path: "" }]
@@ -70,7 +69,6 @@ export async function walkTree(
     if (visits) await breathe()
     let node = place.node
     if (!node) {
-      if (!canOpen(url)) continue
       try {
         node = treeNode(await repo.find(url))
       } catch {
@@ -145,7 +143,6 @@ export async function searchDocuments(input, ctx, options) {
     throw new Error("Give `root`: a content search reads the files under one folder, not your whole account. Find the folder by name first.")
   }
   if (input.path && (!input.type || !Array.isArray(input.path))) throw new Error("Give a datatype and a field path for a native document search.")
-  const canOpen = (url) => !isSensitive(url, ctx.sensitiveDocs) && (options?.canOpen?.(url) ?? true)
   const root = searchRoot(input, ctx)
   const limit = Math.max(1, Math.min(100, input.limit ?? 30))
   const matches = []
@@ -172,7 +169,7 @@ export async function searchDocuments(input, ctx, options) {
 
     const field = input.path ?? (entry.type === "file" ? ["content"] : entry.type === "web-snapshot" ? ["text"] : null)
     let location = {}
-    if (!matched && input.content && pattern && field && entry.url && canOpen(entry.url)) {
+    if (!matched && input.content && pattern && field && entry.url) {
       if (filesRead >= MAX_CONTENT_FILES || charsRead >= MAX_CONTENT_CHARS) {
         contentCapped = true
       } else {
@@ -204,7 +201,7 @@ export async function searchDocuments(input, ctx, options) {
       matches.push({ path: `/${path}`, name: entry.name, type: entry.type ?? null, url: entry.url, context, ...location })
     }
     return matches.length >= limit
-  }, { ...options, canOpen })
+  }, options)
 
   const coverage = [
     `searched ${visits} folder${visits === 1 ? "" : "s"}`,

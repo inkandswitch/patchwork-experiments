@@ -12,12 +12,12 @@ import { BUILTIN_TOOLS } from "../assembly/builtin.js"
 export const toolOf = (id) => BUILTIN_TOOLS.find((tool) => tool.id === id && tool.scoped !== "only") ?? { id, risk: "external" }
 
 /** Does a call to this tool with this input wait for the person? */
-export const waits = (doc, tool, input = {}, { subject = null, sensitive = [] } = {}) =>
-  needsApproval(doc, tool, input, tool ? askOf(tool, input, { subject, sensitive }) : null)
+export const waits = (doc, tool, input = {}, { subject = null } = {}) =>
+  needsApproval(doc, tool, input, tool ? askOf(tool, input, { subject }) : null)
 
 /** A call block waiting for approval, as the loop writes one. */
-export const pendingCall = (tool, input = {}, { id, subject = null, sensitive = [] } = {}) =>
-  callBlock(tool.id, input, { id, status: CALL.pending, ask: askOf(tool, input, { subject, sensitive }) })
+export const pendingCall = (tool, input = {}, { id, subject = null } = {}) =>
+  callBlock(tool.id, input, { id, status: CALL.pending, ask: askOf(tool, input, { subject }) })
 
 /** A call by the tool with this id about `target`, for asking which grants cover it and which are offered. */
 export function about(id, target, kind = "document") {

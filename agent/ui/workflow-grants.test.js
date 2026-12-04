@@ -51,7 +51,7 @@ function setup(steps, { behaviour = {} } = {}) {
   const stopWork = async (_repo, url) => (stopped.push(url), true)
   const make = () => {
     const driver = new WorkflowDriver({
-      repo, handle: plan, startSession, stopWork, settleMs: 5, sensitive: () => [],
+      repo, handle: plan, startSession, stopWork, settleMs: 5,
       tools: async () => ({ builtins: BUILTIN_TOOLS, plugins: [] }),
       notify: () => ({ notify: (render) => { const text = render(); if (text) news.push(text) }, close: () => {} }),
     })
@@ -151,23 +151,6 @@ describe("one job, one set of permissions", () => {
     expect({ ...research.doc().grants }).toEqual({ [WEB_GRANT]: true, "doc_edit@*": true })
     expect(orchestrator.doc().grants["web@dnv.com"]).toBe(true) // full steps still share
     for (const full of [orchestrator, build]) expect(full.doc().grants["doc_edit@*"]).toBeUndefined()
-  })
-
-  it("never covers the account's own documents", async () => {
-    const { repo, plan, make } = setup([step("a")])
-    const driver = make()
-    driver.sensitive = () => ["automerge:settings"]
-    driver.start()
-    await settle(driver)
-    const a = await sessionOf(repo, plan, "a")
-    a.change((d) => {
-      d.grants["doc_edit@*"] = true
-      const call = callBlock("doc_edit", { url: "automerge:settings", ops: [] }, { id: "e1" })
-      call.status = CALL.pending
-      d.turns.push(makeTurn("assistant", [call]))
-    })
-    await settle(driver)
-    expect(a.doc().turns.at(-1).blocks[0].status).toBe(CALL.pending)
   })
 
   it("settles: with nothing new, sharing writes nothing", async () => {

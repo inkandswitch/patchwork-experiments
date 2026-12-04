@@ -234,7 +234,7 @@ try {
   const inputOf = (session) => ({
     session: session.url,
     heads: [...session.heads()],
-    account: { rootFolderUrl: root.url, sensitiveDocs: [] },
+    account: { rootFolderUrl: root.url },
     providerUrl: stand.url,
     keys: { model: MODEL_KEY, search: SEARCH_KEY, relay: null },
   });

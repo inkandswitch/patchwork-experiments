@@ -79,27 +79,19 @@ describe("the task client", () => {
     expect(c.asks).toHaveLength(1)
   })
 
-  it("puts the person's own queue among the documents that always ask, once, keys last", async () => {
+  it("names no document a run must keep out of: the account carries the root folder alone, keys last, and the own queue is never looked up", async () => {
     const repo = new Repo({ network: [] })
     const own = repo.create({ jobs: {} }).url
     const h = session(repo)
-    const c = client({ own })
-    await askWork(repo, h.url, { client: c, importUrl: "data:text/javascript,", onOnline: () => () => {}, account: { rootFolderUrl: null, sensitiveDocs: ["automerge:settings", own] }, keys: { model: "k", search: null, relay: null } })
+    let looked = 0
+    const c = { ...client({ own }), ownQueue: async () => (looked++, own) }
+    const account = { rootFolderUrl: "automerge:root", sensitiveDocs: ["automerge:settings", own], moduleSettingsUrl: "automerge:settings" }
+    await askWork(repo, h.url, { client: c, importUrl: "data:text/javascript,", onOnline: () => () => {}, account, keys: { model: "k", search: null, relay: null } })
     const [, request] = c.asks[0]
     expect(request.key).toBe(workKey(h.url))
     expect(Object.keys(request.input)).toEqual(["session", "heads", "account", "keys"])
-    expect(request.input.account.sensitiveDocs).toEqual(["automerge:settings", own])
-  })
-
-  it("adds the own queue when the account did not name it, and asks all the same when the client cannot say which it is", async () => {
-    const repo = new Repo({ network: [] })
-    const own = repo.create({ jobs: {} }).url
-    const said = client({ own })
-    await askWork(repo, session(repo).url, { client: said, importUrl: "data:text/javascript,", onOnline: () => () => {} })
-    expect(said.asks[0][1].input.account).toEqual({ rootFolderUrl: null, sensitiveDocs: [own] })
-
-    const failing = client({ own: new Error("no account here") })
-    await askWork(repo, session(repo).url, { client: failing, importUrl: "data:text/javascript,", onOnline: () => () => {} })
-    expect(failing.asks[0][1].input.account.sensitiveDocs).toEqual([])
+    expect(request.input.account).toEqual({ rootFolderUrl: "automerge:root" })
+    expect(JSON.stringify(request.input)).not.toContain(own)
+    expect(looked).toBe(0)
   })
 })

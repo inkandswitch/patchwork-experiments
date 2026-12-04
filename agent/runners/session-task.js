@@ -16,8 +16,9 @@
  * The input (runners/ask.js), in this order:
  *   session    the session's url
  *   heads      the heads its asker saw, waited for
- *   account    { rootFolderUrl, sensitiveDocs }: where notes are kept, and
- *              the documents that always ask
+ *   account    { rootFolderUrl }: where notes are kept. Nothing names a
+ *              document a run must keep out of (runners/page.js
+ *              accountContext)
  *   keys       { model, search, relay }
  * and, for probes only, `providerUrl`: where the model provider's requests
  * go instead of its own address. Nothing that asks for a session's work
@@ -110,7 +111,6 @@ export default async function sessionTask(input, ctx) {
     direct,
     search: braveSearch({ key: () => keys.search, fetchImpl }),
     rootFolderUrl: account.rootFolderUrl ?? null,
-    sensitiveDocs: (account.sensitiveDocs ?? []).filter((url) => typeof url === "string" && url),
     skillRegistry: plugins?.getRegistry("patchwork:skill") ?? null,
     // Which package a plugin came from, for usage guides (knowledge/guides.js).
     packageOf,

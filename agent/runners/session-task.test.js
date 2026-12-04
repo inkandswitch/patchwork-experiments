@@ -79,7 +79,7 @@ async function world({ burst = null, runs = ["run-1"] } = {}) {
   const input = {
     session: session.url,
     heads: [...session.heads()],
-    account: { rootFolderUrl: root.url, sensitiveDocs: [] },
+    account: { rootFolderUrl: root.url },
     providerUrl: STAND_IN,
     keys: { model: MODEL_KEY, search: SEARCH_KEY, relay: null },
   }

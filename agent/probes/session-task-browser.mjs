@@ -305,7 +305,7 @@ try {
       const input = {
         session: handle.url,
         heads: [...handle.heads()],
-        account: { rootFolderUrl: null, sensitiveDocs: [] },
+        account: { rootFolderUrl: null },
         providerUrl: ${J(`${base}/provider`)},
         keys: { model: ${J(MODEL_KEY)}, search: null, relay: null },
       };
@@ -359,7 +359,7 @@ try {
       const input = () => ({
         session: handle.url,
         heads: [...handle.heads()],
-        account: { rootFolderUrl: null, sensitiveDocs: [] },
+        account: { rootFolderUrl: null },
         providerUrl: ${J(`${base}/provider`)},
         keys: { model: ${J(MODEL_KEY)}, search: null, relay: null },
       });

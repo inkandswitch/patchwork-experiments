@@ -92,7 +92,6 @@ function makePool({ repo, provider, poolId = "pool-here", waitForNetwork = undef
                 context: {
                   splice: A.splice,
                   rootFolderUrl: input.account?.rootFolderUrl ?? null,
-                  sensitiveDocs: input.account?.sensitiveDocs ?? [],
                   fetchImpl: async () => new Response("<p>a page</p>", { headers: { "content-type": "text/html" } }),
                 },
                 builtins: AGENT.builtins,

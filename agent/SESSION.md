@@ -166,7 +166,7 @@ A tool's `risk` decides whether its calls wait for a yes:
 | risk | |
 |---|---|
 | `read`, `self` | never asks. `self` writes only this conversation |
-| `edit` | writes automerge documents, which keep their history, so it does not ask — unless the call writes source code (`askWhen`) or its target is a sensitive document |
+| `edit` | writes automerge documents, which keep their history, so it does not ask — unless the call writes source code (`askWhen`) |
 | `write`, `external` | needs a grant |
 
 What a call asks is worked out once, when the call is written, by the run
@@ -177,9 +177,9 @@ that knows the tool, and kept on the call block:
 `scope` is the name its grants are kept under: the tool's id, or the `group`
 it declares, so tools that are one decision to a person share grants. `target` is what the call is about, as the tool's
 `target` declaration says. `always` means it asks every time whatever is
-granted: the tool says so for this input, or the target is a sensitive
-document (the account, its module settings, the person's own queue). A read of
-one asks too.
+granted, read or self included (`alwaysAsk`). No document asks more than
+another: a run is never told the url of what it must keep out of (the
+account, its module settings, the task queues).
 
 A grant is a key in `grants`: `scope@target`, `scope@<a directory above a web
 target>`, `scope@*`, or the bare tool id for a tool with no target. A call is

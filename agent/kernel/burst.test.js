@@ -712,18 +712,6 @@ describe("a burst", () => {
     expect(result.heads).toEqual(heads(handle))
   })
 
-  it("asks before a read of a sensitive document (the own queue) runs", async () => {
-    const repo = new Repo({ network: [] })
-    const queue = repo.create({ jobs: {} })
-    const handle = sessionIn(repo)
-    const provider = makeMock([[{ type: "call", id: "c1", name: "doc_read", input: { url: queue.url } }], [{ type: "text", delta: "never" }]])
-    const read = tool("doc_read", { risk: "read" })
-    const result = await burstOf(handle, taskOf(repo), { provider, tools: [read], context: { sensitiveDocs: [queue.url] } })
-    expect(result.outcome).toBe(OUTCOME.awaitingApproval)
-    expect(findCall(plain(handle), "c1").block.status).toBe(CALL.pending)
-    expect(read.runs).toBe(0)
-  })
-
   it("chains its loop past 24 turns", async () => {
     const repo = new Repo({ network: [] })
     const handle = sessionIn(repo)

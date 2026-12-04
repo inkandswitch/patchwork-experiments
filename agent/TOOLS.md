@@ -84,7 +84,7 @@ in a document.
 | `ctx.hasTool(id)`, `ctx.findActions(query)`, `ctx.actionsForDatatype(datatype, packageIsSpecific)` | availability by ID, keyword search, or actions for a registered datatype |
 | `ctx.fetchImpl` | the only way to the network: a guarded fetch (`net/guard.js`). There is no fallback to the platform's |
 | `ctx.search`, `ctx.direct` | web search, with the key from the task's input or the page, and whether fetches reach sites directly (a Node host, or the relay) |
-| `ctx.rootFolderUrl`, `ctx.sensitiveDocs` | the account's root folder, and the documents that always ask |
+| `ctx.rootFolderUrl` | the account's root folder. Nothing else of the account: no run is told where the account, its module settings or its queues are |
 | `ctx.splice`, `ctx.automerge` | automerge's `splice`, everywhere; the host's whole automerge, initialised, in a page only. Take them from here: a worker cannot resolve a bare `@automerge/automerge` |
 | `ctx.plugins` | the plugin registry module, in a page only |
 | `ctx.packageOf(type, id)` | the package a plugin came from: `{ url, heads, name }`, from the registry of the realm the call runs in |

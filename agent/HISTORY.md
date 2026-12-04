@@ -1860,3 +1860,22 @@ tool's code to read its `present` and `summarize`, a page's tools included, so
 a page tool whose `load()` never settled in a pool held every burst there. A
 tool's code now loads only where its call runs, and those two are read from it
 there.
+
+## 2026-12-03: nothing sensitive is named to a run
+
+Every burst's input carried `sensitiveDocs`, the urls of the account, its
+module settings and the person's own queue, so that tools could make a call on
+any of them ask every time and keep searches out of them. The person's call:
+"if something is sensitive *just don't tell them*". A list of documents to
+keep a run away from tells it exactly where they are, and anything it runs
+(a `task_run`) can read the list's targets with no tool's guard in the way;
+the own queue's entries lead to session tasks, whose inputs hold keys.
+
+So the list is gone: `accountContext` gives the root folder alone, askWork no
+longer looks the own queue up for the input (`withOwnQueue`), and `isSensitive`
+with it, `askOf`'s `sensitive` and the burst's `sensitiveReads` in
+`needsApproval`, and the search and multi-read tools' `canOpen`/`canRead`
+skips. A read or self call still asks when its tool says to (`alwaysAsk`); the
+burst asked for those already. The repo's refusal to read a session's task
+(kernel/kernel-repo.js) is unchanged, as is everything else that asks.
+

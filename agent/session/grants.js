@@ -11,7 +11,6 @@
  * decide the same way.
  */
 
-import { documentIdOf } from "../documents/doc-urls.js"
 
 /**
  * Which document is a call about? Each tool says.
@@ -134,21 +133,6 @@ function writesCode(tool, input = {}) {
 }
 
 /**
- * Is `target` one of the sensitive documents, however it is spelled?
- *
- * An `automerge:` reference the parser rejects counts as sensitive. Whether
- * it reaches a document then depends on what each tool does to it before
- * opening it, and the answer to "can this touch your account" must not.
- * When nothing is sensitive, nothing is.
- */
-export function isSensitive(target, sensitive = []) {
-  if (!sensitive.length) return false
-  const id = documentIdOf(target)
-  if (id) return sensitive.some((url) => documentIdOf(url) === id)
-  return /^automerge:/i.test(String(target ?? "").trim())
-}
-
-/**
  * What a call asks of the person: plain data, kept on the call block.
  *
  *   scope    the name its grants on a target are kept under. A tool's own id,
@@ -161,13 +145,14 @@ export function isSensitive(target, sensitive = []) {
  *   target   what the call is about, or null
  *   kind     "document" | "folder" | null
  *   always   it asks every time, whatever has been granted: the tool says so
- *            for this input (`alwaysAsk`), or the target is a sensitive
- *            document. Risk belongs to the document as well as the verb:
- *            your module settings decide what code runs on every future
- *            load, and your account is your identity, so a write to either
- *            deserves an explicit yes whichever tool is doing it.
+ *            for this input (`alwaysAsk`).
+ *
+ * No document is marked as asking more than another. A document that must
+ * stay out of the agent's hands (the account, the module settings, the
+ * person's task queue) is kept out by never naming it to a session: a run is
+ * handed no list of them, so nothing it runs learns where they are from it.
  */
-export function askOf(tool, input, { subject = null, sensitive = [] } = {}) {
+export function askOf(tool, input, { subject = null } = {}) {
   const { target, kind } = callScope(input, tool, subject)
   const scope = tool.group ?? tool.id
   return {
@@ -175,7 +160,7 @@ export function askOf(tool, input, { subject = null, sensitive = [] } = {}) {
     covers: tool.groupCovers ?? `every ${scope} call in this session`,
     target,
     kind,
-    always: asksEveryTime(tool, input) || (!!target && isSensitive(target, sensitive)),
+    always: asksEveryTime(tool, input),
   }
 }
 
@@ -192,27 +177,21 @@ export function askOf(tool, input, { subject = null, sensitive = [] } = {}) {
  *   write     needs a grant: it does something history cannot undo.
  *   external  needs a grant: it reaches past the user's documents.
  *
- * `edit` has two exceptions, and both are about the one thing history cannot
- * undo — code that has already run:
+ * `edit` has one exception, about the one thing history cannot undo — code
+ * that has already run: a tool's `askWhen(input)` names the calls that write
+ * source code. Code in a package runs with the user's authority on its next
+ * load, and automerge has no access control, so a package someone else
+ * published is as writable as your own — editing it changes it for everyone
+ * who installed it. Those calls fall back to needing a grant, like `write`.
  *
- *   - Sensitive documents always ask (`askOf`).
- *   - A tool's `askWhen(input)` names the calls that write source code. Code in
- *     a package runs with the user's authority on its next load, and automerge
- *     has no access control, so a package someone else published is as
- *     writable as your own — editing it changes it for everyone who installed
- *     it. Those calls fall back to needing a grant, like `write`.
+ * A call whose `ask` says `always` (the tool's `alwaysAsk`) asks whatever its
+ * risk, read and self included: that is the tool's own word about its call.
  *
  * `ask` is what `askOf` gave for the call. A call to no known tool needs one.
- *
- * With `sensitiveReads` (a burst's loop, kernel/burst.js), a read or a self
- * call that asks every time asks too: the person's own queue is among the
- * sensitive documents there (runners/ask.js), and its entries lead to tasks
- * whose inputs hold keys. Today's runners leave it off, so reading the
- * account or the module settings runs silently there as before.
  */
-export function needsApproval(doc, tool, input, ask, { sensitiveReads = false } = {}) {
+export function needsApproval(doc, tool, input, ask) {
   if (!tool) return true
-  if (tool.risk === "read" || tool.risk === "self") return sensitiveReads && !!ask?.always
+  if (tool.risk === "read" || tool.risk === "self") return !!ask?.always
   if (ask.always) return true
   if (tool.risk === "edit" && !writesCode(tool, input)) return false
   return !covered(doc, { tool: tool.id, ask })

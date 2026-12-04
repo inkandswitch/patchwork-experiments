@@ -112,7 +112,7 @@ function optsOf(client, clock, online = []) {
   return {
     client,
     importUrl: IMPORT,
-    account: { rootFolderUrl: null, sensitiveDocs: [QUEUE] },
+    account: { rootFolderUrl: null },
     keys: { model: "sk-made-up", search: null, relay: null },
     now: clock.now,
     setTimeout: clock.setTimeout,

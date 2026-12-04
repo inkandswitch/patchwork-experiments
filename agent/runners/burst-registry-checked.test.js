@@ -75,7 +75,7 @@ async function world() {
   const input = () => ({
     session: session.url,
     heads: [...session.heads()],
-    account: { rootFolderUrl: null, sensitiveDocs: [] },
+    account: { rootFolderUrl: null },
     providerUrl: STAND_IN,
     keys: { model: MODEL_KEY, search: null, relay: null },
   })

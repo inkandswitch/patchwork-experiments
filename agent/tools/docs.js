@@ -18,7 +18,6 @@ import { DEFAULTS, previewJson, preview, shape, bytes, truncate, noDocumentError
 import { editsBetween, editsOfChange, headsAt, matchEdit, touchesPath } from "../documents/history.js"
 import { isCodePath } from "./folders.js"
 import { searchDocuments } from "./discovery.js"
-import { isSensitive } from "../session/grants.js"
 import { isInterruption } from "../net/network.js"
 import { entriesOf, isDirectory, isFile, isFolder, treeNode, treeLink } from "../documents/tree.js"
 import { imageForModel } from "../documents/images.js"
@@ -178,7 +177,6 @@ const MAX_SEARCH_READS = 3
 const MULTI_READ_CHARS = 6000
 
 async function readDocuments({ url, query, ...options }, ctx) {
-  const canRead = (target) => !isSensitive(target, ctx.sensitiveDocs)
   let targets
   let heading = ""
   if (query != null) {
@@ -186,9 +184,8 @@ async function readDocuments({ url, query, ...options }, ctx) {
       throw new Error("Use a name query with an optional single folder URL.")
     }
     const root = url ?? ctx.rootFolderUrl ?? ctx.subject
-    if (root && !canRead(root)) throw new Error("Search the sensitive folder directly so it can go through approval.")
     const { matches, coverage } = await searchDocuments(
-      { root, query, limit: MAX_SEARCH_READS + 1 }, ctx, { canOpen: canRead },
+      { root, query, limit: MAX_SEARCH_READS + 1 }, ctx,
     )
     if (!matches.length) return "No documents matched (" + coverage + ")."
     targets = matches.slice(0, MAX_SEARCH_READS)
@@ -209,19 +206,15 @@ async function readDocuments({ url, query, ...options }, ctx) {
     const label = truncate(target.path ? target.path + " (" + target.url + ")" : target.url, 180)
     const room = share - label.length - 1
     let excerpt
-    if (!canRead(target.url)) {
-      excerpt = "Read this sensitive document individually so it can go through approval."
-    } else {
-      try {
-        const limit = Math.min(requested, Math.max(1, room - 200))
-        const result = await docRead.execute({ ...options, url: target.url, limit }, ctx)
-        ctx.signal?.throwIfAborted()
-        excerpt = typeof result === "string" ? result : String(result?.text ?? "")
-        if (result?.image || result?.file) excerpt = "Read this document individually to see its media."
-      } catch (error) {
-        if (ctx.signal?.aborted || isInterruption(error)) throw error
-        excerpt = "Error: " + (error?.message ?? error)
-      }
+    try {
+      const limit = Math.min(requested, Math.max(1, room - 200))
+      const result = await docRead.execute({ ...options, url: target.url, limit }, ctx)
+      ctx.signal?.throwIfAborted()
+      excerpt = typeof result === "string" ? result : String(result?.text ?? "")
+      if (result?.image || result?.file) excerpt = "Read this document individually to see its media."
+    } catch (error) {
+      if (ctx.signal?.aborted || isInterruption(error)) throw error
+      excerpt = "Error: " + (error?.message ?? error)
     }
     const note = "\n[Excerpt truncated. Request a narrower range before using the end offset.]"
     if (excerpt.length > room) excerpt = truncate(excerpt, room - note.length) + note

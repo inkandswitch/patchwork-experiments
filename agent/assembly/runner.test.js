@@ -127,7 +127,6 @@ async function account() {
     accountDocHandle: accountDoc,
     contactUrl: accountDoc.url,
     moduleSettingsUrl: accountDoc.url,
-    sensitiveDocs: [accountDoc.url],
   }
   return { repo, plan, ledger, subject, notes, ctx, userIds }
 }

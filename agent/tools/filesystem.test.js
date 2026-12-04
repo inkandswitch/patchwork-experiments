@@ -140,38 +140,6 @@ describe("fs_write creates what does not exist", () => {
   })
 })
 
-describe("risk on the document, not the verb", () => {
-  const doc = () => { const d = {}; initSession(d, {}); return d }
-  const needsApproval = (d, tool, block, subject, sensitive) => approval(d, tool, block.input, askOf(tool, block.input, { subject, sensitive }))
-  const grantKey = (id, target) => `${id}@${target}`
-  const editTool = { id: "doc_edit", risk: "write" }
-  // Real document URLs: the sensitive-document check uses the repo's own
-  // parser, and treats an automerge: reference it rejects as sensitive.
-  const SETTINGS = generateAutomergeUrl()
-  const NOTES = generateAutomergeUrl()
-
-  it("always asks for a write to a sensitive document, even with a grant", () => {
-    const d = doc()
-    d.grants[grantKey("doc_edit", SETTINGS)] = true
-    expect(needsApproval(d, editTool, { input: { url: SETTINGS } }, null, [SETTINGS])).toBe(true)
-  })
-
-  it("does not bother the user about ordinary documents", () => {
-    const d = doc()
-    d.grants[grantKey("doc_edit", NOTES)] = true
-    expect(needsApproval(d, editTool, { input: { url: NOTES } }, null, [SETTINGS])).toBe(false)
-  })
-
-  it("covers any tool, not just the one that used to be special", () => {
-    // The point of moving risk onto the document: a different write tool
-    // cannot route around the gate.
-    const d = doc()
-    const otherTool = { id: "fs_write", risk: "write" }
-    d.grants[grantKey("fs_write", SETTINGS)] = true
-    expect(needsApproval(d, otherTool, { input: { url: SETTINGS } }, null, [SETTINGS])).toBe(true)
-  })
-})
-
 describe("a root the model filled in with a placeholder", () => {
   // Watched happen: the model sent `root: "automerge:"`, the call failed with
   // "Invalid AutomergeUrl", and the user got a red block in their transcript

@@ -91,8 +91,7 @@ const NOT_OURS = "another run has the session"
  * Always: every streamed write checks that its reply still carries this run's
  * mark, and a reply or mark gone ends the run `superseded`; a call's move,
  * result and `made` are one change, through `store.changeOwn` when the store
- * has it (kernel/store.js guardedStore); a read of a sensitive document asks
- * (session/grants.js needsApproval).
+ * has it (kernel/store.js guardedStore).
  */
 export async function run(opts) {
   const {
@@ -142,7 +141,6 @@ export async function run(opts) {
     key: opts.key ?? null,
     flushMs: opts.flushMs ?? 120,
     subject: ctx?.subject ?? null,
-    sensitive: (ctx?.sensitiveDocs ?? []).filter(Boolean),
     // What the catalogue knows about the model in use, or null for "no
     // opinion". The provider uses it to drop parameters the model does not
     // take and to cap max_tokens; the truncation recovery below respects the
@@ -783,10 +781,10 @@ async function streamTurn(opts) {
         // What the call asks of the person, worked out here, where the tool is
         // known, and kept on the call while it waits: whoever decides about it
         // later has only the document (session/grants.js).
-        const ask = tool ? askOf(tool, call.input, { subject: opts.subject ?? null, sensitive: opts.sensitive ?? [] }) : null
+        const ask = tool ? askOf(tool, call.input, { subject: opts.subject ?? null }) : null
         // A question is not approved or refused, it is answered — so it goes
         // in as `asking` and no runner will ever pick it up.
-        const status = tool?.asksHuman ? CALL.asking : needsApproval(d, tool, call.input, ask, { sensitiveReads: true }) ? CALL.pending : CALL.approved
+        const status = tool?.asksHuman ? CALL.asking : needsApproval(d, tool, call.input, ask) ? CALL.pending : CALL.approved
         t.blocks.push(
           callBlock(call.name, call.input, {
             id: call.id,

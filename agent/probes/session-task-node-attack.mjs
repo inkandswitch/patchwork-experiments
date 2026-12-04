@@ -17,8 +17,8 @@
 //   tools    a worker tool (doc_read) runs on the host and its result goes
 //            back to the model in the same burst; a page registry listing
 //            parks and the burst ends 'parked' with one request
-//   sensitive  doc_read of the own queue asks; doc_read of the session's own
-//            task is refused and its keys never reach the model
+//   owntask  doc_read of the session's own task is refused and its keys
+//            never reach the model
 //   message  a message written by the asker while the burst streams is
 //            answered in the same burst; askWork (with a client over the
 //            same queue) then does not ask again; and the same message from a
@@ -211,16 +211,16 @@ try {
     sessions.push(handle);
     return handle;
   };
-  const inputOf = (session, sensitiveDocs = []) => ({
+  const inputOf = (session) => ({
     session: session.url,
     heads: [...session.heads()],
-    account: { rootFolderUrl: root.url, sensitiveDocs },
+    account: { rootFolderUrl: root.url },
     providerUrl: STAND,
     keys: { model: MODEL_KEY, search: SEARCH_KEY, relay: null },
   });
-  const ask = (session, sensitiveDocs = []) => {
+  const ask = (session) => {
     const views = [];
-    const result = run(repo, queueUrl, { importUrl: IMPORT, input: inputOf(session, sensitiveDocs), key: workKey(session.url) }, (view) => {
+    const result = run(repo, queueUrl, { importUrl: IMPORT, input: inputOf(session), key: workKey(session.url) }, (view) => {
       views.push(view);
       if (view?.taskUrl) taskUrls.add(view.taskUrl);
     }).catch((error) => ({ error: String(error?.message ?? error) }));
@@ -346,23 +346,8 @@ try {
     }
   }
 
-  // ---- sensitive: a read of the own queue asks; a read of the session's own task is refused.
-  if (wants("sensitive")) {
-    scripts.queue = () => ({ pieces: ["Looking at the queue. "], everyMs: 100, calls: [{ id: "call_q1", name: "doc_read", args: { url: queueUrl } }] });
-    {
-      const session = newSession("Read the queue. (queue)");
-      const asked = ask(session, [queueUrl]);
-      const result = await within(120_000, asked.result, "a burst reading the own queue").catch((e) => ({ error: e.message }));
-      const doc = session.doc();
-      const call = doc.turns.flatMap((t) => t.blocks ?? []).find((b) => b.type === "call");
-      const results = doc.turns.flatMap((t) => t.blocks ?? []).filter((b) => b.type === "result" || b.type === "tool_result");
-      check(
-        "sensitive.1",
-        "in a burst on a host, doc_read of the own queue (in the input's sensitiveDocs) asks: the call is left pending, no result, one request, the burst ends awaiting approval",
-        result?.outcome === "awaiting-approval" && call?.status === "pending" && results.length === 0 && of("queue").length === 1 && doc.burst === null,
-        `${J(result)}; call ${J({ tool: call?.tool, status: call?.status, always: call?.ask?.always ?? null })}; results ${results.length}; requests ${of("queue").length}; burst ${J(doc.burst)}`,
-      );
-    }
+  // ---- owntask: a read of the session's own task is refused.
+  if (wants("owntask")) {
     let ownTask = null;
     scripts.owntask = (body) => (hasToolResult(body) ? { pieces: ["Could not."], everyMs: 100 } : { pieces: ["Reading my task. "], everyMs: 100, calls: [{ id: "call_t1", name: "doc_read", args: { url: ownTask } }] });
     {
@@ -375,7 +360,7 @@ try {
       const call = doc.turns.flatMap((t) => t.blocks ?? []).find((b) => b.type === "call");
       const toolMsg = (of("owntask")[1]?.body?.messages ?? []).find((m) => m.role === "tool");
       check(
-        "sensitive.2",
+        "owntask.1",
         "in a burst on a host, doc_read of the session's own task (its url handed to the model) is refused: the tool message sent back holds no key, the burst ends idle",
         !!ownTask && result?.outcome === "idle" && !!toolMsg && !KEYS.some((k) => J(toolMsg).includes(k)) && !KEYS.some((k) => everHeld(doc).includes(k)),
         `task url known ${!!ownTask}; ${J(result)}; call ${J({ tool: call?.tool, status: call?.status })}; tool message ${toolMsg ? J(toolMsg.content ?? toolMsg).slice(0, 220) : "absent"}; requests ${of("owntask").length}`,
@@ -392,7 +377,7 @@ try {
       watchWork: (r, key, cb) => watch(r, queueUrl, key, cb),
       stopWork: (r, key) => cancel(r, queueUrl, key).then(() => true),
     };
-    const opts = { client, importUrl: IMPORT, account: { rootFolderUrl: root.url, sensitiveDocs: [] }, keys: { model: MODEL_KEY, search: SEARCH_KEY, relay: null } };
+    const opts = { client, importUrl: IMPORT, account: { rootFolderUrl: root.url }, keys: { model: MODEL_KEY, search: SEARCH_KEY, relay: null } };
     await sleep(500); // the watch's first word
     const first = askWork(repo, session.url, opts).catch((e) => ({ error: e.message }));
     let wroteAt = null;

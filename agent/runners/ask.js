@@ -6,8 +6,7 @@
  *
  * The task client is the Tasks package's, from the registry (host/import.js
  * `taskClient`): `doWork(repo, request)`, `watchWork(repo, key, onChange)`,
- * `stopWork(repo, key)`, `ownQueue(repo)` for the queue whose url goes in the
- * input's `sensitiveDocs`. A caller may hand in another as `client` (the
+ * `stopWork(repo, key)`. A caller may hand in another as `client` (the
  * tests' stand-ins). What is asked for is this package's own
  * runners/session-task.js, at the version the asker loaded (the client's
  * `inSamePackage`), unless `importUrl` names another.
@@ -116,9 +115,9 @@ const sessions = new Map() // bare url -> entry
  * @param {object} repo  the page's Repo
  * @param {string} sessionUrl
  * @param {object} opts
- * @param {{ doWork: Function, watchWork: Function, stopWork: Function, ownQueue?: Function, inSamePackage: Function }} [opts.client]  default the task client
+ * @param {{ doWork: Function, watchWork: Function, stopWork: Function, inSamePackage: Function }} [opts.client]  default the task client
  * @param {string} [opts.importUrl]  default the asker's loaded session task, in its package and at its heads: a burst runs the version the asker runs
- * @param {{ rootFolderUrl: string|null, sensitiveDocs: string[] }} [opts.account]
+ * @param {{ rootFolderUrl: string|null }} [opts.account]
  * @param {{ model: string|null, search: string|null, relay: object|null }} [opts.keys]
  * @param {()=>number} [opts.now]
  * @param {Function} [opts.setTimeout]
@@ -154,7 +153,7 @@ export async function askWork(repo, sessionUrl, opts = {}) {
     const input = {
       session: bare(sessionUrl),
       heads,
-      account: await withOwnQueue(repo, client, opts.account ?? { rootFolderUrl: null, sensitiveDocs: [] }),
+      account: { rootFolderUrl: opts.account?.rootFolderUrl ?? null },
       keys: opts.keys ?? { model: null, search: null, relay: null },
     }
     const importUrl = opts.importUrl ?? client.inSamePackage(import.meta.url, "runners/session-task.js")
@@ -284,22 +283,6 @@ function said(entry, why) {
   if (entry.failed === why) return
   entry.failed = why
   tell(entry)
-}
-
-/**
- * The account as the input carries it, with the person's own queue among the
- * documents that always ask (its entries lead to tasks, whose inputs hold
- * keys), when the client can say which it is.
- */
-async function withOwnQueue(repo, client, account) {
-  const sensitiveDocs = [...(account.sensitiveDocs ?? [])]
-  if (typeof client.ownQueue === "function") {
-    const own = await Promise.resolve()
-      .then(() => client.ownQueue(repo))
-      .catch(() => null)
-    if (typeof own === "string" && !sensitiveDocs.includes(own)) sensitiveDocs.push(own)
-  }
-  return { ...account, sensitiveDocs }
 }
 
 /** What the rule reads, off the copy and the watch's view. */

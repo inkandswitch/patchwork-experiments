@@ -75,7 +75,7 @@ describe("doc_read through the repo a session's tools are handed", () => {
 
   it("of an ordinary document runs without asking and reads it", async () => {
     const { ctx, session, plain } = world()
-    const ask = askOf(docRead, { url: plain.url }, { sensitive: [] })
+    const ask = askOf(docRead, { url: plain.url })
     expect(needsApproval(session.doc(), docRead, { url: plain.url }, ask)).toBe(false)
     expect(JSON.stringify(await docRead.execute({ url: plain.url }, ctx))).toContain("an ordinary document")
   })
