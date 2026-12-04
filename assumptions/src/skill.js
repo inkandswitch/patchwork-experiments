@@ -92,9 +92,12 @@ every one of them:
    check (and the open register) reads each result, records the run and the
    inputs its code assigns, and you copy nothing. A notebook run through
    jupyter-linked (\`notebook_run\`, or a person's run there) does better: it
-   reads the register live, and its run record says which version it read, so
-   the inputs recorded are exactly the ones it used. Never transcribe a model's
-   output into \`value\` when the model can print it.
+   reads the register live, and its run record says what it read and at which
+   version, so the result goes stale only when a value it read changes — its
+   own results, and edits anywhere else, never make it stale. An import gives
+   a model the register without what it writes itself (its results and the
+   formulas computed from them). Never transcribe a model's output into
+   \`value\` when the model can print it.
 6. **Prose cites by the cite string.** \`assumptions_read\` gives every entry's
    cite string — "≤ 0.25 mΩ (\`cell_R_ac_mOhm\`)". Paste it; the qualifier
    comes with it, and the prose check passes by construction.
@@ -131,8 +134,12 @@ ventilation requirement (a check).
 
 Coupled models form loops: hull CFD → required thrust → propulsion over a design
 day → battery energy → battery mass → displacement → CFD again. Formulas can't
-form a cycle; loops close through model results. Run the loop until
-\`assumptions_check\` reports nothing stale, with each model's \`tolerance\` set.
+form a cycle; loops close through the results of different models. Run the loop
+until \`assumptions_check\` reports nothing stale, with each model's
+\`tolerance\` set. A model that reads its own result, or a formula computed
+from it, is a CYCLE: re-running it can't settle anything, so the check reports
+it instead of calling it stale. Read the inputs that value is computed from, or
+iterate by hand and record the converged value.
 
 ## What-ifs
 

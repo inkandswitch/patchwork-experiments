@@ -348,6 +348,18 @@ export function staleText(stale) {
   return (stale ?? []).map(staleReason).join(", ")
 }
 
+/** What a model result's run read of the register, which is all that can make it stale from here. */
+export function readSetText(entry) {
+  const reads = entry?.model?.reads
+  if (!Array.isArray(reads)) {
+    const n = Object.keys(entry?.model?.inputs ?? {}).length
+    return `Its run is taken to have read its ${n} declared input${n === 1 ? "" : "s"}: of the register's entries, only those can make it stale.`
+  }
+  const ids = new Set(reads.flatMap((g) => Object.keys(g?.values ?? {})))
+  const whole = reads.some((g) => g?.whole === "document") ? "the whole register document" : reads.some((g) => g?.whole === "export") ? "the register's export whole" : null
+  return `Its run read ${whole ? `${whole} (${ids.size} entr${ids.size === 1 ? "y" : "ies"})` : `${ids.size} entr${ids.size === 1 ? "y" : "ies"}: ${[...ids].sort().join(", ")}`}: of the register's entries, only those can make it stale.`
+}
+
 /** What an entry is when it reads nothing. */
 export function readsNothingText(entry) {
   return `${{ claims: "a sourced value", estimate: "an estimate", choice: "a decision", unknown: "an unknown", model: "a model result with no recorded inputs" }[entry?.basis] ?? "it"} reads no other entry`

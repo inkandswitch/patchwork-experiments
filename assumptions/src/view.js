@@ -35,7 +35,7 @@ import { checkClaim } from "./quote.js"
 import { evaluate, groupOf, intendedUse, materialize, peoplesMarks } from "./register.js"
 import { RANK, SET_ASIDE, SOURCE_KINDS } from "./support.js"
 import { entryIO, groupGraph, groupMap, inputsOf, layered, placeLayered, staleLinks } from "./structure.js"
-import { allProblems, progressText, unopenedText, confidenceText, entryParts, groupLine, readsNothingText, restsOnText, sheetOrder, staleText, summaryLine, valueText } from "./text.js"
+import { allProblems, progressText, unopenedText, confidenceText, entryParts, groupLine, readSetText, readsNothingText, restsOnText, sheetOrder, staleText, summaryLine, valueText } from "./text.js"
 import { observedUse, scanProblems } from "./uses.js"
 import { formatBounds, formatValue, isNumeric, parseValue } from "./values.js"
 import { useCounts, usesOf } from "./where.js"
@@ -138,8 +138,8 @@ export function AssumptionsView(handle, element, options = {}) {
   // that don't follow from their inputs: a hand edit, an older client.
   function repair() {
     compute()
-    if (materialize(plain(doc), evaluation, { at: heads() }).length) {
-      handle.change((d) => materialize(d, evaluate(d), { at: heads() }), { message: "register: repair stored results" })
+    if (materialize(plain(doc), evaluation).length) {
+      handle.change((d) => materialize(d, evaluate(d)), { message: "register: repair stored results" })
     }
   }
 
@@ -743,6 +743,8 @@ export function AssumptionsView(handle, element, options = {}) {
                 }),
               )
             : h("p", { class: "quiet" }, "No documents are recorded for this run, so a change to the model can't be noticed. Record a run to start."),
+          h("p", { class: "quiet" }, readSetText(entry)),
+          ev.cycle ? h("p", {}, chip("CYCLE"), ` its run reads ${ev.cycle.reads.join(", ")}, which a run of the same model writes`) : null,
           ev.stale ? h("p", {}, chip("STALE"), ` ${staleText(ev.stale)}`) : null,
         ]
       }
@@ -1017,7 +1019,7 @@ export function AssumptionsView(handle, element, options = {}) {
             e.basis = "claims"
             e.pick = { rule: "one", claim: claim.key, reason: "a source replaces the estimate", considered: [claim.key], by }
           }
-          materialize(d, evaluate(d), { at })
+          materialize(d, evaluate(d))
         },
         { message: message(`add a claim to ${id}`) },
       )
@@ -1039,8 +1041,10 @@ export function AssumptionsView(handle, element, options = {}) {
           e.model.ranAt = run.ranAt
           e.model.at = plain(at)
           e.model.by = plain(by)
+          // Recorded by hand, the run read its declared inputs, as they are now.
+          delete e.model.reads
           recordInputs(e, evaluate(d))
-          materialize(d, evaluate(d), { at })
+          materialize(d, evaluate(d))
         },
         { message: message(`record a run of ${entry.model?.name ?? id}: ${formatValue(parsed.value, entry.unit)}`) },
       )
@@ -1059,7 +1063,7 @@ export function AssumptionsView(handle, element, options = {}) {
           const e = d.entries[id]
           if (!e.judgements) e.judgements = []
           e.judgements.push(plain({ key: nextKey(e.judgements, "j"), by, at, on, verdict, says: says || null, value, path: state.stack.slice(0, state.at + 1).join(" › ") }))
-          materialize(d, evaluate(d), { at })
+          materialize(d, evaluate(d))
         },
         { message: message(`judge ${id}: ${verdict}`) },
       )
@@ -1071,7 +1075,7 @@ export function AssumptionsView(handle, element, options = {}) {
       handle.change(
         (d) => {
           Object.assign(d.entries[id], plain(change.fields))
-          materialize(d, evaluate(d), { at })
+          materialize(d, evaluate(d))
         },
         { message: message(why || `edit ${id}`) },
       )

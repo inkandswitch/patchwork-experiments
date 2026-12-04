@@ -21,10 +21,13 @@
  *               unknown   { range?, settle? }: a named gap, maybe with a range
  *               choice    { value, rationale, alternatives }
  *               formula   arithmetic over other entries
- *               model     { url, name, tolerance, inputs, value, ran, ranAt }:
+ *               model     { url, name, tolerance, inputs, value, ran, ranAt, reads }:
  *                         an external model's output, with its inputs' values
  *                         and each document it read ({ [url]: { heads, code } })
- *                         recorded when the run was
+ *                         recorded when the run was; `reads` when the run
+ *                         said what it read of the register (a linked
+ *                         notebook's run record): [{ heads, whole, values:
+ *                         { [id]: the value read } }], one per version read
  *               check     a predicate over entries, with `appliesIf`
  *   claims      [{ key, source, quote, stated, factor, subject, conditions,
  *                  sourceKind, origin, verified, reading, section, context, seen, lost, by, at }]
@@ -41,14 +44,23 @@
  *
  *   value       the value now: a Value, text, or null
  *   support     leaves: { level, conflicting, sources }
- *   derived     formula results: { how, inputs: { [id]: Value }, at }
+ *   derived     formula results: { how, inputs: { [id]: Value } }
  *   confidence  results: what the value rests on and what makes it wide
  *   outcome     requirements with a check
- *   stale       what moved under a result: an input, or the code of a document
- *               a model run read
+ *   stale       what moved under a result: a value its run read, or the code
+ *               of a document it read
  *
  * Formulas form a DAG (a cycle is refused); only model results close loops.
  * So evaluation always terminates, and staleness is a monotone fixed point.
+ *
+ * A model result is judged by its run's read set and write set (readSet,
+ * writeSet), with two invariants, pinned in reads.test.js:
+ *
+ *   - A run is never made stale by a write outside its read set: only a
+ *     value it read, now different beyond its tolerance, makes it stale.
+ *   - A run whose read set meets its write set is reported as a cycle
+ *     (CYCLE), and what it reads of its own writes never makes it stale, so
+ *     nothing asks for it to be re-run on account of its own results.
  */
 
 import { checkInterval, checkNominal, evalInterval, evalNominal, parse } from "./formula.js"
@@ -200,6 +212,74 @@ export function readsOf(entry, parsedEntry) {
   if (entry?.basis === "model") for (const id of Object.keys(entry.model?.inputs ?? {})) ids.add(id)
   if (entry?.about) ids.add(entry.about)
   return ids
+}
+
+const strip = (url) => String(url ?? "").split("#")[0]
+
+/** The documents a model result comes from: its model's own, and every one its run read. */
+export function modelDocs(entry) {
+  if (entry?.basis !== "model") return []
+  return [...new Set([entry.model?.url ? strip(entry.model.url) : null, ...Object.keys(entry.model?.ran ?? {}).map(strip)].filter(Boolean))].sort()
+}
+
+/**
+ * What a run of any of these documents writes in the register: the results
+ * they give (model entries whose model is one of them, or whose run read
+ * one), and every formula and check computed from those, transitively, since
+ * the register rewrites them in the same change. Other models' results are
+ * not in it: they change only when their own model runs. Set<id>.
+ */
+export function writeSet(entries, urls, parsed = parseAll(entries ?? {})) {
+  const docs = new Set([...(urls ?? [])].map(strip).filter(Boolean))
+  const out = new Set()
+  if (!docs.size) return out
+  const readers = new Map()
+  for (const [id, entry] of Object.entries(entries ?? {})) {
+    if (entry?.basis === "model") continue
+    for (const read of readsOf(entry, parsed.get(id))) readers.set(read, [...(readers.get(read) ?? []), id])
+  }
+  const queue = Object.keys(entries ?? {}).filter((id) => modelDocs(entries[id]).some((url) => docs.has(url)))
+  while (queue.length) {
+    const id = queue.pop()
+    if (out.has(id)) continue
+    out.add(id)
+    queue.push(...(readers.get(id) ?? []))
+  }
+  return out
+}
+
+/**
+ * What a model result's run read in the register: { reads: [{ id, value,
+ * given }], unread }, the first read of each id winning. A run that said what
+ * it read (a linked notebook's run record, kept as `model.reads`) read
+ * exactly that. Any other run is taken to have read its declared inputs, at
+ * the values recorded. An input that is a result of the run's own documents
+ * (in `writes`) was given by the run rather than read: it can't close a
+ * cycle, and it still counts, since a result is out of date once a result of
+ * its own run it was computed from has moved. `unread`: the run read a
+ * version of the register whose values couldn't be had.
+ */
+export function readSet(entry, writes = new Set(), entries = {}) {
+  const out = []
+  const seen = new Set()
+  let unread = false
+  const given = (id) => writes.has(id) && entries[id]?.basis === "model"
+  const add = (id, value, isGiven) => {
+    if (seen.has(id)) return
+    seen.add(id)
+    out.push({ id, value: value ?? null, given: isGiven })
+  }
+  const reads = entry?.model?.reads
+  if (Array.isArray(reads)) {
+    for (const group of reads) {
+      if (!group?.values) unread = true
+      else for (const [id, value] of Object.entries(group.values)) add(id, value, false)
+    }
+    for (const [id, value] of Object.entries(entry.model?.inputs ?? {})) if (given(id)) add(id, value, true)
+  } else {
+    for (const [id, value] of Object.entries(entry?.model?.inputs ?? {})) add(id, value, given(id))
+  }
+  return { reads: out, unread }
 }
 
 /**
@@ -449,22 +529,47 @@ export function evaluate(doc) {
     ev.support = { level: modelLevel(id), conflicting: false, conflicts: [], sources: 0 }
   }
 
-  // Staleness: a model result whose recorded input moved beyond its
-  // tolerance, or a document whose run read has different code now (by the
-  // scan, once it is newer than the run), and everything that rests on a
-  // stale entry.
+  // Staleness: a model result one of whose reads (readSet) now has a value
+  // beyond its tolerance of the one read, or a document whose run read has
+  // different code now (by the scan, once it is newer than the run), and
+  // everything that rests on a stale entry. A read of what the run itself
+  // writes (writeSet) is a cycle, never a reason.
+  //
+  // The value comparison decides on its own. Each read keeps the value read,
+  // and a value at the heads it was read at that differs from the value now
+  // means the path changed between them: whenever this says stale,
+  // Automerge's diffPath over that path is non-empty (reads.test.js).
   const stale = new Map()
   const scan = doc?.scan ?? null
+  const writes = new Map()
+  const upstreamOf = new Map() // a model result's reads that can carry staleness to it: not its own writes
+  const writesOf = (entry) => {
+    const docs = modelDocs(entry)
+    const key = docs.join(" ")
+    if (!writes.has(key)) writes.set(key, writeSet(entries, docs, parsed))
+    return writes.get(key)
+  }
   for (const id of ids) {
     const entry = entries[id]
     if (entry.basis !== "model") continue
     const reasons = []
     const tolerance = Number(entry.model?.tolerance ?? 0)
-    for (const [input, recorded] of Object.entries(entry.model?.inputs ?? {})) {
+    const mine = writesOf(entry)
+    const { reads, unread } = readSet(entry, mine, entries)
+    const loops = []
+    upstreamOf.set(id, [])
+    for (const { id: input, value: recorded, given } of reads) {
+      if (mine.has(input) && !given) {
+        loops.push(input)
+        continue
+      }
+      upstreamOf.get(id).push(input)
       const now = byId.get(input)
       if (!now || now.missing) reasons.push({ input, reason: "gone" })
       else if (moved(recorded, now.value, tolerance)) reasons.push({ input, reason: "moved", was: recorded, now: now.value })
     }
+    if (unread) reasons.push({ reason: "unread" })
+    if (loops.length) byId.get(id).cycle = { reads: loops.sort(), gives: [...mine].filter((w) => entries[w]?.basis === "model").sort() }
     if (scan?.time && entry.model?.ranAt && scan.time >= entry.model.ranAt) {
       for (const [url, run] of Object.entries(entry.model?.ran ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))) {
         const now = scan.docs?.[url]
@@ -480,7 +585,7 @@ export function evaluate(doc) {
     grew = false
     for (const id of ids) {
       if (stale.has(id)) continue
-      const upstream = [...readsOf(entries[id], parsed.get(id))].filter((input) => stale.has(input) && input !== entries[id].about)
+      const upstream = (upstreamOf.get(id) ?? [...readsOf(entries[id], parsed.get(id))]).filter((input) => stale.has(input) && input !== entries[id].about)
       if (upstream.length) {
         stale.set(id, upstream.map((input) => ({ input, reason: "stale" })))
         grew = true
@@ -669,7 +774,7 @@ function sidesOf(ast, get) {
 
 // ---------------------------------------------------------------- problems
 
-export const PROBLEM_ORDER = ["FAILS", "BROKEN", "CONFLICT", "PICK", "SUBJECT", "SOURCE", "STALE", "PROSE", "UNUSED?", "DEPENDS"]
+export const PROBLEM_ORDER = ["FAILS", "BROKEN", "CYCLE", "CONFLICT", "PICK", "SUBJECT", "SOURCE", "STALE", "PROSE", "UNUSED?", "DEPENDS"]
 
 function problemsOf({ ids, entries, byId, scan }) {
   const problems = []
@@ -700,9 +805,15 @@ function problemsOf({ ids, entries, byId, scan }) {
     if (ev.support?.conflicting) {
       for (const c of ev.support.conflicts) add("CONFLICT", id, `${id}: ${c.says}`, `weigh it with assumptions_set: change the \`pick\` with a \`reason\`, or answer the judgement (\`answers\`)`)
     }
+    if (ev.cycle) {
+      const gives = ev.cycle.gives.join(", ")
+      const what = ev.cycle.reads.map((r) => (ev.cycle.gives.includes(r) ? `${r}, a result of its own` : `${r}, computed from its own ${gives}`)).join("; ")
+      add("CYCLE", id, `${id}: its run reads ${what}: it reads what it writes, so re-running can't settle it`, `make the model read what ${ev.cycle.reads.length === 1 ? "that is" : "those are"} computed from instead, or iterate it by hand and record the converged value`)
+    }
     if (ev.stale && entry.basis === "model") {
-      const since = ev.stale.filter((s) => s.reason !== "unavailable")
-      const lost = ev.stale.filter((s) => s.reason === "unavailable")
+      const lostReason = (s) => s.reason === "unavailable" || s.reason === "unread"
+      const since = ev.stale.filter((s) => !lostReason(s))
+      const lost = ev.stale.filter(lostReason)
       const what = [since.length ? `${since.map(staleReason).join(", ")} since the model ran` : null, ...lost.map(staleReason)].filter(Boolean).join("; ")
       add("STALE", id, `${id}: ${what}`, `re-run ${entry.model?.name ?? "the model"} and record its output: Record a run on the entry, or assumptions_set (\`model\`)`)
     }
@@ -730,6 +841,7 @@ export function staleReason(s) {
   const name = s.path ? `"${s.path}"` : "a document the run read"
   if (s.reason === "changed") return `the code in ${name} changed`
   if (s.reason === "unavailable") return `${name}, which the run read, can't be opened to check`
+  if (s.reason === "unread") return "the version of the register its run read isn't in the register's history, so what it read can't be told"
   return s.reason === "moved" ? `${s.input} moved` : `${s.input} ${s.reason}`
 }
 
@@ -741,10 +853,11 @@ export function sortProblems(problems) {
 
 /**
  * What the register writes on each entry so consumers can read it without
- * this module: value, support, derived, confidence, outcome, stale. `at` is
- * the heads the register was evaluated at.
+ * this module: value, support, derived, confidence, outcome, stale. Each says
+ * what it was computed from by value, never by the register's heads, so a
+ * write elsewhere in the register leaves it as it is.
  */
-export function memoOf(id, entry, ev, { at = [], byId } = {}) {
+export function memoOf(id, entry, ev, { byId } = {}) {
   const memo = { value: ev.value ?? null }
   if (entry.basis === "formula") {
     memo.derived = ev.broken
@@ -752,7 +865,6 @@ export function memoOf(id, entry, ev, { at = [], byId } = {}) {
       : {
           how: String(entry.formula ?? "").trim(),
           inputs: Object.fromEntries(parse(entry.formula).ids.sort().map((i) => [i, plainValue(byId.get(i)?.value ?? null)])),
-          at: [...at],
         }
   }
   if (ev.support && !ev.support.derived && entry.basis !== "model" && entry.basis !== "formula") {
@@ -760,7 +872,7 @@ export function memoOf(id, entry, ev, { at = [], byId } = {}) {
   }
   if (ev.confidence) memo.confidence = ev.confidence
   if (ev.outcome) memo.outcome = ev.outcome
-  memo.stale = ev.stale ? ev.stale.map((s) => (s.doc ? { doc: s.doc, path: s.path, reason: s.reason } : { input: s.input, reason: s.reason })) : null
+  memo.stale = ev.stale ? ev.stale.map((s) => (s.doc ? { doc: s.doc, path: s.path, reason: s.reason } : s.input ? { input: s.input, reason: s.reason } : { reason: s.reason })) : null
   if (ev.broken && !ev.missing) memo.broken = ev.broken
   else memo.broken = null
   return clean(memo)
@@ -788,17 +900,16 @@ const MEMO_FIELDS = ["value", "support", "derived", "confidence", "outcome", "st
  * a change. Only fields that differ are written, so a register that is
  * already correct produces no change at all. Returns the ids it rewrote.
  */
-export function materialize(d, evaluation, { at = [] } = {}) {
+export function materialize(d, evaluation) {
   const rewrote = []
   for (const [id, entry] of Object.entries(d.entries ?? {})) {
     const ev = evaluation.byId.get(id)
     if (!ev) continue
-    const memo = memoOf(id, entry, ev, { at, byId: evaluation.byId })
+    const memo = memoOf(id, entry, ev, { byId: evaluation.byId })
     let changed = false
     for (const field of MEMO_FIELDS) {
       const want = memo[field] ?? null
       const have = entry[field] ?? null
-      if (field === "derived" && want && have && sameDerived(have, want)) continue
       if (JSON.stringify(stable(have)) === JSON.stringify(stable(want))) continue
       entry[field] = want === null ? null : structuredClone(want)
       changed = true
@@ -806,11 +917,6 @@ export function materialize(d, evaluation, { at = [] } = {}) {
     if (changed) rewrote.push(id)
   }
   return rewrote
-}
-
-/** Derived records match when what they were computed from matches; `at` alone moving is no reason to rewrite. */
-function sameDerived(a, b) {
-  return a.how === b.how && JSON.stringify(stable(a.inputs)) === JSON.stringify(stable(b.inputs))
 }
 
 function stable(value) {

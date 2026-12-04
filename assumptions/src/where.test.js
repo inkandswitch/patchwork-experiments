@@ -170,7 +170,10 @@ describe("a kept run's fingerprint", () => {
     ok: (r) => (r.ok = false),
     output: (r) => (r.logs[0] = "ECHO: cad_bay_L = 311"),
   }
-  it("moves exactly when what was rendered, whether it worked, or what it printed changes; never for bookkeeping", () => {
+  // The fingerprint says a run happened; whether it says anything new is the
+  // check's to decide from what it gave and read (check.test.js), so the
+  // fingerprint has no list of fields to leave out.
+  it("moves whenever the document keeps a new run, whatever changed in it, and never for an edit to the source alone", () => {
     const all = { ...bookkeeping, ...meaning }
     const names = Object.keys(all)
     const before = runKeyOf(base)
@@ -178,8 +181,9 @@ describe("a kept run's fingerprint", () => {
       const doc = JSON.parse(JSON.stringify(base))
       const chosen = names.filter((_, i) => mask & (1 << i))
       for (const n of chosen) all[n](doc.lastRun)
-      expect(runKeyOf(doc) !== before, chosen.join("+") || "nothing").toBe(chosen.some((n) => n in meaning))
+      expect(runKeyOf(doc) !== before, chosen.join("+") || "nothing").toBe(chosen.length > 0)
     }
+    expect(runKeyOf({ ...base, source: "cube(1);" })).toBe(before)
   })
 
   it("reads a quoted text result, and still no bare text", () => {
