@@ -1,0 +1,6 @@
+# Stored as immutable, heads-pinned blobs, not live text: built output,
+# generated lockfiles, vendored code and test fixtures.
+dist/**            artifact
+pnpm-lock.yaml     artifact
+**/vendor/**       artifact
+*.wasm             artifact

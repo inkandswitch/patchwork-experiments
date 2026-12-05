@@ -8,7 +8,7 @@
     ".": "./dist/index.js"
   },
   "pushwork": {
-    "url": "automerge:4Au3v2NQS29ZYJqthXrpSbY57Uzu"
+    "url": "automerge:3xHbHqS1QfhJ8ppUEbUcLBZ5bLiy"
   },
   "scripts": {
     "build": "vite build",
