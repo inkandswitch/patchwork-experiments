@@ -8,6 +8,7 @@ import { For, Index, Show, createMemo, createSignal } from 'solid-js';
 import { printNumber, printPercent, printValue } from '../lang/values';
 import type { Subject } from '../model/compile';
 import { isRangeValued, type Summary, type ValueCount } from '../model/analysis';
+import { isOpen, setOpen } from './layout';
 import { RangeSlider } from './RangeSlider';
 import { useSheet } from './state';
 
@@ -25,9 +26,15 @@ export function FiltersPanel() {
   );
 
   return (
-    <aside class="filters">
+    <aside class="filters" data-closed={isOpen('filters') ? undefined : ''}>
+      <Show when={!isOpen('filters')}>
+        <button class="rail" title="Show the filters" onClick={() => setOpen('filters', true)}>
+          <span class="chevron">›</span>
+          <span>Filters{s.activeFilters().length > 0 ? ` · ${s.activeFilters().length} active` : ''}</span>
+        </button>
+      </Show>
       <div class="panel-title">
-        Filters
+        <span class="name">Filters</span>
         <Show when={s.activeFilters().length > 0}>
           <span class="filter-count">
             {s.activeFilters().length} active ·{' '}
@@ -36,6 +43,9 @@ export function FiltersPanel() {
             </button>
           </span>
         </Show>
+        <button class="fold" title="Put the filters away, to leave the grid the room" onClick={() => setOpen('filters', false)}>
+          <span class="chevron">‹</span>
+        </button>
       </div>
       <div class="panel-body">
         <Show

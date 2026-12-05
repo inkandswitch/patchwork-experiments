@@ -1,10 +1,21 @@
-// Example sheets, offered when a sheet is empty. Each is { address: cell text }.
+// Example sheets, offered by the Examples button (ui/Examples.tsx) and when a sheet is
+// empty. Each is { address: cell text }, and the filters it opens with if it has any.
+
+import type { SavedFilter, SavedFilters } from './model/savedFilters';
 
 export interface Example {
   name: string;
   blurb: string;
   cells: Record<string, string>;
+  /**
+   * The ones that ask about something rare open with the question already asked, so
+   * that what is seen first is the answer being sought out.
+   */
+  filters?: SavedFilters;
 }
+
+/** A filter for the scenarios in which a true/false cell is true. */
+const yes: SavedFilter = { kind: 'values', keys: ['true'] };
 
 export const examples: Example[] = [
   {
@@ -112,7 +123,9 @@ export const examples: Example[] = [
   },
   {
     name: 'Ten dice',
-    blurb: '60 million scenarios, so they are sampled. Filter on the rare "true" to see matches being sought out.',
+    blurb:
+      '60 million scenarios, so they are sampled. It opens filtered on a total of 54 or more, which a sample hardly ever has: such throws are sought out.',
+    filters: { C1: yes },
     cells: {
       A1: 'Ten dice',
       B1: 'total = SUM(A3:A12)',
@@ -120,12 +133,14 @@ export const examples: Example[] = [
       ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => ['A' + (i + 3), '{1 to 6}'])),
     },
   },
-  // The three below ask about something that almost never happens, which sampling at
-  // random hardly ever comes across: filtering on it starts a search (model/focus.ts),
-  // and the search is the work that people looking at the sheet can share (model/share.ts).
+  // The ones below (and the dice above) ask about something that almost never happens,
+  // which sampling at random hardly ever comes across: filtering on it starts a search
+  // (model/focus.ts), and the search is the work that people looking at the sheet can
+  // share (model/share.ts).
   pokerHands(),
   retirement(),
   renovation(),
+  sudoku(),
 ];
 
 /** The cells of a row, from a column on: row(4, 'B', ['a', 'b']) is { B4: 'a', C4: 'b' }. */
@@ -140,7 +155,8 @@ function pokerHands(): Example {
   return {
     name: 'Poker hands',
     blurb:
-      'Five cards off a shuffled deck. A straight flush is 1 hand in 64,974, so a sample has none: filter on "Straight flush?" to have them found.',
+      'Five cards off a shuffled deck. A straight flush is 1 hand in 64,974, so a sample has none. It opens filtered on "Straight flush?", and they are found.',
+    filters: { B19: yes },
     cells: {
       A1: 'Poker: five cards off the top of a shuffled deck',
       A3: 'Deck',
@@ -189,7 +205,8 @@ function retirement(): Example {
   return {
     name: 'Will the money last?',
     blurb:
-      'Retiring at 65 on the 4% rule, with a different market every year. About one future in six is broke by 100. Filter on "Broke by 80?" for the one in two thousand that nobody plans for.',
+      'Retiring at 65 on the 4% rule, with a different market every year. About one future in six is broke by 100. It opens filtered on "Broke by 80?": the one in two thousand that nobody plans for.',
+    filters: { B6: yes },
     cells: {
       A1: 'Will the money last?',
       A3: 'Savings at 65',
@@ -249,7 +266,8 @@ function renovation(): Example {
   return {
     name: 'Kitchen renovation',
     blurb:
-      'Eleven quotes, each a range of materials and of days, and three things that may be behind the walls. Filter on "Over $115k?" to see what it takes to go a third over budget.',
+      'Eleven quotes, each a range of materials and of days, and three things that may be behind the walls. It opens filtered on "Over $115k?", to show what it takes to go a third over budget.',
+    filters: { [`D${end + 4}`]: yes },
     cells: {
       A1: 'Kitchen renovation',
       A2: 'A day of work',
@@ -277,6 +295,49 @@ function renovation(): Example {
       [`D${end + 3}`]: '=total <= budget',
       [`A${end + 4}`]: 'Over $115k?',
       [`D${end + 4}`]: '=total > 115000',
+    },
+  };
+}
+
+function sudoku(): Example {
+  // (the puzzle that illustrates Wikipedia's article on sudoku)
+  const puzzle = ['53..7....', '6..195...', '.98....6.', '8...6...3', '4..8.3..1', '7...2...6', '.6....28.', '...419..5', '....8..79'];
+  const columns = [...'ABCDEFGHI'];
+  const top = 3; // the grid's first row
+  const [first, last] = [top, top + 8];
+  const cells: Record<string, string> = {};
+  // A row is right from the start: the digits it lacks are put in its empty squares, in
+  // some order. What is left to chance is whether the columns and the boxes come out right.
+  puzzle.forEach((given, r) => {
+    const lacks = [...'123456789'].filter((digit) => !given.includes(digit));
+    cells['K' + (top + r)] = `row${r + 1} = permutation(${lacks.join(', ')})`;
+    let nth = 0;
+    [...given].forEach((digit, c) => {
+      cells[columns[c] + (top + r)] = digit === '.' ? `=INDEX(row${r + 1}, ${++nth})` : digit;
+    });
+  });
+  // A search for the one way that works needs to be told when it is getting warmer:
+  // these count the digits that each column, and each box, still lacks.
+  columns.forEach((column, c) => {
+    const [left, down] = [3 * (c % 3), top + 3 * Math.floor(c / 3)]; // (the nine boxes, in reading order)
+    cells[column + (last + 2)] = `=9 - COUNTUNIQUE(${column}${first}:${column}${last})`;
+    cells[column + (last + 3)] = `=9 - COUNTUNIQUE(${columns[left]}${down}:${columns[left + 2]}${down + 2})`;
+  });
+  return {
+    name: 'Sudoku',
+    blurb:
+      'A full-size puzzle. Each row is the digits it lacks, in some order: 240 thousand billion billion ways to fill it in, one of which is right. It opens filtered on "Solved?", and that one is found.',
+    filters: { [`B${last + 6}`]: yes },
+    cells: {
+      A1: 'Sudoku',
+      ...cells,
+      K2: 'The digits each row lacks, in some order',
+      [`K${last + 2}`]: 'Digits missing from each column',
+      [`K${last + 3}`]: 'Digits missing from each box',
+      [`A${last + 5}`]: 'Missing',
+      [`B${last + 5}`]: `missing = SUM(A${last + 2}:I${last + 3})`,
+      [`A${last + 6}`]: 'Solved?',
+      [`B${last + 6}`]: '=missing = 0',
     },
   };
 }

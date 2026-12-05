@@ -3,8 +3,9 @@
 
 import { describe, expect, test } from 'vitest';
 import { examples } from '../src/examples';
-import { isError } from '../src/lang/values';
+import { isError, valueKey } from '../src/lang/values';
 import { compileSheet } from '../src/model/compile';
+import { findMatching } from '../src/model/focus';
 import { evaluate } from '../src/model/run';
 import { sheet } from './sheet';
 
@@ -47,11 +48,30 @@ describe('the examples', () => {
     expect(low.cells.get('B18')?.value).toBe(0);
   });
 
+  test('the ones that ask about something rare open with the question asked', () => {
+    const asked = examples.filter((e) => e.filters).map((e) => [e.name, ...Object.keys(e.filters!)]);
+    expect(asked).toEqual([
+      ['Ten dice', 'C1'],
+      ['Poker hands', 'B19'],
+      ['Will the money last?', 'B6'],
+      ['Kitchen renovation', 'D24'],
+      ['Sudoku', 'B17'],
+    ]);
+    // (and each is asked of a cell that is true in some scenarios and false in others)
+    for (const example of examples.filter((e) => e.filters)) {
+      const [addr, filter] = Object.entries(example.filters!)[0];
+      expect(filter).toEqual({ kind: 'values', keys: ['true'] });
+      expect(compiled(example.name).subjectsById.get(addr)?.margin).toBeTruthy();
+    }
+  });
+
   test.each([
+    ['Ten dice', 'C1'],
     ['Poker hands', 'B17'],
     ['Poker hands', 'B19'],
     ['Will the money last?', 'B6'],
     ['Kitchen renovation', 'D24'],
+    ['Sudoku', 'B17'],
   ])('%s: the rare question in %s says how far a scenario is from a yes', (name, addr) => {
     const sheet = compiled(name);
     const margin = sheet.subjectsById.get(addr)?.margin;
@@ -63,4 +83,17 @@ describe('the examples', () => {
     expect(margins.every(Number.isFinite)).toBe(true);
     expect(new Set(margins).size).toBeGreaterThan(3);
   });
+
+  test('Sudoku: of all the ways to fill it in, the search finds the one that is right', () => {
+    const cells = examples.find((e) => e.name === 'Sudoku')!.cells;
+    const solved = { kind: 'values' as const, keys: new Set([valueKey(true)]) };
+    // (a small population, to be quick about it: one in three of those gets stuck a digit short)
+    const found = findMatching(compiled('Sudoku'), new Map([['B17', solved]]), { target: 1, seed: 0.5, particles: 250 });
+    expect(found.phase).toBe('sampling');
+    const grid = Array.from({ length: 9 }, (_, r) => [...'ABCDEFGHI'].map((c) => found.columns[c + (r + 3)]?.[0] ?? cells[c + (r + 3)]).join(''));
+    expect(grid).toEqual(['534678912', '672195348', '198342567', '859761423', '426853791', '713924856', '961537284', '287419635', '345286179']);
+    // There are 6!^6 x 5!^3 = 2.4e23 ways to fill the rows in, which the search can only
+    // estimate from how hard the one was to find. It lands within a few times of that.
+    expect(Math.log10(found.probability)).toBeCloseTo(-23.4, 0);
+  }, 60_000);
 });

@@ -23,7 +23,10 @@
 .ambsheet {
   position: relative;
   display: grid;
-  grid-template-columns: 210px minmax(0, 1fr) 340px;
+  /* (a panel that is put away is a strip as wide as its button: see "side panels") */
+  --ambsheet-filters-width: 210px;
+  --ambsheet-details-width: 340px;
+  grid-template-columns: var(--ambsheet-filters-width) minmax(0, 1fr) var(--ambsheet-details-width);
   grid-template-rows: auto minmax(0, 1fr) auto;
   height: 100%;
   background: var(--ambsheet-bg);
@@ -90,7 +93,8 @@
 }
 
 .ambsheet .formula-bar .address {
-  width: 210px;
+  /* (over the filters, as wide as they are) */
+  width: max(var(--ambsheet-filters-width), 4.5em);
   padding: 0 var(--studio-space-sm, 0.5rem);
   font-weight: 600;
   color: var(--ambsheet-muted);
@@ -134,7 +138,6 @@
 .ambsheet .panel-title {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
   gap: var(--studio-space-sm, 0.5rem);
   padding: 6px var(--studio-space-sm, 0.5rem);
   font-size: 11px;
@@ -143,6 +146,79 @@
   text-transform: uppercase;
   color: var(--ambsheet-muted);
   border-bottom: 1px solid var(--ambsheet-border);
+}
+
+.ambsheet .panel-title .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A panel is put away with the button at the grid's end of its title, and is then a
+   strip with its name down it, all of which brings it back. */
+.ambsheet:has(> .filters[data-closed]) {
+  --ambsheet-filters-width: 26px;
+}
+
+.ambsheet:has(> .details[data-closed]) {
+  --ambsheet-details-width: 26px;
+}
+
+.ambsheet [data-closed] > :not(.rail) {
+  display: none;
+}
+
+.ambsheet .fold,
+.ambsheet .rail {
+  border: none;
+  background: none;
+  color: var(--ambsheet-muted);
+  cursor: pointer;
+}
+
+.ambsheet .fold {
+  margin: -2px -4px;
+  padding: 0 6px;
+  border-radius: var(--studio-radius-sm, 4px);
+  font-size: 14px;
+  line-height: 1.2;
+}
+
+.ambsheet .rail {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-height: 0;
+  padding: 6px 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.ambsheet .rail span:last-child {
+  writing-mode: vertical-rl;
+}
+
+.ambsheet .rail .chevron {
+  font-size: 14px;
+  line-height: 1.2;
+}
+
+.ambsheet .fold:hover,
+.ambsheet .rail:hover {
+  background: var(--ambsheet-hover);
+  color: var(--ambsheet-fg);
+}
+
+.ambsheet .chevron {
+  display: inline-block;
 }
 
 .ambsheet .panel-title .filter-count {
@@ -311,7 +387,42 @@
 
 /* ---------- grid ---------- */
 
+/* The grid, under the strip that says how its scenarios are shown (ScenarioBar.tsx). */
+.ambsheet .sheet-area {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ambsheet .scenario-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-space-sm, 0.5rem);
+  padding: 3px var(--studio-space-sm, 0.5rem);
+  border-bottom: 1px solid var(--ambsheet-border);
+  background: var(--ambsheet-panel);
+  font-size: 12px;
+  white-space: nowrap;
+  /* (where the grid is narrow, what doesn't fit goes on a second line) */
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+
+.ambsheet .scenario-bar .label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ambsheet-muted);
+}
+
+.ambsheet .scenario-bar .count {
+  font-variant-numeric: tabular-nums;
+}
+
 .ambsheet .grid {
+  flex: 1;
   overflow: auto;
   min-width: 0;
   min-height: 0;
@@ -1075,6 +1186,10 @@
   background: var(--ambsheet-panel);
   font-size: 12px;
   white-space: nowrap;
+  /* What doesn't fit goes on a second line, rather than off the edge: with filters on
+     there is a lot to say, and the buttons come after it. */
+  flex-wrap: wrap;
+  row-gap: 4px;
 }
 
 .ambsheet .status .mode {
@@ -1113,15 +1228,15 @@
   }
 }
 
-.ambsheet .status .stepper {
+.ambsheet .scenario-bar .stepper {
   display: flex;
   align-items: center;
   gap: 4px;
   font-variant-numeric: tabular-nums;
 }
 
-.ambsheet .status .stepper input {
-  width: 6em;
+.ambsheet .scenario-bar .stepper input {
+  width: 4.5em;
   padding: 0 4px;
   border: 1px solid var(--ambsheet-border);
   border-radius: var(--studio-radius-sm, 4px);
@@ -1160,11 +1275,13 @@
 
 .ambsheet .status .controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-left: auto;
 }
 
+.ambsheet .scenario-bar button,
 .ambsheet .status button {
   padding: 1px 8px;
   border: 1px solid var(--ambsheet-border);
@@ -1173,34 +1290,42 @@
   cursor: pointer;
 }
 
+.ambsheet .scenario-bar button:hover:not(:disabled),
 .ambsheet .status button:hover:not(:disabled) {
   border-color: var(--ambsheet-accent);
 }
 
+.ambsheet .scenario-bar button:disabled,
 .ambsheet .status button:disabled {
   color: var(--ambsheet-faint);
   cursor: default;
 }
 
+.ambsheet .scenario-bar .segmented,
 .ambsheet .status .segmented {
   display: flex;
 }
 
+.ambsheet .scenario-bar .segmented button,
 .ambsheet .status .segmented button {
   border-radius: 0;
   margin-left: -1px;
 }
 
+.ambsheet .scenario-bar .segmented button:first-child,
 .ambsheet .status .segmented button:first-child {
   margin-left: 0;
   border-radius: var(--studio-radius-sm, 4px) 0 0 var(--studio-radius-sm, 4px);
 }
 
+.ambsheet .scenario-bar .segmented button:last-child,
 .ambsheet .status .segmented button:last-child {
   border-radius: 0 var(--studio-radius-sm, 4px) var(--studio-radius-sm, 4px) 0;
 }
 
+.ambsheet .scenario-bar button[data-on],
 .ambsheet .status button[data-on],
+.ambsheet .scenario-bar .segmented button[data-on],
 .ambsheet .status .segmented button[data-on] {
   background: var(--ambsheet-accent-soft);
   border-color: var(--ambsheet-accent);
@@ -1215,7 +1340,35 @@
 @media (max-width: 700px) {
   .ambsheet {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 5fr) minmax(0, 4fr) minmax(0, 3fr) auto;
+    grid-template-rows:
+      auto minmax(0, 5fr) var(--ambsheet-details-height, minmax(0, 4fr))
+      var(--ambsheet-filters-height, minmax(0, 3fr)) auto;
+  }
+
+  /* The panels are under the grid here, so one that is put away is a line, not a strip. */
+  .ambsheet:has(> .details[data-closed]) {
+    --ambsheet-details-height: auto;
+  }
+
+  .ambsheet:has(> .filters[data-closed]) {
+    --ambsheet-filters-height: auto;
+  }
+
+  .ambsheet .rail {
+    flex-direction: row;
+    padding: 5px 10px;
+  }
+
+  .ambsheet .rail span:last-child {
+    writing-mode: horizontal-tb;
+  }
+
+  .ambsheet .filters .chevron {
+    transform: rotate(-90deg);
+  }
+
+  .ambsheet .details .chevron {
+    transform: rotate(90deg);
   }
 
   .ambsheet .filters {
@@ -1231,19 +1384,34 @@
 
   .ambsheet .status {
     order: 2;
-    flex-wrap: wrap;
-    row-gap: 4px;
   }
 
   .ambsheet .status .reason {
     display: none;
   }
 
-  .ambsheet .status .controls {
-    flex-wrap: wrap;
+  /* (what is said about the matching scenarios is longer than the screen is wide) */
+  .ambsheet .status .matching {
+    white-space: normal;
   }
 
   .ambsheet .formula-bar .address {
     width: 3.5em;
+  }
+
+  /* The formula has the width of the screen, and the buttons a line of their own. */
+  .ambsheet .formula-bar {
+    flex-wrap: wrap;
+  }
+
+  .ambsheet .formula-bar input {
+    flex-basis: 60%;
+  }
+
+  .ambsheet .formula-bar .tool,
+  .ambsheet .formula-bar .help {
+    flex: 1;
+    padding: 5px 0;
+    border-top: 1px solid var(--ambsheet-border);
   }
 }

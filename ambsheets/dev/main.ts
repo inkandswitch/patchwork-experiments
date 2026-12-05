@@ -19,6 +19,7 @@ if (example) {
       const { row, col } = posOf(addr);
       doc.data[row][col] = text;
     }
+    if (example.filters) doc.filters = example.filters;
   });
 }
 

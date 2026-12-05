@@ -6,6 +6,8 @@ import { ContextMenu } from './ContextMenu';
 import { Details } from './Details';
 import { FiltersPanel } from './FiltersPanel';
 import { Grid } from './Grid';
+import { setOpen } from './layout';
+import { ScenarioBar } from './ScenarioBar';
 import { StatusBar } from './StatusBar';
 import { SheetProvider, createSheetState, useSheet } from './state';
 
@@ -17,9 +19,12 @@ export function App(props: { handle: AmbsheetHandle; host: Host }) {
         when={Array.isArray(state.data())}
         fallback={<div class="not-a-sheet">This document isn't an ambsheet (it has no cells).</div>}
       >
-        <FormulaBar />
+        <FormulaBar host={props.host} />
         <FiltersPanel />
-        <Grid />
+        <div class="sheet-area">
+          <ScenarioBar />
+          <Grid />
+        </div>
         <Details />
         <StatusBar />
         <ContextMenu />
@@ -30,11 +35,17 @@ export function App(props: { handle: AmbsheetHandle; host: Host }) {
 }
 
 /** The text of the selected cell, editable, across the top. */
-function FormulaBar() {
+function FormulaBar(props: { host: Host }) {
   const s = useSheet();
   let input!: HTMLInputElement;
   const editingHere = () => s.edit()?.where === 'bar';
   const focusGrid = () => input.closest('.ambsheet')?.querySelector<HTMLElement>('.grid')?.focus();
+  // Examples and Reference are two things the side panel can show in place of the
+  // selected cell. Pressing one again goes back to the cell.
+  const turnTo = (panel: 'examples' | 'reference') => {
+    s.setPanel(s.panel() === panel ? 'cell' : panel);
+    if (s.panel() !== 'cell') setOpen('details', true);
+  };
 
   return (
     <header class="formula-bar">
@@ -78,11 +89,21 @@ function FormulaBar() {
       <button class="tool" disabled={!s.canRedo()} title="Redo (Cmd/Ctrl+Shift+Z)" onClick={s.redo}>
         Redo
       </button>
+      <Show when={!props.host.listsExamples}>
+        <button
+          class="help"
+          data-on={s.panel() === 'examples' ? '' : undefined}
+          title="Sheets to start from, or to see what an ambsheet can do"
+          onClick={() => turnTo('examples')}
+        >
+          Examples
+        </button>
+      </Show>
       <button
         class="help"
         data-on={s.panel() === 'reference' ? '' : undefined}
         title="Functions and syntax"
-        onClick={() => s.setPanel(s.panel() === 'reference' ? 'cell' : 'reference')}
+        onClick={() => turnTo('reference')}
       >
         Reference
       </button>
