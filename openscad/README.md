@@ -76,7 +76,7 @@ yet — see "Possible follow-ups" below.
 package, `tasks-next`) for an export: a task renders the document as it is
 now, writes the file, keeps it as a file document (`@patchwork.type` `file`,
 `name`, `extension`, `mimeType`, `content` bytes) and returns its url; the
-editor then downloads that file. The agent's `openscad_export` tool asks for
+editor then downloads that file. The agent's `openscad_export` tool (the `export` method of the package's `openscad-doc` interface) asks for
 the same task under the same key, so a person and an agent exporting the same
 version get the same file.
 
@@ -100,7 +100,8 @@ version get the same file.
 
 ### For agents
 
-Call `openscad_export` with `{url, format: "stl" | "3mf"}`. It exports the
+Call `openscad_export` with `{url, format: "stl" | "3mf"}` (`url` defaults to
+the session's document; the method receives the document's handle). It exports the
 document as it is now and returns the file document's url, which is in no
 folder: link it where the person wants it. To ask from a tool you write, use
 the Tasks client's `doWork` with `importUrl` the package's

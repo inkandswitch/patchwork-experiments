@@ -51,7 +51,7 @@ pnpm install && pnpm build && pnpm test
 | `patchwork:datatype` | `openfoam-run` (unlisted) | one analysis, frozen when asked for; its code writes its progress and results |
 | `patchwork:tool` | `openfoam-run` | the same run view, on its own |
 | `scene:source` | `openfoam-results` | a case (or a run) as a GLB: hull by Cp or Cf, the water surface, wake and centre planes, streamlines |
-| `agent:tool` | `openfoam_case`, `openfoam_setup`, `openfoam_run`, `openfoam_results`, `openfoam_stop` | the same case for an agent (below, *For agents*) |
+| `patchwork:skill` | `openfoam-case` | the case's interface for an agent, a panel and code: `openfoam_case`, `openfoam_report`, `openfoam_link`, `openfoam_setup`, `openfoam_run`, `openfoam_results`, `openfoam_stop` (below, *For agents*) |
 
 ## The setup, and its speed
 
@@ -72,8 +72,15 @@ setup as shown.
 
 ## For agents
 
-The package registers five `agent:tool` plugins (`src/agent-meta.js` holds
-their descriptions and schemas; `src/agent-tools.js` the executors). They
+The package registers one interface, a `patchwork:skill` for `openfoam-case`
+and `openfoam-run` (agent/INTERFACES.md; `toolPrefix: "openfoam"`, so its
+methods are the tools below). `src/agent-meta.js` holds the methods'
+descriptions and schemas, `src/interface-docs.js` the documentation,
+`src/interface.js` the code over the executors in `src/agent-tools.js`;
+`src/interface-contract.js` is a copy of the agent's contract, which
+`src/interface.test.js` holds the declaration to. A method on a document takes
+its `url` (the agent defaults it to the session's document); `openfoam_results`
+and `openfoam_stop` also take a run. They
 call the same model the case tool's buttons call (`src/case-model.js`), so an
 agent never drives the page, and what it can do a person can do in the case.
 Inputs are things other tools produce: automerge: URLs, numbers with their
@@ -84,14 +91,16 @@ message names the agent session.
 
 | tool | does | a person does it with |
 |---|---|---|
-| `openfoam_case` | makes a case (filed in `folder`), links `hull`, `parts`, `bow`, `server`; `reread` reads the original model again. Every call reports the case: each part's extent in the model's frame and whether it's a closed shell, the hull as floated (displacement, draft, waterline, wetted area, LCB) and how sinkage is measured, the setup, what a run will cost, the server, and whether it can run | the Model section, the parts list, Re-read, the server box |
+| `openfoam_case` | *create*: makes a case (filed in `folder`), linking `hull`, `parts`, `bow`, `server`, and reports it | the new-document menu, then the Model section and the server box |
+| `openfoam_report` | *read*: each part's extent in the model's frame and whether it's a closed shell, the hull as floated (displacement, draft, waterline, wetted area, LCB) and how sinkage is measured, the setup, what a run will cost, the server, and whether it can run | the case panel itself |
+| `openfoam_link` | *change*: links `hull`, `parts`, `bow`, `server`, `title`; `reread` reads the original model again; then reports as `openfoam_report` does | the Model section, the parts list, Re-read, the server box |
 | `openfoam_setup` | `analysis`, `speed` (with its unit), `attitude`, `float` (`mass` with its unit, or `keep_displacement`), `water`, `temperature`, `mesh`, `iterations`, `stop`, `domain`, `cores`, `keep_volume`, `start_from` | the Run setup form, Float at, Keep displacement |
 | `openfoam_run` | one run at the setup's speed, or `speeds` (a sweep, each with its unit, at most 20) | Run, and Sweep |
-| `openfoam_results` | one Markdown table of `runs` or a `case`'s runs (the latest 40) | the Results table and each run's Figures |
-| `openfoam_stop` | `keep: true` finishes now (while solving), `keep: false` cancels | Finish now, Cancel |
+| `openfoam_results` | one Markdown table of `runs`, or of the case's runs (the latest 40; called on a run, that run) | the Results table and each run's Figures |
+| `openfoam_stop` | on `runs` (or the run it is called on): `keep: true` finishes now (while solving), `keep: false` cancels | Finish now, Cancel |
 
 **Floating.** `float` solves the sinkage at the trim and heel the same call
-ends with: `openfoam_setup { case, attitude: { trim: 1.5 }, float: { mass: "11984 kg" } }`
+ends with: `openfoam_setup { attitude: { trim: 1.5 }, float: { mass: "11984 kg" } }`
 sets the trim and floats at it in one change. Floating twice at one mass
 gives one sinkage (it's a position, not an increment).
 
@@ -114,9 +123,12 @@ suction), convergence (converged, settled, stopped early, not converged),
 cells, iterations and time. Under it, a line for each run that failed (where,
 and its error cut to 240 characters), was cancelled, or hasn't finished.
 
-`openfoam_case`, `openfoam_setup` and `openfoam_run` are `where: "host"`
-(reading a model can take the page's geometry readers); `openfoam_results`
-and `openfoam_stop` need only documents (`where: "worker"`).
+`openfoam_case`, `openfoam_report`, `openfoam_link`, `openfoam_setup` and
+`openfoam_run` are `where: "host"` (reading a model can take the page's
+geometry readers); `openfoam_results` and `openfoam_stop` need only documents
+(`where: "worker"`). `openfoam_report` and `openfoam_link` are what one
+`openfoam_case` tool was before the interface: it made a case and changed or
+reported an existing one; a method is one kind, so that is now three.
 
 ## What a run keeps, and comparing runs
 

@@ -1,5 +1,5 @@
 /**
- * web_capture: keep a web page as it looks, durably.
+ * capture (the web_capture tool): keep a web page as it looks, durably.
  *
  * web_fetch keeps what a page says — the reader's text of it. This keeps the
  * page: its rendered DOM, and every stylesheet, font and image it loads that
@@ -257,65 +257,6 @@ export function provenance(capture, { readerHost: host = "the reader", fallback 
   return "the raw response, i.e. the page before its scripts ran; resources fetched directly"
 }
 
-export const webCapture = {
-  id: "web_capture",
-  name: "Keep a web page",
-  description: [
-    "Keep a web page as it looks: the page as rendered, frozen so that nothing in it runs, with every stylesheet, font and image that can be fetched from here, in one web-snapshot document that opens later exactly as captured, offline. Use it when the page itself is the evidence — a datasheet, a price, a statement that may change — or the person wants to keep it. To read what a page says, web_fetch is cheaper.",
-    "",
-    "The result says what was kept and what was not, and why. The snapshot's text is read with source_read like any kept source. A PDF or other file is kept as the file it is.",
-    "",
-    "A URL whose snapshot is already kept here answers from it; pass `again` for a new one.",
-  ].join("\n"),
-  where: "worker",
-  risk: "external",
-  // See index.js: it works only through the context it is handed.
-  scoped: true,
-  input_schema: {
-    type: "object",
-    required: ["url"],
-    properties: {
-      url: { type: "string", description: "Absolute http(s) URL of the page." },
-      again: { type: "boolean", description: "Capture again even if a snapshot of the page is already kept here." },
-      render: {
-        type: "boolean",
-        description: "Outside a browser only: false keeps the raw HTML the server sent (the page before its scripts ran) instead of the reader's rendering. Default true.",
-      },
-      maxBytes: { type: "number", description: `The most to keep, page and resources together. Default and maximum ${size(MAX_SNAPSHOT_BYTES)}.` },
-    },
-  },
-
-  execute(input, ctx) {
-    return capture(input, ctx)
-  },
-
-  // How a call reads in the agent's log: "capture site.test".
-  present: {
-    verb: "capture",
-    detail: (input) => {
-      try {
-        return new URL(input.url).host
-      } catch {
-        return String(input?.url ?? "")
-      }
-    },
-  },
-
-  summarize(input, output) {
-    let host = input?.url ?? ""
-    try {
-      host = new URL(input.url).host
-    } catch {
-      /* keep the raw string */
-    }
-    const text = String(output ?? "")
-    if (text.startsWith("Already captured")) return `already captured · ${host}`
-    if (text.startsWith("Not a page")) return `kept a file · ${host}`
-    const kept = text.match(/(\d[\d,]*) of (\d[\d,]*) resources kept/)
-    return kept ? `captured ${host} · ${kept[1]} of ${kept[2]} resources` : `captured ${host}`
-  },
-}
-
 /**
  * Capture `input.url`. Into a new document from `ctx.repo` — or, with
  * `into`, into that empty snapshot's handle, once: a target that is not a
@@ -547,4 +488,3 @@ function resultText({ ref, title, target, capture, crawled, marks, fallback, hos
   return lines.join("\n")
 }
 
-export default webCapture

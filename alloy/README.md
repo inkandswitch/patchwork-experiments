@@ -45,9 +45,12 @@ with no Java and no server.
   way. A command you click is solved in the view's own worker, since you
   explore its instance there (Next, the evaluator), and its verdict is
   kept too.
-- **`src/agent.ts`, `src/report.ts`**: the `alloy_run` agent tool. It runs
-  every command, or one with its instance or counterexample as text.
-  `src/SKILL.md` is the `patchwork:skill` that teaches an agent the syntax.
+- **`src/agent.ts`, `src/report.ts`**: the `run` method of the package's
+  datatype interface, which an agent calls as `alloy_run` (and a person from
+  the Interface panel). It runs every command, or one with its instance or
+  counterexample as text. `src/SKILL.md` is the interface's manual (the
+  `patchwork:skill` with `supportedDatatypes: ["alloy"]` and `methods`): it
+  teaches an agent the syntax.
 
 ## The document
 
