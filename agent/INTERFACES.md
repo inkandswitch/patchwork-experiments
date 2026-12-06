@@ -70,7 +70,7 @@ export async function create(args, ctx) { … }         // a create method
 `ctx.repo` is a repo to find and make documents with. `ctx.actor` is who is
 calling: `{ kind: "person" }` or `{ kind: "agent", session }`, the calling
 session's URL. A method may refuse an actor, or treat their writes
-differently (an agent's change to a brief is held as proposals). A host may
+differently (an agent's change to a brief's goals goes into its draft of it). A host may
 add more to `ctx`; a method that needs it says so in its documentation.
 
 A method answers with a string, or `{ text, doc?, made?, facts?, image?, isError? }`

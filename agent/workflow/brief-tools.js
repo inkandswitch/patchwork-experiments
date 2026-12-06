@@ -11,6 +11,7 @@
 import { changeBrief, writableBrief, goalOf, checkNeeded, checkStep, goalStates, VERDICT, VERDICT_TOOL_ID, GOAL_STATE } from "./brief.js"
 import { changePlan, runAgain, writable, PLAN } from "./plan.js"
 import { initSession } from "../session/schema.js"
+import { briefWatches } from "../kernel/runner.js"
 import { sessionDoc } from "../tools/sources.js"
 
 /** The brief's plans, as `[{ url, plan }]` in its order, each that can be opened. */
@@ -62,8 +63,8 @@ export async function startLead(repo, briefUrl, { title = null, config = {} } = 
   session.change((d) => {
     initSession(d, { title, subject: briefUrl, config: { ...config, workflows: { ...(config.workflows ?? {}), enabled: true } } })
     d.brief = { url: briefUrl }
-    // Woken when a person decides a proposal, as kernel/runner.js privileges `lead` does.
-    d.watches = { brief: { url: briefUrl, path: ["proposals"], match: "accepted|declined", label: "the person decided a proposal", heads: [...brief.heads()], at: Date.now() } }
+    // Woken when a person changes the brief, as kernel/runner.js privileges `lead` does.
+    d.watches = briefWatches({ brief: briefUrl, heads: brief.heads() })
   })
   changeBrief(brief, (d) => {
     if (!d.sessionUrl) d.sessionUrl = session.url

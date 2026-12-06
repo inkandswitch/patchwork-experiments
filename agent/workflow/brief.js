@@ -2,8 +2,8 @@
  * The brief: what a job is for, as plain data (BRIEF.md).
  *
  * Every change to a brief is a list of edits applied by `applyEdits`, whoever
- * makes it — a person in the view, a person accepting the lead's proposal —
- * so a goal's version and the brief's frame move whenever what they count
+ * makes it — a person in the view, the lead in its draft of the brief
+ * (brief-draft.js) — so a goal's version and the brief's frame move whenever what they count
  * changes, and never otherwise. Goal state is derived (`goalStates`), never
  * stored. Which checks a plan needs is `checkNeeded`, pure over the brief and
  * the plan, so the driver adds each distinct check at most once.
@@ -50,16 +50,14 @@ export const GOAL_STATE_WORDS = {
   stale: "checked against an earlier version",
 }
 
-export const PROPOSAL = { open: "open", accepted: "accepted", declined: "declined" }
-
 export const VERDICT = ["yes", "no", "unclear"]
 
 /** The kinds of item besides goals, and the list each is kept in. */
 
 /**
  * What an agent writes to a brief straight away: what it found out and what
- * it needs to ask. Everything else it proposes, one proposal per item, for a
- * person to accept (agentEdits).
+ * it needs to ask. Everything else goes into its draft of the brief, for a
+ * person to merge (agentEdits, brief-draft.js).
  */
 export const AGENT_WRITES = new Set(["finding", "question"])
 
@@ -85,7 +83,6 @@ export function initBrief(doc, { title = null, problem = "", sessionUrl = null }
   doc.questions = []
   doc.findings = []
   doc.frame = 0
-  doc.proposals = []
   doc.log = []
   doc.plans = []
   doc.evaluations = {}
@@ -139,7 +136,6 @@ export function find(brief, id) {
 export const activeGoals = (brief) => (brief?.goals ?? []).filter((g) => g.status !== GOAL.dropped)
 
 
-export const openProposals = (brief) => (brief?.proposals ?? []).filter((p) => p.status === PROPOSAL.open)
 
 export const openQuestions = (brief) => (brief?.questions ?? []).filter((q) => q.answer == null)
 
@@ -307,15 +303,15 @@ function applyOne(doc, edit, { by, now }) {
 /**
  * Apply `edits` to the brief inside a change, whole or not at all, and log
  * them. Returns the errors, empty when it applied. `by` is who: "person", or
- * the lead's session url when a person accepted its proposal (`proposal`).
+ * the lead's session url.
  */
-export function applyEdits(doc, edits, { by = "person", proposal = null, now = Date.now() } = {}) {
+export function applyEdits(doc, edits, { by = "person", now = Date.now() } = {}) {
   writableBrief(doc)
   const errors = editErrors(doc, edits)
   if (errors.length) return errors
   for (const edit of edits) applyOne(doc, plain(edit), { by, now })
   if (!doc.log) doc.log = []
-  doc.log.push({ by, at: now, proposal, edits: edits.map(plain) })
+  doc.log.push({ by, at: now, edits: edits.map(plain) })
   return []
 }
 
@@ -324,70 +320,76 @@ function plain(edit) {
   return JSON.parse(JSON.stringify(edit))
 }
 
-// ---------------------------------------------------------------- proposals
-
-/**
- * A proposal from the lead, inside a change: `id` is its call's id, so writing
- * it again adds nothing. Its edits must apply now; they are checked again when
- * a person accepts.
- */
-export function propose(doc, { id, edits, why, by = null, turnId = null, now = Date.now() }) {
-  writableBrief(doc)
-  if ((doc.proposals ?? []).some((p) => p.id === id)) return []
-  const errors = editErrors(doc, edits)
-  if (errors.length) return errors
-  if (!doc.proposals) doc.proposals = []
-  doc.proposals.push({ id, edits: edits.map(plain), why: String(why ?? ""), status: PROPOSAL.open, by, turnId, at: now, decidedAt: null, note: null })
-  return []
-}
-
-/**
- * A person decides an open proposal, inside a change. Accepting applies its
- * edits to the brief as it now stands; if they no longer apply, nothing
- * changes and the errors say why. Returns the errors, empty when it was
- * decided.
- */
-export function decideProposal(doc, id, { accept, note = null, now = Date.now() }) {
-  writableBrief(doc)
-  const proposal = (doc.proposals ?? []).find((p) => p.id === id)
-  if (!proposal) return [`No proposal '${id}' in this brief.`]
-  if (proposal.status !== PROPOSAL.open) return [`That proposal was already ${proposal.status}.`]
-  if (accept) {
-    const errors = applyEdits(doc, JSON.parse(JSON.stringify(proposal.edits)), { by: proposal.by ?? "lead", proposal: id, now })
-    if (errors.length) return errors
-  }
-  proposal.status = accept ? PROPOSAL.accepted : PROPOSAL.declined
-  proposal.decidedAt = now
-  proposal.note = note
-  return []
-}
+// ---------------------------------------------------------------- an agent's edits
 
 /**
  * An agent's edits, as the brief takes them (BRIEF.md): findings and
  * questions it adds, revises or removes go in at once (`direct`); every other
- * edit is proposed, one proposal per item it touches (`proposals`, each a list
- * of the edits on that item, in order: an add-goal and a revise-goal of the
- * same goal are one proposal). Checked whole first, so either all of it can
- * be written or none: the errors say why not.
+ * edit goes into its draft of the brief (`drafted`). Checked whole first, so
+ * either all of it can be written or none: the errors say why not.
  */
 export function agentEdits(brief, edits) {
   const errors = editErrors(brief, edits)
-  if (errors.length) return { errors, direct: [], proposals: [] }
+  if (errors.length) return { errors, direct: [], drafted: [] }
   const scratch = JSON.parse(JSON.stringify(brief))
   const direct = []
-  const byItem = new Map()
+  const drafted = []
   for (const edit of edits) {
     const kind = edit.op === "add" ? edit.kind : ["revise", "remove"].includes(edit.op) ? find(scratch, edit.id)?.kind : null
     applyOne(scratch, edit, { by: "check", now: 0 })
-    if (AGENT_WRITES.has(kind)) {
-      direct.push(edit)
-      continue
-    }
-    const key = edit.op === "problem" ? "problem" : `item:${edit.id}`
-    if (!byItem.has(key)) byItem.set(key, [])
-    byItem.get(key).push(edit)
+    ;(AGENT_WRITES.has(kind) ? direct : drafted).push(edit)
   }
-  return { errors: [], direct, proposals: [...byItem.values()] }
+  return { errors: [], direct, drafted }
+}
+
+// ---------------------------------------------------------------- a draft against the brief
+
+const goalWords = (g) => JSON.stringify([g.statement, g.why ?? null, g.status, (g.criteria ?? []).map((c) => c.text)])
+const itemWords = (i) => JSON.stringify([i.kind ?? null, i.text, i.why ?? null, i.answer ?? null, i.source ?? null])
+const ITEM_LISTS = ["constraints", "decisions", "questions", "findings"]
+
+/**
+ * What `draft` changes of `base`, two versions of one brief: `marks` maps
+ * "problem", "goal:<id>" and "item:<id>" (the view's keys) to "added" or
+ * "changed"; `removed` lists what the draft no longer has, `{ key, kind,
+ * text }`. Order is the draft's.
+ */
+export function diffBriefs(base, draft) {
+  const marks = new Map()
+  const removed = []
+  if ((base?.problem ?? "") !== (draft?.problem ?? "")) marks.set("problem", "changed")
+  const compare = (before, after, prefix, words, kindOf, textOf) => {
+    const was = new Map((before ?? []).map((x) => [x.id, x]))
+    const now = new Set()
+    for (const x of after ?? []) {
+      now.add(x.id)
+      const old = was.get(x.id)
+      if (!old) marks.set(`${prefix}:${x.id}`, "added")
+      else if (words(old) !== words(x)) marks.set(`${prefix}:${x.id}`, "changed")
+    }
+    for (const [id, x] of was) if (!now.has(id)) removed.push({ key: `${prefix}:${id}`, kind: kindOf(x), text: textOf(x) })
+  }
+  compare(base?.goals, draft?.goals, "goal", goalWords, () => "goal", (g) => g.statement)
+  const items = (b) => ITEM_LISTS.flatMap((list) => (b?.[list] ?? []).map((i) => ({ ...i, kind: i.kind ?? LIST_KIND[list] })))
+  compare(items(base), items(draft), "item", itemWords, (i) => i.kind, (i) => i.text)
+  return { marks, removed }
+}
+
+/** What a draft changes, in words for the lead: one line each, empty when nothing. */
+export function describeDiff(base, draft) {
+  const { marks, removed } = diffBriefs(base, draft)
+  const lines = []
+  for (const [key, mark] of marks) {
+    if (key === "problem") lines.push(`- problem changed: ${draft.problem}`)
+    else {
+      const id = key.slice(key.indexOf(":") + 1)
+      const { kind, item } = find(draft, id)
+      const text = kind === "goal" ? `${item.statement} — judged by: ${item.criteria.map((c) => c.text).join("; ")}${item.status === GOAL.dropped ? " (dropped)" : ""}` : `${item.text}${item.answer != null ? ` → ${item.answer}` : ""}`
+      lines.push(`- ${mark} ${kind} ${id}: ${text}`)
+    }
+  }
+  for (const r of removed) lines.push(`- removed ${r.kind} ${r.key.slice(r.key.indexOf(":") + 1)}: ${r.text}`)
+  return lines
 }
 
 /** One edit, in words. */
@@ -577,7 +579,7 @@ export function goalStates(brief, plans = []) {
   return out
 }
 
-/** The brief as the lead and the tools read it: everything in it, each goal's state, and what is waiting on a person. */
+/** The brief as the lead and the tools read it: everything in it, and each goal's state. */
 export function describeBrief(brief, url, plans = []) {
   const derived = goalStates(brief, plans)
   const lines = [`Brief: ${brief.title ?? "(untitled)"} (${url})`, ``, `Problem: ${brief.problem || "(not yet stated)"}`, ``, `## Goals`]
@@ -602,10 +604,6 @@ export function describeBrief(brief, url, plans = []) {
   section("Open questions", openQuestions(brief), (q) => `- ${q.id}: ${q.text}`)
   section("Answered", (brief.questions ?? []).filter((q) => q.answer != null), (q) => `- ${q.id}: ${q.text} → ${q.answer}`)
   section("Findings", brief.findings ?? [], (f) => `- ${f.id}: ${f.text}${f.source ? ` (${f.source})` : ""}`)
-  const open = openProposals(brief)
-  section("Proposals waiting on the person", open, (p) => `- ${p.id}: ${p.edits.map(describeEdit).join("; ")}`)
-  const decided = (brief.proposals ?? []).filter((p) => p.status !== PROPOSAL.open).slice(-5)
-  section("Recently decided", decided, (p) => `- ${p.id} ${p.status}${p.note ? ` (${p.note})` : ""}: ${p.edits.map(describeEdit).join("; ")}`)
   return lines.join("\n")
 }
 

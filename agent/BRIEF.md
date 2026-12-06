@@ -9,13 +9,14 @@ the last thing said.
 
 `workflow/brief.js` is the model, as functions over the brief as plain data.
 `workflow/brief-interface.js` is the brief's interface (INTERFACES.md): what
-anyone does to one. `ui/brief-view.js` shows it.
+anyone does to one. `workflow/brief-draft.js` is the lead's draft of it.
+`ui/brief-view.js` shows it.
 
 ## Three roles
 
 | | |
 |---|---|
-| the **lead** | the session a brief is discussed in (`session.brief`). It talks with the person, records findings, proposes changes to the brief, and sends goals out to be pursued. It does no work on the job itself: it is offered only tools that read, the brief's, the workflow's and asking the person (*The lead's tools*) |
+| the **lead** | the session a brief is discussed in (`session.brief`). It talks with the person, records findings, drafts changes to the brief, and sends goals out to be pursued. It does no work on the job itself: it is offered only tools that read, the brief's, the workflow's and asking the person (*The lead's tools*) |
 | a **pursuer** | a workflow step that names a goal (`step.goal`). It is handed the problem, its goal, the criteria someone else will judge, the constraints, the decisions and the findings — never the conversation |
 | a **checker** | a workflow step the driver adds when a goal's pursuit is done (`step.kind: "check"`). A fresh session, prompted by code from the brief alone, that judges each criterion against what was made and answers with `goal_verdict`. A pursuer never marks its own goal met |
 
@@ -32,15 +33,15 @@ anyone does to one. `ui/brief-view.js` shows it.
 | `questions` | `[{ id, text, answer }]`; `answer` is null while it is open |
 | `findings` | `[{ id, text, source }]`: what has been found out, and where from (a web page, a kept source, a document) |
 | `frame` | counts changes to the constraints: a verdict judged under other constraints is out of date |
-| `proposals` | `[{ id, edits, why, status, by, turnId, at, decidedAt, note }]`: what the lead asked to change; `status` is `open`, `accepted` or `declined`; `turnId`, the person's last turn in the lead session when it was made |
-| `log` | `[{ by, at, edits, proposal }]`: every change applied, by a person directly or by accepting a proposal |
+| `log` | `[{ by, at, edits }]`: every change applied; `by` is `person` or the lead's session url. A merged draft brings its entries with it |
 | `plans` | the workflow plans pursuing it |
+| `@patchwork.mainDraftUrl` | its drafts, as the drafts package keeps them (*Drafts*) |
 | `evaluations` | `{ [key]: { goal, goalVersion, frame, inputs, verdicts, summary, planUrl, stepId, sessionUrl, at } }`, one per check, keyed `<plan id>/<step id>`; `verdicts` is `[{ criterion, met, evidence }]`, `met` one of `yes`, `no`, `unclear` |
 
 A brief is one of the documents only the runtime writes (`kernel/kernel-repo.js`):
 no agent edits it but through its interface. A person edits it in its view or
-the Interface panel; an agent writes findings and questions and proposes the
-rest; the workflow driver records verdicts.
+the Interface panel, or in a draft of it; an agent writes findings and
+questions, and drafts the rest; the workflow driver records verdicts.
 
 ## Edits
 
@@ -67,19 +68,37 @@ revision so a verdict still names the criterion it judged.
 
 `brief_change` takes a list of edits, checked whole. A person's apply. An
 agent's are split by `agentEdits`: findings and questions (added, revised,
-removed) apply at once; every other edit is proposed, one proposal per item it
-touches — the problem, a goal, a constraint, non-goal or decision — so each is
-accepted or declined on its own. Either all of it is written or, with the
-errors saying why, none of it.
+removed) apply to the brief at once; every other edit — the problem, a goal,
+a constraint, non-goal or decision, an answer — goes into the lead's draft of
+the brief. Either all of it is written or, with the errors saying why, none of
+it. What is in the brief is agreed, whoever wrote it: the person edits the
+brief directly, as they edit anything.
 
-## Proposals
+## Drafts
 
-A proposal changes nothing until decided. A person accepts or declines it in
-the view or with `accept` / `decline` (a person's only), whole; accepting applies its edits, checked again
-against the brief as it now stands, and a proposal that no longer applies says
-why and stays open. A proposal is decided once (`decideProposal`); two people
-deciding at once in a crossing may both apply it, and `applyEdits` of the same
-edits twice is refused by the ids it adds, or changes nothing.
+The lead's draft is a Patchwork draft (the drafts package, patchwork-base
+`drafts/`), written to its convention (`brief-draft.js`): the brief points to
+a main draft, which lists drafts, each holding a clone of the brief. So it is
+listed among the brief's Drafts, and the person opens it, edits it, merges it
+or deletes it there as any draft; nothing in this package decides it.
+
+A lead has at most one open draft of a brief (`lead` names it on the draft
+document), and its edits collect there until the person merges or deletes it;
+the next edit after that opens another. Before each edit the draft takes in
+the brief as it is now (`catchUpDraft`: the brief merged into the clone, the
+fork point moved to the brief's heads), so it can answer a question asked
+since and still shows only its own changes. A merge is Automerge's: what the
+person changed in the brief meanwhile stays, both sides' edits kept.
+
+`diffBriefs` is a draft against the brief: what it adds, changes and removes,
+by item. The lead reads it under the brief (`brief_read`, its prompt); the
+view shows it (*The view*).
+
+The lead is woken (`briefWatches`, kernel/runner.js) when a person changes the
+brief — a log entry `by` a person, in the view or in a draft merged — when its
+draft is merged (`mergedAt`), and when it is deleted (gone from the main
+draft's list). Its own writes go through the real repo and are not known as
+its own, so the first is matched on who wrote the entry.
 
 ## Goal state is derived
 
@@ -131,16 +150,15 @@ every criterion `unclear`.
 |---|---|---|
 | `brief_create` | create | make a brief; from an agent, its conversation leads it |
 | `brief_lead` | do, an agent's | lead an existing brief from this conversation, taking it over from another |
-| `brief_read` | read | the brief as it stands, with each goal's state and latest verdicts |
-| `brief_change` | change | edits, with why (*Who writes what*) |
-| `accept`, `decline` | change, a person's | decide a proposal |
+| `brief_read` | read | the brief as it stands, with each goal's state and latest verdicts; to its lead, what its draft changes |
+| `brief_change` | change | edits (*Who writes what*) |
 | `brief_check` | do | check a goal again now |
 
 `url` defaults to the brief the conversation leads, else its subject. Leading
 (`ctx.briefs.lead`) makes the brief the session's subject, turns Workflows
-on, and writes a watch on the brief's proposals that wakes the lead when a
-person accepts or declines one (`session.watches.brief`); *Discuss* writes the
-same (`startLead`). Steps take goals through `workflow_create` and
+on, and writes the watch on a person's changes (`session.watches.brief`);
+opening a draft adds the two on it (`ctx.briefs.watchDraft`). *Discuss*
+writes the first too (`startLead`). Steps take goals through `workflow_create` and
 `workflow_change`.
 
 A lead session (`session.brief`) is offered only tools whose `risk` is `read` or
@@ -149,8 +167,14 @@ and asks; the work goes to steps.
 
 A brief's text is in the lead's system prompt on every run (`briefSection`),
 so it always works from the brief as it stands, including what the person
-accepted or edited since it last spoke.
+merged or edited since it last spoke, with what its draft still holds below.
 
-A person reaches all of it in the view: edit any part, accept or decline
-proposals, *Check again*, and *Discuss*, which opens the lead session or makes
-one.
+## The view
+
+A person reaches all of it in the view: edit any part, *Check again*, and
+*Discuss*, which opens the lead session or makes one. On the brief, it lists
+what the lead's draft changes, with *Open the draft* when the Drafts sidebar is
+for this brief. In a draft — the lead's or anyone's — Patchwork backs the view
+with the draft's copy, so edits go there; the view marks what the draft adds
+and changes against the brief, lists what it removes, offers *Back to the
+brief*, and leaves out *Check again*, since a check judges the brief.

@@ -13,7 +13,7 @@
  *   step           is a step of a plan, so has an orchestrator to ask
  *   session.write  may write its own session document
  *   watches        may keep watches in its session document
- *   briefs         may make a brief and propose changes to it (BRIEF.md): a
+ *   briefs         may make a brief and draft changes to it (BRIEF.md): a
  *                  full-access session that is not a step
  *   lead           leads a brief (`session.brief`): offered only tools that
  *                  read, the brief's and the workflow's (kernel/toolset.js)

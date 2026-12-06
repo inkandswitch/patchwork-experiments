@@ -1,13 +1,15 @@
 /**
- * The brief view (BRIEF.md): what a person sees and does — proposals decided,
- * goals with their state and verdicts, edits through the same applyEdits the
- * lead's accepted proposals go through, Check again, and Discuss.
+ * The brief view (BRIEF.md): what a person sees and does — the lead's draft
+ * and any draft against the brief, goals with their state and verdicts, edits
+ * through the same applyEdits the lead's draft is written with, Check again,
+ * and Discuss.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
 import { Repo, initSubduction } from "@automerge/automerge-repo"
 import { BriefView, idFrom } from "./brief-view.js"
-import { initBrief, applyEdits, propose, recordEvaluation, evaluationKey, linkPlan } from "../workflow/brief.js"
+import { initBrief, applyEdits, recordEvaluation, evaluationKey, linkPlan } from "../workflow/brief.js"
+import { openLeadDraft } from "../workflow/brief-draft.js"
 import { initPlan, STEP, PLAN } from "../workflow/plan.js"
 import { _resetDrivers } from "../workflow/driver.js"
 import { _reset as resetRunners } from "../runners/page.js"
@@ -44,28 +46,104 @@ const click = (element, label) => {
 }
 
 describe("the brief view", () => {
-  it("a proposal is accepted with a click, and its goal appears", async () => {
-    const { brief, element } = setup([], (d) => propose(d, { id: "p1", edits: [GOAL], why: "You said so.", by: "automerge:lead" }))
-    expect(element.textContent).toContain("Proposed by the agent")
-    expect(element.textContent).toContain("Add goal bank: The bank is sized")
-    click(element, "Accept")
-    await tick()
-    expect(brief.doc().goals.map((g) => g.id)).toEqual(["bank"])
-    expect(element.textContent).not.toContain("Proposed by the agent")
-    expect(element.textContent).toContain("The bank is sized")
-    expect(element.textContent).toContain("nothing has pursued it yet")
-    expect(element.textContent).toContain("1 decided proposal")
+  /**
+   * The drafts sidebar's providers, as the view asks them: the document they
+   * are for and the selection doc. Answers `patchwork:subscribe` for those two.
+   */
+  function draftsProvider(repo, rootUrl) {
+    const checkout = repo.create({ checkedOut: null })
+    const answer = (event) => {
+      const { selector, port } = event.detail
+      const value = selector.type === "draft:root-doc" ? rootUrl : selector.type === "draft:checked-out" ? checkout.url : undefined
+      if (value === undefined) return
+      event.stopPropagation()
+      port.postMessage({ type: "change", value })
+    }
+    document.body.addEventListener("patchwork:subscribe", answer)
+    return { checkout, stop: () => document.body.removeEventListener("patchwork:subscribe", answer) }
+  }
+
+  /** A handle on `brief` as Patchwork gives a view in a draft: the brief's url, backed by the draft's copy. */
+  const inDraft = (brief, clone) => ({
+    url: brief.url,
+    documentId: brief.documentId,
+    doc: () => clone.doc(),
+    heads: () => clone.heads(),
+    change: (fn) => clone.change(fn),
+    on: (e, f) => clone.on(e, f),
+    off: (e, f) => clone.off(e, f),
   })
 
-  it("one that no longer fits says so and stays open", async () => {
-    const { brief, element } = setup([], (d) => {
-      propose(d, { id: "p1", edits: [GOAL], why: "w" })
-      applyEdits(d, [{ ...GOAL, statement: "mine" }])
-    })
-    click(element, "Accept")
+  it("on the brief: the lead's draft, what it changes, and Open the draft checks it out", async () => {
+    const { repo, brief, element, cleanup } = setup([{ op: "add", kind: "decision", id: "pavers", text: "Pavers" }], (d) => (d.sessionUrl = "automerge:lead"))
+    cleanup()
+    const provider = draftsProvider(repo, brief.url)
+    const { draft, clone } = await openLeadDraft(repo, brief, "automerge:lead")
+    clone.change((d) => applyEdits(d, [GOAL, { op: "remove", id: "pavers" }], { by: "automerge:lead" }))
+    const again = document.createElement("div")
+    document.body.append(again)
+    BriefView(brief, again, { repo })
     await tick()
-    expect(brief.doc().proposals[0].status).toBe("open")
-    expect(element.textContent).toContain("It no longer fits the brief")
+    await tick()
+    expect(again.textContent).toContain("The agent's draft: The agent's draft 1")
+    expect(again.textContent).toContain("added goal bank: The bank is sized")
+    expect(again.textContent).toContain("removed decision pavers: Pavers")
+    // Nothing of it is in the brief.
+    expect(brief.doc().goals).toEqual([])
+    click(again, "Open the draft")
+    await tick()
+    expect(provider.checkout.doc().checkedOut).toBe(draft.url)
+    provider.stop()
+  })
+
+  it("without the drafts sidebar, the lead's draft is shown and the way to it said", async () => {
+    const { repo, brief, element } = setup([], (d) => (d.sessionUrl = "automerge:lead"))
+    const { clone } = await openLeadDraft(repo, brief, "automerge:lead")
+    clone.change((d) => applyEdits(d, [{ op: "problem", text: "Power for a week off-grid" }], { by: "automerge:lead" }))
+    await tick()
+    await tick()
+    expect(element.textContent).toContain("problem changed: Power for a week off-grid")
+    expect(element.textContent).toContain("Open it from the brief's Drafts")
+    expect([...element.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Open the draft")
+  })
+
+  it("in a draft: what it adds and changes is marked, what it removes listed; edits go to the draft; Back to the brief", async () => {
+    const repo = new Repo({ network: [] })
+    const brief = repo.create({})
+    brief.change((d) => {
+      initBrief(d, { title: "Battery", sessionUrl: "automerge:lead" })
+      applyEdits(d, [GOAL, { op: "add", kind: "constraint", id: "lfp", text: "LFP only" }, { op: "add", kind: "decision", id: "pavers", text: "Pavers" }], { now: 1 })
+    })
+    const provider = draftsProvider(repo, brief.url)
+    const { draft, clone } = await openLeadDraft(repo, brief, "automerge:lead")
+    clone.change((d) => applyEdits(d, [{ op: "revise", id: "lfp", text: "LFP or AGM" }, { op: "add-goal", id: "solar", statement: "Solar sized", criteria: ["Panels cover a day"] }, { op: "remove", id: "pavers" }], { by: "automerge:lead" }))
+    provider.checkout.change((d) => (d.checkedOut = draft.url))
+    const element = document.createElement("div")
+    document.body.append(element)
+    BriefView(inDraft(brief, clone), element, { repo })
+    await tick()
+    await tick()
+    expect(element.textContent).toContain("This is a draft of the brief")
+    expect(element.textContent).toContain("It changes 3 things")
+    expect(element.querySelector('[data-key="goal:solar"]').dataset.diff).toBe("added")
+    expect(element.querySelector('[data-key="item:lfp"]').dataset.diff).toBe("changed")
+    expect(element.querySelector('[data-key="goal:bank"]').dataset.diff).toBe(undefined)
+    expect(element.querySelector('[data-diff="removed"]').textContent).toContain("Decision: Pavers")
+    expect(element.textContent).not.toContain("Check again")
+
+    // A person's edit here is the draft's, not the brief's.
+    click(element, "Add constraint")
+    element.querySelector('[data-bv-form="add:constraint"] textarea, [data-bv-form="add:constraint"] input').value = "Under 200 kg"
+    click(element, "Save")
+    await tick()
+    expect(clone.doc().constraints.map((c) => c.text)).toContain("Under 200 kg")
+    expect(brief.doc().constraints.map((c) => c.text)).not.toContain("Under 200 kg")
+    expect(element.textContent).toContain("It changes 4 things")
+
+    click(element, "Back to the brief")
+    await tick()
+    expect(provider.checkout.doc().checkedOut).toBe(null)
+    provider.stop()
   })
 
   it("a finding is shown with its source, and a person adds one", async () => {

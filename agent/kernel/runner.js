@@ -184,15 +184,39 @@ export function fullContext(base, store, { record = null } = {}) {
  *   session.write  this conversation's own document, writable
  *   watches        only the `watches` map in it, writable
  *   briefs         the real repo, for the brief's methods (workflow/
- *                  brief-interface.js), and `lead`, which makes this
+ *                  brief-interface.js); `lead`, which makes this
  *                  conversation lead a brief and nothing more: its `brief`,
- *                  its subject, its Workflows switch, and a watch on the
- *                  brief's proposals
+ *                  its subject, its Workflows switch, and a watch on a
+ *                  person's changes to the brief; and `watchDraft`, which
+ *                  watches its draft of the brief for being merged or
+ *                  deleted (briefWatches)
  *
  * Only to the run's built-ins, by identity: a plugin cannot take a
  * built-in's id, and a tool that is not one of them gets nothing whatever it
  * declares.
  */
+/**
+ * The watches a brief's lead keeps (BRIEF.md, *Who writes what*), as
+ * session `watches` entries (tools/watch.js):
+ *
+ *   brief         the brief's log, for an entry a person wrote: they changed
+ *                 it, in its view or in a draft they merged
+ *   brief-draft   the lead's draft: its `mergedAt`, set when it is merged
+ *   brief-drafts  the brief's main draft's list, for the lead's draft
+ *                 leaving it: deleted
+ *
+ * The lead's own writes to the brief go through the real repo and are not
+ * known as its own, so the first is matched on who wrote the entry.
+ */
+export function briefWatches({ brief = null, heads = null, draft = null, main = null }) {
+  const at = Date.now()
+  const out = {}
+  if (brief) out.brief = { url: brief, path: ["log"], match: '^person$|"by":"person"', label: "the person changed the brief", heads: heads ? [...heads] : null, at }
+  if (draft) out["brief-draft"] = { url: draft.url, path: ["mergedAt"], match: null, label: "the person merged your draft of the brief", heads: [...draft.heads()], at }
+  if (draft && main) out["brief-drafts"] = { url: main.url, path: ["drafts"], match: draft.url.replace(/^automerge:/, ""), label: "the person deleted your draft of the brief", heads: [...main.heads()], at }
+  return out
+}
+
 export function privileges(base, store, { builtins = [], plugins = async () => [], startSession = null, followSession = null } = {}) {
   const own = new Set(builtins)
   const values = {
@@ -215,9 +239,14 @@ export function privileges(base, store, { builtins = [], plugins = async () => [
             d.subject = url
             if (!d.config.workflows) d.config.workflows = { enabled: true }
             else d.config.workflows.enabled = true
-            // Woken when a person decides a proposal (tools/watch.js: the page opens it).
+            // Woken when a person changes the brief (tools/watch.js: the page opens it).
             if (!d.watches) d.watches = {}
-            d.watches.brief = { url, path: ["proposals"], match: "accepted|declined", label: "the person decided a proposal", heads: heads ? [...heads] : null, at: Date.now() }
+            Object.assign(d.watches, briefWatches({ brief: url, heads }))
+          }),
+        watchDraft: ({ draft, main }) =>
+          store.change((d) => {
+            if (!d.watches) d.watches = {}
+            Object.assign(d.watches, briefWatches({ draft, main }))
           }),
       },
     },

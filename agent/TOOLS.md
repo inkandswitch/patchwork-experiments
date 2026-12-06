@@ -56,7 +56,7 @@ decides anything about a tool.
 | `step` | it is a step of a plan | nothing: it only decides the offer |
 | `session.write` | it is a full-access session | `ctx.session` with `change` |
 | `watches` | it is a full-access session | `ctx.watches`: the session's `watches` map, writable |
-| `briefs`; `check` | full-access, not a step; it is a check of a goal | `ctx.briefs`: the real repo and `lead(url, { heads })`, which makes this conversation lead that brief and watch its proposals (BRIEF.md); nothing |
+| `briefs`; `check` | full-access, not a step; it is a check of a goal | `ctx.briefs`: the real repo and `lead(url, { heads })`, which makes this conversation lead that brief and watch it, and `watchDraft`, for its draft of it (BRIEF.md); nothing |
 
 A session leading a brief is offered only what `leadMay` allows (BRIEF.md).
 Only a run's built-ins are handed what a need stands for. A plugin gains

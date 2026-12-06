@@ -2,18 +2,25 @@
  * The brief view (BRIEF.md): what a job is for, and how far the work has got
  * against it.
  *
- * Goals come first, each with its state and its criteria's latest verdicts;
- * then what waits on the person — the lead's proposals, to accept or decline —
- * then the problem, constraints, decisions, questions and findings. A person edits any
- * of it here, through the same `applyEdits` the lead's accepted proposals go
- * through, so versions move the same way whoever changes it.
+ * The problem, goals with their state and their criteria's latest verdicts,
+ * then constraints, decisions, questions and findings. A person edits any of
+ * it here, through the same `applyEdits` the lead's draft is written with, so
+ * versions move the same way whoever changes it.
+ *
+ * The lead's changes to what is agreed are a Patchwork draft of the brief
+ * (workflow/brief-draft.js). On the brief, the view says what that draft
+ * changes and opens it; in a draft — the lead's or anyone's — it marks what
+ * the draft adds and changes against the brief and lists what it removes.
+ * Merging and deleting are the Drafts sidebar's.
  *
  * Opening the view also drives the brief's running plans, as the workflow
  * view does, so checks are added and started while anyone has it open.
  */
 
-import { goalStates, GOAL_STATE, GOAL_STATE_WORDS, applyEdits, decideProposal, changeBrief, describeEdit, openProposals, openQuestions, isCurrentBrief, find, GOAL } from "../workflow/brief.js"
+import { goalStates, GOAL_STATE, GOAL_STATE_WORDS, applyEdits, changeBrief, openQuestions, isCurrentBrief, find, GOAL, diffBriefs, describeDiff } from "../workflow/brief.js"
 import { askCheck, startLead } from "../workflow/brief-tools.js"
+import { leadDraftOf } from "../workflow/brief-draft.js"
+import { subscribe } from "../host/context.js"
 import { PLAN } from "../workflow/plan.js"
 import { letGo, getDriver } from "../workflow/driver.js"
 import { drivePlanHere } from "../runners/page.js"
@@ -41,6 +48,8 @@ const CARD_STATE = {
 }
 
 const MARK = { yes: "✓", no: "✗", unclear: "?" }
+
+const MARK_WORDS = { added: "new in this draft", changed: "changed in this draft" }
 
 const KIND_LABEL = { constraint: "Constraint", "non-goal": "Not part of this job", decision: "Decision", question: "Question", finding: "Finding" }
 
@@ -71,6 +80,96 @@ export function BriefView(handle, element, { repo = globalThis.repo } = {}) {
   let frame = null
   let editing = null // what a form is open for: "problem", "goal:<id>", "add-goal", "item:<id>", "add:<kind>", "answer:<id>"
   let errors = new Map() // where -> message, shown until the next action there
+
+  // Drafts (workflow/brief-draft.js). `handle` is the brief as this view
+  // shows it: in a draft, Patchwork backs it with the draft's copy under the
+  // brief's own url. `base` is the brief itself, from the real repo.
+  const drafts = {
+    base: null, // the brief, not any draft of it
+    checkout: null, // the drafts sidebar's selection doc ({ checkedOut }), when there is one
+    lead: null, // { draft, clone } — the lead's open draft, when on the brief
+    rootDoc: null, // the document the drafts sidebar is for
+    listening: new Set(), // urls of draft documents this view re-renders on
+    offs: [],
+  }
+  const sameDoc = (a, b) => !!a && !!b && String(a).split(/[/#]/)[0] === String(b).split(/[/#]/)[0]
+
+  /**
+   * Whether this view shows a draft rather than the brief: the drafts sidebar
+   * says so when it is there, else the two differ.
+   */
+  function inDraft() {
+    if (!drafts.base || drafts.base === handle) return false
+    const checkedOut = drafts.checkout?.doc()?.checkedOut
+    if (drafts.checkout && sameDoc(drafts.rootDoc, handle.url)) return !!checkedOut
+    const a = handle.heads?.() ?? []
+    const b = drafts.base.heads()
+    return a.length !== b.length || a.some((h) => !b.includes(h))
+  }
+
+  /** Re-render when `h` changes, once per document. */
+  function listen(h) {
+    if (!h || drafts.listening.has(h.url)) return
+    drafts.listening.add(h.url)
+    const on = () => {
+      renderSoon()
+      refreshLead()
+    }
+    h.on("change", on)
+    drafts.offs.push(() => h.off("change", on))
+  }
+
+  /** Find the lead's open draft again: on the brief, the one its lead (`sessionUrl`) has. */
+  let leadToken = 0
+  async function refreshLead() {
+    const token = ++leadToken
+    const base = drafts.base
+    const lead = base?.doc()?.sessionUrl
+    if (!base || !lead || inDraft()) {
+      if (drafts.lead) (drafts.lead = null), renderSoon()
+      return
+    }
+    const mainUrl = base.doc()?.["@patchwork"]?.mainDraftUrl
+    if (mainUrl) repo.find(mainUrl).then(listen, () => {})
+    const found = await leadDraftOf(repo, base, lead).catch(() => null)
+    if (disposed || token !== leadToken) return
+    if (found) {
+      listen(found.draft)
+      listen(found.clone)
+    }
+    if (found?.draft.url !== drafts.lead?.draft.url) {
+      drafts.lead = found
+      renderSoon()
+    }
+  }
+
+  /** The brief itself, the drafts sidebar's selection, and the lead's draft. */
+  function trackDrafts() {
+    if (!repo) return
+    repo.find(handle.url).then((base) => {
+      if (disposed) return
+      drafts.base = base
+      if (base !== handle) listen(base)
+      refreshLead()
+      render()
+    }, () => {})
+    drafts.offs.push(
+      subscribe(element, { type: "draft:root-doc" }, (url) => {
+        drafts.rootDoc = url
+        renderSoon()
+      }),
+      subscribe(element, { type: "draft:checked-out" }, (url) => {
+        if (!url || drafts.checkout?.url === url) return
+        repo.find(url).then((h) => {
+          if (disposed) return
+          drafts.checkout = h
+          listen(h)
+          refreshLead()
+          renderSoon()
+        }, () => {})
+      })
+    )
+  }
 
   function renderSoon() {
     if (disposed || frame !== null) return
@@ -140,12 +239,11 @@ export function BriefView(handle, element, { repo = globalThis.repo } = {}) {
     header.append(titleRow)
     const active = brief.goals.filter((g) => g.status !== GOAL.dropped)
     const met = active.filter((g) => derived.get(g.id)?.state === GOAL_STATE.met).length
-    const waiting = openProposals(brief).length
     header.append(
       el(
         "p",
         "agent-wf-summary",
-        [`${met}/${active.length} goals met`, waiting ? `${waiting} proposal${waiting === 1 ? "" : "s"} to decide` : null, openQuestions(brief).length ? `${openQuestions(brief).length} open question${openQuestions(brief).length === 1 ? "" : "s"}` : null]
+        [`${met}/${active.length} goals met`, openQuestions(brief).length ? `${openQuestions(brief).length} open question${openQuestions(brief).length === 1 ? "" : "s"}` : null]
           .filter(Boolean)
           .join(" · ")
       )
@@ -162,13 +260,19 @@ export function BriefView(handle, element, { repo = globalThis.repo } = {}) {
     header.append(buttons)
     out.append(header)
 
-    // Proposals first: they wait on the person.
-    const proposals = openProposals(brief)
-    if (proposals.length) {
-      const section = el("section", "agent-brief-section agent-brief-proposals")
-      section.append(el("h3", null, "Proposed by the agent"))
-      for (const p of proposals) section.append(proposalCard(p, current))
-      out.append(section)
+    // Drafts: this one against the brief, or the lead's waiting.
+    const diff = inDraft() ? diffBriefs(drafts.base.doc(), brief) : null
+    if (diff) out.append(draftSection(diff))
+    else if (drafts.lead) {
+      const section = leadDraftSection()
+      if (section) out.append(section)
+    }
+    const markOf = (key, node) => {
+      const mark = diff?.marks.get(key)
+      if (!mark) return node
+      node.dataset.diff = mark
+      node.prepend(el("span", "agent-brief-diff", MARK_WORDS[mark]))
+      return node
     }
 
     // The problem.
@@ -176,7 +280,7 @@ export function BriefView(handle, element, { repo = globalThis.repo } = {}) {
     problem.append(el("h3", null, "Problem"))
     if (editing === "problem") problem.append(form("problem", [["text", brief.problem ?? "", true]]))
     else {
-      problem.append(el("p", "agent-brief-problem", brief.problem || "Not stated yet."))
+      problem.append(markOf("problem", el("p", "agent-brief-problem", brief.problem || "Not stated yet.")))
       if (current) problem.append(button("Edit", "edit", "problem"))
     }
     showError(problem, "problem")
@@ -185,8 +289,8 @@ export function BriefView(handle, element, { repo = globalThis.repo } = {}) {
     // Goals.
     const goals = el("section", "agent-brief-section")
     goals.append(el("h3", null, "Goals"))
-    if (!brief.goals.length) goals.append(el("p", "agent-hint", "No goals yet. The agent proposes them from the discussion, or add one here."))
-    for (const goal of brief.goals) goals.append(goalCard(brief, goal, derived.get(goal.id), current))
+    if (!brief.goals.length) goals.append(el("p", "agent-hint", "No goals yet. The agent drafts them from the discussion, or add one here."))
+    for (const goal of brief.goals) goals.append(markOf(`goal:${goal.id}`, goalCard(brief, goal, derived.get(goal.id), current)))
     if (current) {
       if (editing === "add-goal") goals.append(form("add-goal", [["statement", "", false, "What will be true when it is met"], ["criteria", "", true, "How someone who did none of the work will tell, one per line"]]))
       else goals.append(button("Add a goal", "edit", "add-goal"))
@@ -200,7 +304,7 @@ export function BriefView(handle, element, { repo = globalThis.repo } = {}) {
     const items = [...(brief.constraints ?? []).map((c) => [c.kind, c]), ...(brief.decisions ?? []).map((d) => ["decision", d]), ...(brief.questions ?? []).map((q) => ["question", q]), ...(brief.findings ?? []).map((f) => ["finding", f])]
     if (!items.length) frame.append(el("p", "agent-hint", "None yet."))
     const list = el("ul", "agent-brief-items")
-    for (const [kind, item] of items) list.append(itemRow(kind, item, current))
+    for (const [kind, item] of items) list.append(markOf(`item:${item.id}`, itemRow(kind, item, current)))
     frame.append(list)
     if (current) {
       const adders = el("div", "cluster")
@@ -213,35 +317,44 @@ export function BriefView(handle, element, { repo = globalThis.repo } = {}) {
     for (const kind of Object.keys(KIND_LABEL)) showError(frame, `add:${kind}`)
     out.append(frame)
 
-    // What was decided, for the record.
-    const decided = (brief.proposals ?? []).filter((p) => p.status !== "open")
-    if (decided.length) {
-      const details = el("details", "agent-brief-section agent-brief-history")
-      details.append(el("summary", null, `${decided.length} decided proposal${decided.length === 1 ? "" : "s"}`))
-      for (const p of decided.slice().reverse()) {
-        const row = el("p", "agent-wf-request", `${p.status === "accepted" ? "Accepted" : "Declined"}: ${p.edits.map(describeEdit).join("; ")}`)
-        row.dataset.status = p.status
-        details.append(row)
-      }
-      out.append(details)
-    }
   }
 
-  function proposalCard(p, current) {
-    const card = el("article", "agent-wf-step agent-brief-proposal")
-    card.dataset.key = `proposal:${p.id}`
-    card.dataset.state = "needs-input"
-    if (p.why) card.append(el("p", "agent-wf-why", p.why))
-    const list = el("ul", "agent-brief-edits")
-    for (const edit of p.edits) list.append(el("li", null, describeEdit(edit)))
-    card.append(list)
-    if (current) {
-      const row = el("div", "cluster")
-      row.append(button("Accept", "accept", p.id), button("Decline", "decline", p.id))
-      card.append(row)
+  /** In a draft: what it is, what it changes against the brief, and the way back. */
+  function draftSection({ marks, removed }) {
+    const section = el("section", "agent-brief-section agent-brief-draft")
+    section.dataset.key = "draft"
+    const n = marks.size + removed.length
+    section.append(
+      el("p", null, `This is a draft of the brief. Nothing here is in the brief until the draft is merged — merge it or delete it in Drafts.${n ? ` It changes ${n} thing${n === 1 ? "" : "s"}, marked below.` : " It changes nothing yet."}`)
+    )
+    if (removed.length) {
+      const list = el("ul", "agent-brief-items")
+      for (const r of removed) {
+        const li = el("li", "agent-brief-item")
+        li.dataset.diff = "removed"
+        li.append(el("span", "agent-brief-diff", "removed in this draft"), el("span", null, ` ${r.kind === "goal" ? "Goal" : (KIND_LABEL[r.kind] ?? r.kind)}: ${r.text}`))
+        list.append(li)
+      }
+      section.append(list)
     }
-    showError(card, `proposal:${p.id}`)
-    return card
+    if (canCheckOut()) section.append(button("Back to the brief", "checkout", ""))
+    return section
+  }
+
+  /** On the brief: the lead's open draft, what it changes, and the way in. */
+  function leadDraftSection() {
+    const { draft, clone } = drafts.lead
+    const lines = describeDiff(drafts.base.doc(), clone.doc())
+    if (!lines.length) return null
+    const section = el("section", "agent-brief-section agent-brief-draft")
+    section.dataset.key = "lead-draft"
+    section.append(el("h3", null, `The agent's draft: ${draft.doc()?.name ?? "Draft"}`))
+    const list = el("ul", "agent-brief-edits")
+    for (const line of lines) list.append(el("li", null, line.replace(/^- /, "")))
+    section.append(list)
+    if (canCheckOut()) section.append(button("Open the draft", "checkout", draft.url))
+    else section.append(el("p", "agent-hint", "Open it from the brief's Drafts to edit, merge or delete it."))
+    return section
   }
 
   function goalCard(brief, goal, g, current) {
@@ -283,7 +396,7 @@ export function BriefView(handle, element, { repo = globalThis.repo } = {}) {
     if (g?.pursuit?.length) card.append(el("p", "agent-wf-after", `pursued by ${g.pursuit.map((s) => `${s.title} (${s.status})`).join(", ")}`))
 
     const row = el("div", "cluster")
-    if (current && [GOAL_STATE.met, GOAL_STATE.unmet, GOAL_STATE.stale, GOAL_STATE.unchecked].includes(g?.state)) row.append(button("Check again", "check", goal.id))
+    if (current && !inDraft() && [GOAL_STATE.met, GOAL_STATE.unmet, GOAL_STATE.stale, GOAL_STATE.unchecked].includes(g?.state)) row.append(button("Check again", "check", goal.id))
     if (g?.evaluation?.sessionUrl) {
       const b = el("button", "agent-wf-open", "Open the check")
       b.dataset.bvOpen = g.evaluation.sessionUrl
@@ -431,18 +544,16 @@ export function BriefView(handle, element, { repo = globalThis.repo } = {}) {
     render()
   }
 
-  function decide(id, accept) {
-    let found = []
-    try {
-      changeBrief(handle, (d) => {
-        found = decideProposal(d, id, { accept })
-      })
-    } catch (err) {
-      found = [err.message]
-    }
-    if (found.length) errors.set(`proposal:${id}`, `It no longer fits the brief: ${found.join(" ")} Decline it, or edit the brief and ask the agent again.`)
-    else errors.delete(`proposal:${id}`)
-    render()
+  /** Whether this view may switch drafts: the drafts sidebar is there, and it is for this brief. */
+  const canCheckOut = () => !!drafts.checkout && sameDoc(drafts.rootDoc, handle.url)
+
+  /** Check out a draft of this brief (`""` for the brief itself), as the Drafts sidebar does. */
+  function checkout(url) {
+    if (!canCheckOut()) return
+    drafts.checkout?.change((d) => {
+      d.checkedOut = url || null
+      d.at = null
+    })
   }
 
   const actions = {
@@ -457,8 +568,7 @@ export function BriefView(handle, element, { repo = globalThis.repo } = {}) {
       render()
     },
     save,
-    accept: (id) => decide(id, true),
-    decline: (id) => decide(id, false),
+    checkout,
     drop: (id) => personEdit(`goal:${id}`, [{ op: "drop-goal", id }]) && render(),
     remove: (id) => personEdit(`item:${id}`, [{ op: "remove", id }]) && render(),
     check,
@@ -485,8 +595,12 @@ export function BriefView(handle, element, { repo = globalThis.repo } = {}) {
   }
   root.addEventListener("focusout", onFocusOut)
 
-  const onChange = () => render()
+  const onChange = () => {
+    render()
+    refreshLead()
+  }
   handle.on("change", onChange)
+  trackDrafts()
   render()
 
   return () => {
@@ -495,6 +609,7 @@ export function BriefView(handle, element, { repo = globalThis.repo } = {}) {
     root.removeEventListener("click", onClick)
     root.removeEventListener("focusout", onFocusOut)
     for (const entry of plans.values()) entry.off()
+    for (const off of drafts.offs) off()
     letGo(root)
     root.remove()
   }

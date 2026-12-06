@@ -2,7 +2,7 @@
  * A brief, end to end, with real sessions run as bursts and a page; only the
  * models are scripted (BRIEF.md).
  *
- * The lead starts a brief and proposes a goal; the person accepts it; the
+ * The lead starts a brief and drafts a goal; the person merges its draft; the
  * lead sends the goal out to a step; when the step is done the driver adds a
  * check, a fresh session written from the brief alone, whose goal_verdict
  * lands in the brief; and the goal is met. Along the way: the lead cannot
@@ -23,7 +23,8 @@ import { makeTurn, textBlock } from "../session/blocks.js"
 import { PLAN, STEP } from "../workflow/plan.js"
 import { _resetDrivers } from "../workflow/driver.js"
 import { statusOf } from "../session/status.js"
-import { decideProposal, goalStates, GOAL_STATE, changeBrief } from "../workflow/brief.js"
+import { goalStates, GOAL_STATE } from "../workflow/brief.js"
+import { leadDraftOf } from "../workflow/brief-draft.js"
 import { plansOf } from "../workflow/brief-tools.js"
 import { briefSection, LEAD_GUIDANCE } from "../workflow/brief-section.js"
 
@@ -50,7 +51,7 @@ afterEach(() => {
 const LEAD_WORDS = "SIZE-IT-FROM-THE-LOAD-TABLE"
 
 describe("a brief, end to end", () => {
-  it("a goal proposed, accepted, pursued by a step and judged met by a fresh check", async () => {
+  it("a goal drafted, merged, pursued by a step and judged met by a fresh check", async () => {
     const repo = new Repo({ network: [] })
     const report = repo.create({ "@patchwork": { type: "note" }, text: "Bank: 300 Ah at 12 V; the load is 290 Ah/day." })
 
@@ -82,9 +83,9 @@ describe("a brief, end to end", () => {
         // Leading now: it may not edit documents.
         const names = (request.tools ?? []).map((t) => t.name ?? t.id)
         if (names.includes("doc_edit")) throw new Error("a lead was offered doc_edit")
-        return [{ type: "call", id: "p", name: "brief_change", input: { edits: [{ op: "problem", text: "The boat needs a battery bank." }, goal], why: "You said so." } }]
+        return [{ type: "call", id: "p", name: "brief_change", input: { edits: [{ op: "problem", text: "The boat needs a battery bank." }, goal] } }]
       },
-      [{ type: "text", delta: "I proposed the goal." }],
+      [{ type: "text", delta: "I drafted the goal." }],
       // The person said go: the goal goes out to a step.
       [{ type: "call", id: "w", name: "workflow_create", input: { title: "Bank", goal: "Size the bank", steps: [{ id: "size", title: "Size it", prompt: LEAD_WORDS, where: "worker", tier: "standard", why: "sizing", goal: "bank" }] } }],
       [{ type: "text", delta: "Sent out." }],
@@ -99,21 +100,25 @@ describe("a brief, end to end", () => {
     })
     runners.push(runner)
 
-    // It leads a brief, which is its subject, with a proposal waiting.
-    expect(await until(() => lead.doc().turns.at(-1)?.blocks?.some((b) => b.text === "I proposed the goal."))).toBe(true)
+    // It leads a brief, which is its subject, with its draft waiting.
+    expect(await until(() => lead.doc().turns.at(-1)?.blocks?.some((b) => b.text === "I drafted the goal."))).toBe(true)
     const briefUrl = lead.doc().brief.url
     expect(lead.doc().subject).toBe(briefUrl)
     expect(lead.doc().config.workflows.enabled).toBe(true)
     const brief = await repo.find(briefUrl)
     expect(brief.doc().goals).toEqual([])
-    // One proposal per item: the problem, and the goal.
-    expect(brief.doc().proposals.map((p) => [p.id, p.status, p.edits.map((e) => e.op)])).toEqual([["p1", "open", ["problem"]], ["p2", "open", ["add-goal"]]])
-    // Leading, it watches for the person's decisions (kernel/runner.js privileges).
-    expect(lead.doc().watches.brief).toMatchObject({ url: briefUrl, path: ["proposals"], match: "accepted|declined" })
+    // The problem and the goal are in its draft of the brief, not the brief.
+    const draft = await leadDraftOf(repo, brief, lead.url)
+    expect(draft.clone.doc().problem).toBe("The boat needs a battery bank.")
+    expect(draft.clone.doc().goals.map((g) => g.id)).toEqual(["bank"])
+    // Leading, it watches for the person's changes, and its draft being merged or deleted (kernel/runner.js briefWatches).
+    expect(lead.doc().watches.brief).toMatchObject({ url: briefUrl, path: ["log"] })
+    expect(lead.doc().watches["brief-draft"]).toMatchObject({ url: draft.draft.url, path: ["mergedAt"] })
+    expect(lead.doc().watches["brief-drafts"]).toMatchObject({ url: draft.main.url, path: ["drafts"] })
 
-    // The person accepts both, and says go.
-    changeBrief(brief, (d) => decideProposal(d, "p1", { accept: true }))
-    changeBrief(brief, (d) => decideProposal(d, "p2", { accept: true }))
+    // The person merges it, as the drafts sidebar does, and says go.
+    brief.merge(draft.clone)
+    draft.draft.change((d) => (d.mergedAt = Date.now()))
     expect(brief.doc().goals.map((g) => g.id)).toEqual(["bank"])
     lead.change((d) => d.turns.push(makeTurn("user", [textBlock("Go.")])))
 

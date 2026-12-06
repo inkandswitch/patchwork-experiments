@@ -70,7 +70,7 @@ export const plugins = [
     },
   },
   {
-    // A brief: its goals and their state, proposals to decide, and the way to the discussion.
+    // A brief: its goals and their state, what the lead's draft changes, and the way to the discussion.
     type: "patchwork:tool",
     id: "agent-brief",
     name: "Brief",

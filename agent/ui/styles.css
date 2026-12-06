@@ -1871,7 +1871,17 @@
 .agent-brief-form { display: flex; flex-direction: column; gap: 0.4rem; width: 100%; }
 .agent-brief-form input,
 .agent-brief-form textarea { font: inherit; padding: 0.35rem 0.5rem; border: 1px solid var(--agent-border, currentColor); border-radius: 6px; background: transparent; color: inherit; }
-.agent-brief-history summary { cursor: pointer; color: var(--agent-muted); }
+/* Drafts of a brief (ui/brief-view.js): what a draft adds, changes and removes against the brief. */
+.agent-brief-draft { border-left: 3px solid var(--agent-warning); padding-left: 0.6rem; }
+.agent-brief-draft p { margin: 0; }
+.agent-brief-diff { font-size: 0.75em; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; color: var(--agent-warning); margin-right: 0.35rem; }
+[data-diff="added"] > .agent-brief-diff { color: var(--agent-added); }
+[data-diff="removed"] > .agent-brief-diff { color: var(--agent-danger-text); }
+[data-diff="removed"] > span:not(.agent-brief-diff) { text-decoration: line-through; color: var(--agent-muted); }
+.agent-brief-goal[data-diff],
+.agent-brief-item[data-diff] { box-shadow: inset 3px 0 0 var(--agent-warning); padding-left: 0.4rem; }
+.agent-brief-goal[data-diff="added"],
+.agent-brief-item[data-diff="added"] { box-shadow: inset 3px 0 0 var(--agent-added); }
 .agent-brief { flex: 1 1 auto; width: 100%; min-width: 0; }
 .agent-brief .cluster { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
 .agent-brief-criteria { list-style: none; padding-left: 0; }

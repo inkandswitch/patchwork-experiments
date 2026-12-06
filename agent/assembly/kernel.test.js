@@ -462,7 +462,7 @@ describe("the legitimate writers", () => {
       if (t.needs?.includes("briefs")) {
         // The real repo, and a way to lead a brief: never a writer of the session.
         expect(Object.keys(given).sort(), t.id).toEqual(t.needs.includes("workflows") ? ["briefs", "workflows"] : ["briefs"])
-        expect(Object.keys(given.briefs).sort()).toEqual(["lead", "repo"])
+        expect(Object.keys(given.briefs).sort()).toEqual(["lead", "repo", "watchDraft"])
         expect(given.briefs.repo).toBe(runner.repo)
       } else if (WORKFLOW_TOOL_IDS.includes(t.id)) {
         expect(Object.keys(given), t.id).toEqual(["workflows"])

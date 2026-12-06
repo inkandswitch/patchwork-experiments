@@ -1941,3 +1941,13 @@ criterion is one test of at most 200 characters; `brief_lead` takes a brief
 over; leading writes a watch on the proposals, so a person's decision wakes
 the lead. `workflow_change` folds add, edit, keep and budget into ops
 rehearsed on a copy and applied all or none.
+
+## 2026-12-06: the lead drafts, it does not propose
+
+Proposals (per-item cards a person accepted or declined in the brief view)
+are gone. An agent's changes to what is agreed go into its own Patchwork draft
+of the brief, written to the drafts package's convention, which the person
+opens, edits, merges or deletes in the Drafts sidebar. Findings and questions
+still go straight in. The person edits the brief directly; the lead is woken by
+a person's log entries, its draft's `mergedAt`, and its draft leaving the main
+draft's list. `accept`/`decline` left the interface.

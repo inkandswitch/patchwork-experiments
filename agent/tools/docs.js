@@ -399,7 +399,7 @@ function insteadOfKernel(doc) {
     return "This is a workflow plan: change it with its interface — workflow_change (ops add, edit, keep, budget) for more steps or a step that has not started, workflow_reopen to send a finished step back, workflow_stop to stop one. From inside a step, workflow_request asks the orchestrator."
   }
   if (type === "agent-brief") {
-    return "This is a brief: change it with brief_change. An agent's findings and questions go in at once; its changes to goals, constraints and decisions are proposals a person accepts."
+    return "This is a brief: change it with brief_change. An agent's findings and questions go in at once; its changes to goals, constraints and decisions go into its draft of the brief, which a person merges."
   }
   if (type === "agent-session") {
     return "This is an agent session: session_title renames it; workflow_answer or workflow_reopen (with a note) tells a step something; note_write keeps something for later sessions."

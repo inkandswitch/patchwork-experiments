@@ -2,9 +2,9 @@
  * Does the brief view work in a real browser (BRIEF.md)?
  *
  * Mounts ui/brief-view.js in headless Chrome on a real brief with goals in
- * every state, verdicts, a plan and an open proposal
- * (probes/brief-view-page.js), and does what a person does: accepts the
- * proposal, adds a constraint by typing into the view while it redraws, and
+ * every state, verdicts, a plan and the lead's draft of it
+ * (probes/brief-view-page.js), and does what a person does: merges the
+ * draft, adds a constraint by typing into the view while it redraws, and
  * asks for a check again. With `--shot <path>` it saves a screenshot.
  *
  * It stands in for what Patchwork provides, and nothing else: an importmap
@@ -214,11 +214,12 @@ try {
     ["the view mounted in a real browser, with its stylesheet", out.mounted === true && out.styled === true],
     ["each goal shows its state", JSON.stringify(out.states) === JSON.stringify({ "goal:size": "done", "goal:report": "failed", "goal:wiring": "running", "goal:spares": "waiting" })],
     ["verdicts are marked per criterion", JSON.stringify(out.marks) === JSON.stringify(["yes", "yes", "yes", "no"])],
-    ["accepting the proposal adds its question to the brief, and the card goes", out.accepted?.status === "accepted" && out.accepted.questions === 1 && out.accepted.cardGone === true],
+    ["the lead's draft is listed on the brief, and once merged its changes are in the brief and the list goes", JSON.stringify(out.leadDraft) === JSON.stringify(["changed goal spares: There is a spares list for a season away — judged by: Each consumable has a quantity and a part number; The list fits in one locker", "added decision fuse: A class T fuse at the bank"]) && out.merged?.criteria === 2 && JSON.stringify(out.merged.decisions) === JSON.stringify(["volts", "fuse"]) && out.merged.gone === true],
     ["a decision typed in while the view redraws is kept and saved, the frame unmoved", out.constraint?.kept === true && out.constraint.saved === "Cells must be LFP" && out.constraint.frame === 2],
     ["Check again adds a fresh check to the plan", out.check?.steps?.at(-1) === "check-report-2"],
     ["closing the view removes it", out.disposed === true],
-    ["the Interface panel offers a person's methods and a change through it lands", JSON.stringify(out.panel?.shown) === JSON.stringify(["read", "change", "accept", "decline", "check"]) && /^Changed: Add finding solar-later/.test(out.panel.result ?? "") && JSON.stringify(out.panel.findings) === JSON.stringify(["fridge", "solar-later"])],
+    ["the Interface panel offers a person's methods and a change through it lands", JSON.stringify(out.panel?.shown) === JSON.stringify(["read", "change", "check"]) && /^Changed: Add finding solar-later/.test(out.panel.result ?? "") && JSON.stringify(out.panel.findings) === JSON.stringify(["fridge", "solar-later"])],
+    ["in a draft, what it adds and changes is marked and what it removes listed, and Check again is gone", JSON.stringify(out.inDraft?.marks) === JSON.stringify(["- removed", "goal:charging added", "item:lfp changed"]) && out.inDraft.check === false],
     ["nothing threw", !out.error && (out.errors ?? []).length === 0],
   ]
   console.log("\n=== verdict ===")

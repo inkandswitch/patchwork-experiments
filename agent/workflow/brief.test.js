@@ -1,5 +1,6 @@
 /**
- * The brief as plain data (BRIEF.md): edits and what they count, proposals,
+ * The brief as plain data (BRIEF.md): edits and what they count, a draft
+ * against the brief,
  * when a check is needed — over every small case — goal states, what a
  * pursuer and a checker are handed, and decide() working a brief's plan to a
  * fixed point.
@@ -10,8 +11,8 @@ import {
   initBrief,
   applyEdits,
   editErrors,
-  propose,
-  decideProposal,
+  diffBriefs,
+  describeDiff,
   checkNeeded,
   checkStep,
   goalStates,
@@ -108,42 +109,62 @@ describe("edits", () => {
   })
 })
 
-describe("proposals", () => {
-  it("a proposal changes nothing until a person accepts it; then its edits apply and are logged as the lead's", () => {
-    const b = briefWith()
-    expect(propose(b, { id: "p1", edits: [GOAL], why: "we agreed", by: "automerge:lead", turnId: "t1", now: 2 })).toEqual([])
-    expect(b.goals).toEqual([])
-    expect(b.proposals[0]).toMatchObject({ id: "p1", status: "open", turnId: "t1" })
-    expect(decideProposal(b, "p1", { accept: true, now: 3 })).toEqual([])
-    expect(b.goals.map((g) => g.id)).toEqual(["g"])
-    expect(b.proposals[0]).toMatchObject({ status: "accepted", decidedAt: 3 })
-    expect(b.log.at(-1)).toMatchObject({ by: "automerge:lead", proposal: "p1" })
+describe("a draft against the brief", () => {
+  const base = () =>
+    briefWith([
+      GOAL,
+      { op: "add", kind: "constraint", id: "c", text: "No power" },
+      { op: "add", kind: "non-goal", id: "n", text: "No pool" },
+      { op: "add", kind: "decision", id: "d", text: "Pavers" },
+      { op: "add", kind: "question", id: "q", text: "Which corner?" },
+      { op: "add", kind: "finding", id: "f", text: "Rain 600 mm", source: "https://example.com" },
+    ])
+  // Every edit, and what a draft that made it shows against the brief.
+  const EDITS = [
+    [{ op: "problem", text: "A patio" }, { marks: [["problem", "changed"]], removed: [] }],
+    [{ op: "add-goal", id: "g2", statement: "Seats", criteria: ["Six seats"] }, { marks: [["goal:g2", "added"]], removed: [] }],
+    [{ op: "revise-goal", id: "g", criteria: ["Within 5%"] }, { marks: [["goal:g", "changed"]], removed: [] }],
+    [{ op: "drop-goal", id: "g" }, { marks: [["goal:g", "changed"]], removed: [] }],
+    ...["constraint", "non-goal", "decision", "question", "finding"].map((kind) => [{ op: "add", kind, id: "x", text: "New" }, { marks: [["item:x", "added"]], removed: [] }]),
+    ...["c", "n", "d", "q", "f"].map((id) => [{ op: "revise", id, text: "Other" }, { marks: [[`item:${id}`, "changed"]], removed: [] }]),
+    [{ op: "answer", id: "q", text: "North-east" }, { marks: [["item:q", "changed"]], removed: [] }],
+    ...[["c", "constraint", "No power"], ["n", "non-goal", "No pool"], ["d", "decision", "Pavers"], ["q", "question", "Which corner?"], ["f", "finding", "Rain 600 mm"]].map(([id, kind, text]) => [{ op: "remove", id }, { marks: [], removed: [{ key: `item:${id}`, kind, text }] }]),
+  ]
+  const shown = (b, d) => {
+    const { marks, removed } = diffBriefs(b, d)
+    return { marks: [...marks], removed }
+  }
+
+  it("nothing changed shows nothing", () => {
+    expect(shown(base(), base())).toEqual({ marks: [], removed: [] })
+    expect(describeDiff(base(), base())).toEqual([])
   })
 
-  it("is decided once", () => {
-    const b = briefWith()
-    propose(b, { id: "p1", edits: [GOAL], why: "w" })
-    decideProposal(b, "p1", { accept: false })
-    expect(decideProposal(b, "p1", { accept: true })).toEqual(["That proposal was already declined."])
-    expect(b.goals).toEqual([])
+  it("each edit shows as exactly its mark, and in words", () => {
+    for (const [edit, expected] of EDITS) {
+      const draft = base()
+      expect(applyEdits(draft, [edit], { by: "automerge:lead", now: 2 })).toEqual([])
+      expect(shown(base(), draft), JSON.stringify(edit)).toEqual(expected)
+      expect(describeDiff(base(), draft)).toHaveLength(expected.marks.length + expected.removed.length)
+    }
   })
 
-  it("one that no longer applies stays open and says why", () => {
-    const b = briefWith()
-    propose(b, { id: "p1", edits: [GOAL], why: "w" })
-    applyEdits(b, [{ ...GOAL, statement: "a person's own" }])
-    expect(decideProposal(b, "p1", { accept: true })[0]).toContain("already used")
-    expect(b.proposals[0].status).toBe("open")
-    expect(b.goals[0].statement).toBe("a person's own")
-  })
-
-  it("one written again under its id adds nothing; one that cannot apply is refused", () => {
-    const b = briefWith()
-    propose(b, { id: "p1", edits: [GOAL], why: "w" })
-    propose(b, { id: "p1", edits: [GOAL], why: "w" })
-    expect(b.proposals).toHaveLength(1)
-    expect(propose(b, { id: "p2", edits: [{ op: "revise-goal", id: "nope", statement: "x" }], why: "w" })).toHaveLength(1)
-    expect(b.proposals).toHaveLength(1)
+  it("every pair: what each shows, the later edit deciding an item both touch", () => {
+    const key = (e) => (e.op === "problem" ? "problem" : `${["add-goal", "revise-goal", "drop-goal"].includes(e.op) ? "goal" : "item"}:${e.id}`)
+    for (const [a, ea] of EDITS) {
+      for (const [b, eb] of EDITS) {
+        const draft = base()
+        if (editErrors(draft, [a, b]).length) continue
+        applyEdits(draft, [a, b], { now: 2 })
+        const got = shown(base(), draft)
+        if (key(a) !== key(b)) {
+          expect(new Set(got.marks.map(([k]) => k)), JSON.stringify([a, b])).toEqual(new Set([...ea.marks, ...eb.marks].map(([k]) => k)))
+          const byKey = (list) => [...list].sort((x, y) => x.key.localeCompare(y.key))
+          expect(byKey(got.removed)).toEqual(byKey([...ea.removed, ...eb.removed]))
+        } else if (b.op === "remove") expect(got.marks.some(([k]) => k === key(a))).toBe(false)
+        else expect(got.marks.find(([k]) => k === key(a))?.[1] ?? null).toBe(a.op === "add" || a.op === "add-goal" ? "added" : "changed")
+      }
+    }
   })
 })
 

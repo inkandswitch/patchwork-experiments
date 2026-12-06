@@ -9,7 +9,7 @@ import { Repo, initSubduction } from "@automerge/automerge-repo"
 import { InterfacePanel, fieldFor, valueOf } from "./interface-panel.js"
 import { open, create, interfacesOf } from "../interfaces/open.js"
 import { meta, methods } from "../workflow/brief-interface.js"
-import { initBrief, propose } from "../workflow/brief.js"
+import { initBrief } from "../workflow/brief.js"
 
 await initSubduction()
 
@@ -44,40 +44,38 @@ describe("the Interface panel", () => {
     expect(element.querySelector("h2").textContent).toBe("Brief")
     expect(element.textContent).toContain(meta.description)
     const shown = [...element.querySelectorAll("[data-method]")].map((c) => c.dataset.method)
-    expect(shown).toEqual(["read", "change", "accept", "decline", "check"])
+    expect(shown).toEqual(["read", "change", "check"])
   })
 
-  it("a person's change applies at once; an accept decides a proposal", async () => {
-    const { brief, element } = setup((d) => propose(d, { id: "p1", edits: [{ op: "add", kind: "constraint", id: "lfp", text: "LFP only" }], why: "w", by: "automerge:lead" }))
+  it("a person's change applies at once, to the brief", async () => {
+    const { brief, element } = setup()
     await tick()
     const change = card(element, "change")
     change.querySelector('[name="edits"]').value = JSON.stringify([{ op: "problem", text: "A patio for all weathers" }])
     change.querySelector("form").requestSubmit()
     await tick()
     expect(brief.doc().problem).toBe("A patio for all weathers")
-    expect(brief.doc().proposals).toHaveLength(1)
+    expect(brief.doc()["@patchwork"].mainDraftUrl).toBe(undefined)
     expect(change.querySelector(".agent-iface-result").textContent).toContain("Changed: Problem: A patio for all weathers.")
-
-    const accept = card(element, "accept")
-    accept.querySelector('[name="proposal"]').value = "p1"
-    accept.querySelector("form").requestSubmit()
-    await tick()
-    expect(brief.doc().proposals[0].status).toBe("accepted")
-    expect(brief.doc().constraints.map((c) => c.id)).toEqual(["lfp"])
   })
 
   it("says why a call failed, and what a field needs", async () => {
     const { element } = setup()
     await tick()
-    const accept = card(element, "accept")
-    accept.querySelector("form").requestSubmit()
+    const change = card(element, "change")
+    const result = () => change.querySelector(".agent-iface-result")
+    change.querySelector("form").requestSubmit()
     await tick()
-    expect(accept.querySelector(".agent-iface-result").textContent).toBe("Give proposal.")
-    accept.querySelector('[name="proposal"]').value = "p9"
-    accept.querySelector("form").requestSubmit()
+    expect(result().textContent).toBe("Give edits.")
+    change.querySelector('[name="edits"]').value = "[{nope"
+    change.querySelector("form").requestSubmit()
     await tick()
-    expect(accept.querySelector(".agent-iface-result").textContent).toBe("No proposal 'p9' in this brief.")
-    expect(accept.querySelector(".agent-iface-result").classList.contains("error")).toBe(true)
+    expect(result().textContent).toBe("edits is not JSON.")
+    change.querySelector('[name="edits"]').value = JSON.stringify([{ op: "drop-goal", id: "g9" }])
+    change.querySelector("form").requestSubmit()
+    await tick()
+    expect(result().textContent).toMatch(/^That cannot be changed:/)
+    expect(result().classList.contains("error")).toBe(true)
   })
 
   it("a document with no interface says so", async () => {
@@ -118,7 +116,7 @@ describe("a document as an object", () => {
     const made = await create("agent-brief", { title: "Patio" }, { repo, registry })
     expect(made.doc.kind).toBe("agent-brief")
     const brief = await open(made.doc.url, { repo, registry })
-    expect(Object.keys(brief).filter((k) => typeof brief[k] === "function")).toEqual(["read", "change", "accept", "decline", "check"])
+    expect(Object.keys(brief).filter((k) => typeof brief[k] === "function")).toEqual(["read", "change", "check"])
     await brief.change({ edits: [{ op: "add", kind: "finding", id: "rain", text: "Victoria gets about 600 mm of rain a year", source: "https://example.com/climate" }] })
     expect(await brief.read()).toContain("rain: Victoria gets about 600 mm of rain a year (https://example.com/climate)")
 

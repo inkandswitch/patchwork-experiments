@@ -29,7 +29,7 @@ export async function goalErrors(repo, briefUrl, steps) {
   const brief = await repo.find(briefUrl).then((h) => h.doc(), () => null)
   if (!brief) return ["The brief this workflow pursues cannot be opened here."]
   const active = new Set(activeGoals(brief).map((g) => g.id))
-  return named.filter((s) => !active.has(s.goal)).map((s) => `'${s.id}': no goal '${s.goal}' in the brief${(brief.goals ?? []).some((g) => g.id === s.goal) ? " (it was dropped)" : ""}. Goals: ${[...active].join(", ") || "none yet — propose some with brief_change and wait for the person to accept"}.`)
+  return named.filter((s) => !active.has(s.goal)).map((s) => `'${s.id}': no goal '${s.goal}' in the brief${(brief.goals ?? []).some((g) => g.id === s.goal) ? " (it was dropped)" : ""}. Goals: ${[...active].join(", ") || "none yet — draft some with brief_change and wait for the person to merge them"}.`)
 }
 
 /** What these tools work through, or why they cannot work here. */

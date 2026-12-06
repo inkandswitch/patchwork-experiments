@@ -9,12 +9,13 @@
  * person's calls come with a repo of their own.
  *
  * Who calls decides what a change does: a person's edits apply; an agent's
- * findings and questions apply and everything else waits as proposals, one
- * per item, for a person to accept (brief.js agentEdits). Only a person
- * accepts or declines.
+ * findings and questions apply, and everything else goes into its draft of
+ * the brief (brief.js agentEdits, brief-draft.js), a Patchwork draft the
+ * person edits, merges or deletes as any other.
  */
 
-import { initBrief, describeBrief, propose, applyEdits, decideProposal, changeBrief, writableBrief, agentEdits, describeEdit, BRIEF_TYPE } from "./brief.js"
+import { initBrief, describeBrief, applyEdits, changeBrief, writableBrief, agentEdits, describeEdit, BRIEF_TYPE } from "./brief.js"
+import { leadDraftOf, openLeadDraft, catchUpDraft, draftText } from "./brief-draft.js"
 import { meta } from "./brief-meta.js"
 
 export { meta }
@@ -27,14 +28,6 @@ import { interfaceTools } from "../interfaces/tools.js"
 const repoOf = (ctx) => ctx.briefs?.repo ?? ctx.repo
 const isAgent = (ctx) => ctx.actor?.kind === "agent"
 
-/** The id the next proposal in `brief` takes. */
-function nextProposalId(brief) {
-  const taken = new Set((brief.proposals ?? []).map((p) => p.id))
-  let n = taken.size + 1
-  while (taken.has(`p${n}`)) n++
-  return `p${n}`
-}
-
 export const methods = {
   async create(args, ctx) {
     const title = String(args.title ?? "").trim() || null
@@ -45,7 +38,7 @@ export const methods = {
     if (agent) ctx.briefs?.lead(handle.url, { heads: handle.heads() })
     return {
       text: agent
-        ? `Started the brief "${title}" (${handle.url}); it is beside this conversation, which leads it. It is empty: give it the problem, goals with their criteria, and what is decided or constrained with brief_change (proposed, one per item), and record what you find out as findings. Workflows are on.`
+        ? `Started the brief "${title}" (${handle.url}); it is beside this conversation, which leads it. It is empty: give it the problem, goals with their criteria, and what is decided or constrained with brief_change (they go into your draft of it, for the person to merge), and record what you find out as findings. Workflows are on.`
         : `Started the brief "${title}" (${handle.url}).`,
       doc: { url: handle.url, name: title, kind: BRIEF_TYPE },
       facts: { brief: handle.url },
@@ -61,12 +54,13 @@ export const methods = {
       if (d.sessionUrl !== ctx.actor.session) d.sessionUrl = ctx.actor.session
     })
     ctx.briefs.lead(handle.url, { heads: handle.heads() })
-    const was = before && before !== ctx.actor.session ? ` It was led by ${before}; its proposals stay as they are.` : ""
-    return { text: `${describeBrief(handle.doc(), handle.url, await plansOf(repoOf(ctx), handle.doc()))}\n\nThis conversation leads it now.${was}`, facts: { brief: handle.url } }
+    const was = before && before !== ctx.actor.session ? ` It was led by ${before}; its draft, if it has one, stays the person's to merge or delete.` : ""
+    return { text: `${describeBrief(handle.doc(), handle.url, await plansOf(repoOf(ctx), handle.doc()))}${await draftText(repoOf(ctx), handle, ctx.actor.session)}\n\nThis conversation leads it now.${was}`, facts: { brief: handle.url } }
   },
 
   async read(handle, _args, ctx) {
-    return describeBrief(handle.doc(), handle.url, await plansOf(repoOf(ctx), handle.doc()))
+    const mine = isAgent(ctx) ? await draftText(repoOf(ctx), handle, ctx.actor.session) : ""
+    return `${describeBrief(handle.doc(), handle.url, await plansOf(repoOf(ctx), handle.doc()))}${mine}`
   },
 
   async change(handle, args, ctx) {
@@ -80,39 +74,39 @@ export const methods = {
       if (errors.length) throw new Error(`That cannot be changed:\n- ${errors.join("\n- ")}`)
       return `Changed: ${edits.map(describeEdit).join("; ")}.`
     }
-    const { errors, direct, proposals } = agentEdits(handle.doc(), edits)
+    const repo = repoOf(ctx)
+    const session = ctx.actor.session ?? "lead"
+    // Judged against the brief as the lead's draft has it: everything agreed, and what the draft adds.
+    const existing = await leadDraftOf(repo, handle, ctx.actor.session)
+    if (existing) catchUpDraft(existing, handle)
+    const { errors, direct, drafted } = agentEdits((existing?.clone ?? handle).doc(), edits)
     if (errors.length) throw new Error(`That cannot be written:\n- ${errors.join("\n- ")}`)
-    const turns = sessionDoc(ctx)?.turns ?? []
-    const turnId = [...turns].reverse().find((t) => t.role === "user" && (t.blocks ?? []).some((b) => b.type === "text"))?.id ?? null
-    const proposed = []
-    let failed = []
-    changeBrief(handle, (d) => {
-      if (direct.length) failed = applyEdits(d, direct, { by: ctx.actor.session ?? "lead" })
-      if (failed.length) return
-      for (const group of proposals) {
-        const id = nextProposalId(d)
-        const errs = propose(d, { id, edits: group, why: args.why, by: ctx.actor.session ?? null, turnId })
-        if (errs.length) {
-          failed = errs
-          return
-        }
-        proposed.push({ id, group })
-      }
-    })
-    if (failed.length) throw new Error(`That cannot be written:\n- ${failed.join("\n- ")}`)
     const lines = []
-    if (direct.length) lines.push(`Written: ${direct.map(describeEdit).join("; ")}.`)
-    for (const { id, group } of proposed) lines.push(`Proposed ${id}: ${group.map(describeEdit).join("; ")}.`)
-    if (proposed.length) lines.push(`${proposed.length === 1 ? "It waits" : "They wait"} on the person beside this conversation; you are woken when they decide.`)
-    return { text: lines.join("\n"), facts: { brief: handle.url, proposals: proposed.map((p) => p.id) } }
-  },
-
-  async accept(handle, args, ctx) {
-    return decide(handle, args, ctx, true)
-  },
-
-  async decline(handle, args, ctx) {
-    return decide(handle, args, ctx, false)
+    if (direct.length) {
+      let failed = []
+      changeBrief(handle, (d) => {
+        failed = applyEdits(d, direct, { by: session })
+      })
+      if (failed.length) throw new Error(`That cannot be written:\n- ${failed.join("\n- ")}`)
+      lines.push(`Written: ${direct.map(describeEdit).join("; ")}.`)
+    }
+    if (!drafted.length) return { text: lines.join("\n"), facts: { brief: handle.url } }
+    const found = existing ?? (await openLeadDraft(repo, handle, ctx.actor.session))
+    if (existing) catchUpDraft(existing, handle)
+    else ctx.briefs?.watchDraft?.({ draft: found.draft, main: found.main })
+    let failed = []
+    changeBrief(found.clone, (d) => {
+      failed = applyEdits(d, drafted, { by: session })
+    })
+    if (failed.length) throw new Error(`${direct.length ? "The findings and questions were written, but the rest cannot go into your draft" : "That cannot go into your draft"}:\n- ${failed.join("\n- ")}`)
+    const name = found.draft.doc().name
+    lines.push(`Into your draft "${name}" (${found.draft.url}): ${drafted.map(describeEdit).join("; ")}.`)
+    lines.push(
+      existing
+        ? "The person merges it, edits it or deletes it in the brief's Drafts; you are woken when they merge or delete it."
+        : "It is a new draft of the brief: the person sees it among the brief's Drafts, and merges it, edits it or deletes it. You are woken when they merge or delete it, or change the brief themselves. Until then keep working on what is agreed — research, findings, questions — but send out no work that rests on the draft."
+    )
+    return { text: lines.join("\n"), facts: { brief: handle.url, draft: found.draft.url } }
   },
 
   async check(handle, args, ctx) {
@@ -120,16 +114,6 @@ export const methods = {
     if (ctx.workflows) (await drive(planUrl, ctx))?.kick()
     return `Asked for a check of ${args.goal}: step ${stepId} of ${planUrl}. Its verdicts land in the brief when it finishes.`
   },
-}
-
-function decide(handle, args, ctx, accept) {
-  if (isAgent(ctx)) throw new Error("Only a person accepts or declines a proposal.")
-  let errors = []
-  changeBrief(handle, (d) => {
-    errors = decideProposal(d, args.proposal, { accept, note: args.note ?? null })
-  })
-  if (errors.length) throw new Error(errors.join("\n"))
-  return `${accept ? "Accepted" : "Declined"} ${args.proposal}.`
 }
 
 /** What only this package's interface says in code (interfaces/tools.js `builtin`). */
