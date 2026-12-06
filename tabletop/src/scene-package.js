@@ -96,9 +96,9 @@ export const sceneImportUrl = () => importUrlOf("scene");
  * loaded from somewhere nobody else can reach (a dev server).
  */
 export const PUBLISHED = Object.freeze({
-  scene: "automerge:2zt6LbnDAzvNj9WDNDA4ew21R85F",
+  scene: "automerge:2JbFnWLCoC7yP2c9qf7W2Tq3W6Zo",
   seats: "automerge:2rZNSyrVf5YKPTGLAHuqso4BxoXJ",
-  tabletop: "automerge:3uPxcveQxJkJ6D2GKPnrS7uTh2h2",
+  tabletop: "automerge:49fCNsSGEnmCnzMAgBoc7HoNZJap",
 });
 
 /**
