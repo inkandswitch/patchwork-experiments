@@ -21,6 +21,12 @@ export const SCOPED_ONLY_IDS = ids((tool) => tool.scoped === "only").filter((id)
 /** The tools that orchestrate. */
 export const WORKFLOW_TOOL_IDS = ids((tool) => tool.needs?.includes("workflows"))
 
+/** The tools only a session leading a brief has. */
+export const LEAD_TOOL_IDS = ids((tool) => tool.needs?.includes("lead"))
+
+/** The tools only a check of a goal has. */
+export const CHECK_TOOL_IDS = ids((tool) => tool.needs?.includes("check"))
+
 /** The tools only a step has. */
 export const STEP_TOOL_IDS = ids((tool) => tool.needs?.includes("step"))
 

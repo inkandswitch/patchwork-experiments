@@ -1879,3 +1879,34 @@ skips. A read or self call still asks when its tool says to (`alwaysAsk`); the
 burst asked for those already. The repo's refusal to read a session's task
 (kernel/kernel-repo.js) is unchanged, as is everything else that asks.
 
+
+## 2026-12-05: briefs, what a job is for apart from the conversation
+
+A session's transcript held three things at once — working out what is
+wanted, passing on what is known, and steering — and the workflow plan held
+how the work would be done. Nothing held the goals the work could be
+measured against, and long sessions drifted: the last thing said won, and
+work fixed on targets nobody had agreed. Prior art pointed the same way
+(Grosz and Sidner's intentional structure, COLLAGEN's plan tree beside the
+dialogue, Magentic-One's task ledger, and the 39% drop when requirements
+arrive turn by turn, Laban et al.), and at two failures to avoid: people do
+not structure a discussion as they have it, and a spec written up front goes
+stale.
+
+So a brief (BRIEF.md) is a document of its own. The person's calls: the
+lead proposes and a person accepts, whole; it is a datatype of the agent's;
+a goal is judged by a fresh session that sees only the brief and what was
+made, never by the session that pursued it; and the first version has all
+of it, checks included. A brief is one of the documents only the runtime
+writes, so no tool's edit moves the goalposts. A session leading one is
+offered only tools that read, the brief's, the workflow's and the web: the
+discussion cannot do the work. Checks are added by decide() when a goal's
+pursuit is done and that exact thing has not been judged, so each is added at
+most once and only when a step finishes or the brief changes.
+
+Building it found that a burst kept the toolset it began with when the
+session's capabilities changed under it — brief_start, or the Workflows
+switch turned on mid-run. A turn's top now compares the session's
+capabilities with those its tools were built for and prepares them again
+(kernel/burst.js `RETOOL`), and a lead's requests and calls follow the
+session as it stands (`withinLead`).

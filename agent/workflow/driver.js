@@ -44,8 +44,9 @@ import { needsWork } from "../kernel/runner.js"
 import { workKey } from "../kernel/burst.js"
 import { AutomergeRepo } from "../host/modules.js"
 import { clientHere } from "../host/import.js"
-import { PLAN, isCurrent, writable, changePlan, PlanVersionError, STEP, stepPrompt, reopenPrompt, states, STATE, REQUEST_TOOL_ID, budgetOf, notStarted, startBudget, staleInputs, openRequests, reopenSteps, beginStep, finishStep, failStep, cancelStep, settlePlan, stopPlan, pausePlan, told, tell, finishedKey, endKey, pauseKey, budgetKey, stoppedKey, staleKey, questionKey, requestKey, attempt } from "./plan.js"
+import { PLAN, isCurrent, writable, changePlan, PlanVersionError, STEP, stepPrompt, reopenPrompt, states, STATE, REQUEST_TOOL_ID, budgetOf, notStarted, startBudget, staleInputs, openRequests, reopenSteps, beginStep, finishStep, failStep, cancelStep, settlePlan, stopPlan, pausePlan, told, tell, finishedKey, endKey, pauseKey, budgetKey, stoppedKey, staleKey, questionKey, requestKey, attempt, isCheckStep } from "./plan.js"
 import { decide } from "./decide.js"
+import { checkNeeded, checkStep, dropDuplicates, goalOf, recordEvaluation, pursuitOf, isCurrentBrief, BriefVersionError, changeBrief, VERDICT_TOOL_ID } from "./brief.js"
 import { scopeOf, webScope, sameScope, initLedger } from "../kernel/scope.js"
 import { KERNEL_TYPES } from "../kernel/kernel-repo.js"
 import { documentIdOf } from "../documents/doc-urls.js"
@@ -329,10 +330,17 @@ export class WorkflowDriver {
         if (seen.outcome.waiting) seen.waiting = waitingIn(doc)
         if (step.access === "web" && doc) seen.scopeOk = confinedAs(doc, webScope(this.handle.url, step.id))
       }
+      if (isCheckStep(step)) {
+        seen.verdict = verdictCall(doc)?.input ?? null
+        seen.check = doc?.workflow?.check ? JSON.parse(JSON.stringify(doc.workflow.check)) : null
+      }
       sessions[step.sessionUrl] = seen
     }
     const orchestrator = plan.sessionUrl ? await this.repo.find(plan.sessionUrl).then((h) => h.doc(), () => null) : null
-    return { sessions, orchestratorCost: orchestrator?.usage?.cost, reasons: Object.fromEntries(this.reasons) }
+    // The brief it pursues, watched: a goal revised while the plan runs may
+    // need a check of its own (brief.js checkNeeded).
+    const brief = await this.brief(plan)
+    return { sessions, orchestratorCost: orchestrator?.usage?.cost, reasons: Object.fromEntries(this.reasons), planUrl: this.handle.url, brief: brief?.doc() ?? null }
   }
 
   /**
@@ -380,6 +388,15 @@ export class WorkflowDriver {
     for (const action of actions) {
       if (this.stopped) return
       switch (action.type) {
+        case "dedupe":
+          this.write((d) => dropDuplicates(d))
+          break
+        case "evaluation":
+          await this.recordEvaluation(action.key, action.evaluation)
+          break
+        case "check":
+          await this.addCheck(action.step.goal)
+          break
         case "cancel":
           await this.stopSteps(action.stepIds, action.reason)
           break
@@ -576,6 +593,41 @@ export class WorkflowDriver {
     return true
   }
 
+  /** The brief the plan pursues, watched, when it names one this code may read. */
+  async brief(plan = this.handle.doc()) {
+    if (!plan?.briefUrl) return null
+    const handle = await this.session(plan.briefUrl)
+    return handle && isCurrentBrief(handle.doc()) ? handle : null
+  }
+
+  /**
+   * Add a check of `goalId`, recomputed inside the change from the plan as it
+   * then is (brief.js checkNeeded), so a page whose copy has moved on adds
+   * nothing it no longer needs.
+   */
+  async addCheck(goalId) {
+    const brief = (await this.brief())?.doc()
+    if (!brief) return
+    const goal = goalOf(brief, goalId)
+    if (!goal) return
+    this.write((d) => {
+      if (d.status !== PLAN.running) return
+      const need = checkNeeded(brief, d, goalId)
+      if (need) d.steps.push(checkStep(d, goal, need))
+    })
+  }
+
+  /** Record a finished check's verdicts in the brief, set only if unset. */
+  async recordEvaluation(key, evaluation) {
+    const handle = await this.brief()
+    if (!handle) return
+    try {
+      changeBrief(handle, (d) => recordEvaluation(d, key, evaluation))
+    } catch (err) {
+      if (!(err instanceof BriefVersionError)) throw err
+    }
+  }
+
   /** A document the driver reads — a step's session, the plan's ledger — watched so a change to it wakes the driver. */
   async session(url) {
     try {
@@ -629,6 +681,10 @@ export class WorkflowDriver {
     // driver open first; without one its session would refuse to run.
     if (web && !plan.ledgerUrl) return
     const orchestrator = plan.sessionUrl ? (await this.session(plan.sessionUrl))?.doc() : null
+    // A step pursuing a goal is handed the brief's slice for it; a check is
+    // written from the brief and what the pursuit made (brief.js checkPrompt).
+    const brief = step.goal ? (await this.brief(plan))?.doc() ?? null : null
+    const check = isCheckStep(step) ? await this.checkContext(plan, step, brief) : null
     // Looked at again after the waits: another tick or page may have begun it.
     const fresh = this.handle.doc()?.steps?.find((s) => s.id === stepId)
     if (fresh?.status !== STEP.pending || fresh.sessionUrl) return
@@ -668,18 +724,51 @@ export class WorkflowDriver {
         // workflow of its own: a step is not offered the tools for it
         // (session/capabilities.js).
         if (step.where === "worker") d.tools = { where: "worker" }
+        // A check is told what it judges, which offers it goal_verdict
+        // (session/capabilities.js) and keys what it finds.
+        if (check) d.workflow.check = check.asked
         // What the person already allowed the orchestrator carries into its
         // steps; asking again for each one would put the same question in front
         // of them once per step.
         d.grants = { ...(orchestrator?.grants ?? {}) }
       }
-      d.turns.push(makeTurn("user", [textBlock(stepPrompt(plan, step))]))
+      d.turns.push(makeTurn("user", [textBlock(stepPrompt(plan, step, { brief, produced: check?.produced ?? [] }))]))
     })
 
-    this.write((d) => beginStep(d, step.id, { session: { url: child.url, model: plan.tiers?.[step.tier] ?? null }, now: this.now() }))
+    this.write((d) => {
+      if (!beginStep(d, step.id, { session: { url: child.url, model: plan.tiers?.[step.tier] ?? null }, now: this.now() })) return
+      // What the check began on, beside the pursuit's versions beginStep
+      // records: the goal's version and the frame its prompt was written under.
+      if (check) d.steps.find((x) => x.id === step.id).check = { goalVersion: check.asked.goalVersion, frame: check.asked.frame }
+    })
     // Started only if the plan now names this session for the step — not
     // merely because the write was allowed.
     if (this.handle.doc().steps.find((x) => x.id === step.id)?.sessionUrl === child.url) await this.run(child.url)
+  }
+
+  /**
+   * What a check is asked and handed: the goal's criteria, version and frame
+   * as the brief now stands, and for each step pursuing it, the documents it
+   * named or made and its result.
+   */
+  async checkContext(plan, step, brief) {
+    const goal = goalOf(brief, step.goal)
+    const asked = { goal: step.goal, criteria: (goal?.criteria ?? []).map((c) => ({ id: c.id, text: c.text })), goalVersion: goal?.version ?? null, frame: brief?.frame ?? 0 }
+    const produced = []
+    for (const p of pursuitOf(plan, step.goal)) {
+      const doc = p.sessionUrl ? (await this.session(p.sessionUrl))?.doc() : null
+      const documents = []
+      const seenUrls = new Set()
+      const add = (url, name) => {
+        if (!url || seenUrls.has(url)) return
+        seenUrls.add(url)
+        documents.push({ url: String(url), name: name ? String(name) : null })
+      }
+      if (p.subject) add(p.subject, null)
+      for (const m of doc?.made ?? []) add(m?.url, m?.name ?? m?.title ?? null)
+      produced.push({ stepId: p.id, title: p.title, documents, result: p.result ?? null })
+    }
+    return { asked, produced }
   }
 
   /**
@@ -901,10 +990,21 @@ export function requestCalls(doc) {
   return calls
 }
 
-/** Done steps whose inputs have changed since they were built on them. */
+/** Done steps whose inputs have changed since they were built on them. A check is not among them: a fresh one replaces it (brief.js). */
 export function staleSteps(plan) {
   const derived = states(plan)
-  return (plan.steps ?? []).filter((s) => derived.get(s.id) === STATE.stale)
+  return (plan.steps ?? []).filter((s) => derived.get(s.id) === STATE.stale && !isCheckStep(s))
+}
+
+/** A check session's last goal_verdict call that went through, or null. */
+export function verdictCall(doc) {
+  let last = null
+  for (const turn of doc?.turns ?? []) {
+    for (const block of turn.blocks ?? []) {
+      if (block.type === "call" && block.tool === VERDICT_TOOL_ID && block.status === CALL.done) last = block
+    }
+  }
+  return last
 }
 
 /** The news the orchestrator wakes to. `ledger` is the plan's ledger document, when it has one. */

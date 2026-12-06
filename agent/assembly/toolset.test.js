@@ -24,7 +24,7 @@ import { loadPluginTools } from "./plugins.js"
 import { BUILTIN_TOOLS } from "./builtin.js"
 import { scopedHttpRequest } from "../tools/http.js"
 import { UNDECLARED_MID_RUN, webScope } from "../kernel/scope.js"
-import { WORKFLOW_TOOL_IDS, STEP_TOOL_IDS, SCOPED_TOOL_IDS, FULL_TOOLS, researchToolset } from "../fixtures/tool-ids.js"
+import { WORKFLOW_TOOL_IDS, STEP_TOOL_IDS, LEAD_TOOL_IDS, CHECK_TOOL_IDS, SCOPED_TOOL_IDS, FULL_TOOLS, researchToolset } from "../fixtures/tool-ids.js"
 import { withLedger } from "../fixtures/ledger.js"
 
 await initSubduction()
@@ -55,8 +55,8 @@ const registry = (colliding) => {
 function expectedFull(enabled, disabled) {
   const pool = [...BUILTIN_IDS, "extra_tool"]
   const listed = Array.isArray(enabled) ? pool.filter((id) => enabled.includes(id)) : pool
-  // Not a step here, so not the step's tool either.
-  return listed.filter((id) => !disabled.includes(id) && id !== RESEARCH_ONLY && !WORKFLOW_TOOL_IDS.includes(id) && !STEP_TOOL_IDS.includes(id))
+  // Not a step here, so not the step's tool either; nor a check's, nor a brief's lead's.
+  return listed.filter((id) => !disabled.includes(id) && id !== RESEARCH_ONLY && !WORKFLOW_TOOL_IDS.includes(id) && !STEP_TOOL_IDS.includes(id) && !LEAD_TOOL_IDS.includes(id) && !CHECK_TOOL_IDS.includes(id))
 }
 
 const repo = new Repo({ network: [] })
@@ -81,7 +81,12 @@ describe("the built-ins by kind, written out", () => {
   })
 
   it("only a session that may orchestrate is offered these", () => {
-    expect(sorted(WORKFLOW_TOOL_IDS)).toEqual(sorted(["workflow_start", "workflow_add_steps", "workflow_edit_steps", "workflow_status", "workflow_stop", "workflow_reopen", "workflow_keep", "workflow_decide", "workflow_answer", "workflow_budget"]))
+    expect(sorted(WORKFLOW_TOOL_IDS)).toEqual(sorted(["workflow_start", "workflow_add_steps", "workflow_edit_steps", "workflow_status", "workflow_stop", "workflow_reopen", "workflow_keep", "workflow_decide", "workflow_answer", "workflow_budget", "brief_check"]))
+  })
+
+  it("only a session leading a brief is offered this, and only a check this", () => {
+    expect(LEAD_TOOL_IDS).toEqual(["brief_propose"])
+    expect(CHECK_TOOL_IDS).toEqual(["goal_verdict"])
   })
 
   it("only a step is offered this", () => {
@@ -93,7 +98,8 @@ describe("the built-ins by kind, written out", () => {
     expect(needing("session.write")).toEqual(["session_title"])
     expect(needing("watches")).toEqual(["doc_watch"])
     const named = new Set(BUILTIN_TOOLS.flatMap((t) => t.needs ?? []))
-    expect(sorted(named)).toEqual(["session.write", "step", "watches", "workflows"])
+    expect(sorted(needing("briefs"))).toEqual(["brief_check", "brief_propose", "brief_read", "brief_start"])
+    expect(sorted(named)).toEqual(["briefs", "check", "lead", "session.write", "step", "watches", "workflows"])
   })
 })
 

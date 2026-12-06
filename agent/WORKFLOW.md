@@ -14,7 +14,7 @@ runs a plan. `workflow/tools.js` is what an orchestrator and a step do to one.
 | field | |
 |---|---|
 | `schemaVersion` | the shape it is in. Nothing writes a plan of another version: every writer — the driver, the workflow tools, the views — goes through one gate (`writable` in `workflow/plan.js`), which says why in words a person can act on |
-| `title`, `goal`, `subject` | what the job is, and the document it is about |
+| `title`, `goal`, `subject`, `briefUrl` | what the job is, the document it is about, and the brief it pursues ([BRIEF.md](BRIEF.md)), or null |
 | `sessionUrl` | the orchestrator's session |
 | `status`, `createdAt`, `finishedAt` | `running`, `done` or `stopped`; when it was made, and when it last settled or was stopped (null once it runs again) |
 | `steps` | the steps, below |
@@ -33,7 +33,7 @@ A step:
 
 | field | |
 |---|---|
-| `id`, `title`, `prompt`, `why`, `subject?` | what it is to do, why it is a step, and the document it is about when it names one |
+| `id`, `title`, `prompt`, `why`, `subject?`, `goal?`, `kind?`, `check?` | what it is to do, why it is a step, and the document it is about when it names one; `goal`, the brief's goal it pursues; `kind: "check"` for a check of one, which the driver adds and nobody edits, reopens or keeps, with `check: { goalVersion, frame }` once it begins ([BRIEF.md](BRIEF.md), *Checks*) |
 | `after` | the ids of the steps it waits for |
 | `where`, `moved?` | `"worker"`: a repo is all it needs, so its calls run in its bursts. `"host"`: it needs a page, which runs its page calls. `moved` says why the driver moved it to the page before it began |
 | `access` | `"web"` for a research step: the web and what research steps kept, and none of the person's documents |

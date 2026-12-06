@@ -459,7 +459,12 @@ describe("the legitimate writers", () => {
     expect(toolset.get("extra_tool")).toBeTruthy()
     for (const t of toolset.tools) {
       const given = privileged(t)
-      if (WORKFLOW_TOOL_IDS.includes(t.id)) {
+      if (t.needs?.includes("briefs")) {
+        // The real repo, and a way to lead a brief: never a writer of the session.
+        expect(Object.keys(given).sort(), t.id).toEqual(t.needs.includes("workflows") ? ["briefs", "workflows"] : ["briefs"])
+        expect(Object.keys(given.briefs).sort()).toEqual(["lead", "repo"])
+        expect(given.briefs.repo).toBe(runner.repo)
+      } else if (WORKFLOW_TOOL_IDS.includes(t.id)) {
         expect(Object.keys(given), t.id).toEqual(["workflows"])
         // A burst runs in a pool's worker, and is handed no way of starting
         // a step's session: the plan is driven from a page (workflow/tools.js drive).

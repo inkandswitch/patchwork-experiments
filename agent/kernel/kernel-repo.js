@@ -32,10 +32,16 @@ const { decodeHeads, encodeHeads } = AutomergeRepo
 /** What research steps have kept, and so what they may read (kernel/scope.js). */
 export const LEDGER_TYPE = "agent-ledger"
 
-/** The documents only the runtime writes: sessions, workflow plans and research ledgers. */
-export const KERNEL_TYPES = ["agent-session", "agent-workflow", LEDGER_TYPE]
+/**
+ * The documents only the runtime writes: sessions, workflow plans, research
+ * ledgers and briefs. A brief is changed by a person in its view, by a person
+ * accepting the lead's proposal, and by the driver recording a check's
+ * verdicts (BRIEF.md) — never by a tool's edit, which would let an agent move
+ * its own goalposts.
+ */
+export const KERNEL_TYPES = ["agent-session", "agent-workflow", LEDGER_TYPE, "agent-brief"]
 
-export const KERNEL_REFUSAL = "Sessions, workflow plans and research ledgers are written only by the agent runtime; no tool may change one."
+export const KERNEL_REFUSAL = "Sessions, workflow plans, research ledgers and briefs are written only by the agent runtime; no tool may change one. Propose a change to a brief with brief_propose."
 
 export const isKernel = (doc) => KERNEL_TYPES.includes(doc?.["@patchwork"]?.type)
 

@@ -56,6 +56,28 @@ export const plugins = [
     },
   },
   {
+    type: "patchwork:datatype",
+    id: "agent-brief",
+    name: "Agent Brief",
+    description: "What a job is for, kept apart from the conversation about it: the problem, goals and how each is judged, constraints, decisions and open questions. Goals are pursued by workflow steps and judged by fresh checks.",
+    icon: "Target",
+    async load() {
+      return (await import("./workflow/brief-datatype.js")).AgentBriefDatatype
+    },
+  },
+  {
+    // A brief: its goals and their state, proposals to decide, and the way to the discussion.
+    type: "patchwork:tool",
+    id: "agent-brief",
+    name: "Brief",
+    icon: "Target",
+    supportedDatatypes: ["agent-brief"],
+    async load() {
+      const { BriefView } = await import("./ui/brief-view.js")
+      return (handle, element) => BriefView(handle, element)
+    },
+  },
+  {
     // The sidebar panel: attaches to whatever document you are looking at.
     type: "patchwork:component",
     id: "agent-panel",

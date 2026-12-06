@@ -179,6 +179,10 @@ export function fullContext(base, store, { record = null } = {}) {
  *                  drive step sessions
  *   session.write  this conversation's own document, writable
  *   watches        only the `watches` map in it, writable
+ *   briefs         the real repo, for the tools that make a brief and add
+ *                  proposals to it (workflow/brief-tools.js), and `lead`,
+ *                  which makes this conversation lead a brief and nothing
+ *                  more: its `brief`, its subject, its Workflows switch
  *
  * Only to the run's built-ins, by identity: a plugin cannot take a
  * built-in's id, and a tool that is not one of them gets nothing whatever it
@@ -197,6 +201,18 @@ export function privileges(base, store, { builtins = [], plugins = async () => [
     },
     "session.write": { session: { url: store?.url ?? null, doc: () => store.doc(), change: (fn) => store.change(fn) } },
     watches: { watches: watchesWriter(store) },
+    briefs: {
+      briefs: {
+        repo: base.repo ?? null,
+        lead: (url) =>
+          store.change((d) => {
+            d.brief = { url }
+            d.subject = url
+            if (!d.config.workflows) d.config.workflows = { enabled: true }
+            else d.config.workflows.enabled = true
+          }),
+      },
+    },
   }
   return (tool) => {
     if (!own.has(tool)) return null

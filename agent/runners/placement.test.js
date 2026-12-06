@@ -53,7 +53,9 @@ const HOST_STEP = stepDoc(undefined)
 
 /** The rule, written out over the built-ins and the plugins present. */
 function expected(placement, present) {
-  const builtins = FULL_TOOLS.filter((t) => !WORKFLOW_TOOL_IDS.includes(t.id))
+  // A step has what a step has (session/capabilities.js): not the workflow's, the brief's, nor a check's.
+  const has = new Set(["step", "session.write", "watches"])
+  const builtins = FULL_TOOLS.filter((t) => !WORKFLOW_TOOL_IDS.includes(t.id) && (t.needs ?? []).every((n) => has.has(n)))
     .filter((t) => placement !== "worker" || t.where === "worker")
     .map((t) => t.id)
   const plugins = present.filter((id) => placement !== "worker" || declared(id) === "worker")

@@ -20,13 +20,14 @@ import recallTools from "../tools/recall.js"
 import noteTools from "../knowledge/notes.js"
 import guideTools from "../knowledge/guides.js"
 import workflowTools from "../workflow/tools.js"
+import briefTools from "../workflow/brief-tools.js"
 import skillTools from "../knowledge/skills.js"
 import buildTools from "../tools/build.js"
 import testingTools from "../tools/testing.js"
 import screenshotTools from "../tools/screenshot.js"
 import watchTools from "../tools/watch.js"
 
-export const BUILTIN_TOOLS = Object.freeze([...docTools, ...watchTools, ...folderTools, ...environmentTools, ...webTools, ...skillTools, ...buildTools, ...testingTools, ...screenshotTools, ...checkingTools, ...discoveryTools, ...httpTools, ...readSourceTools, ...fileSourceTools, ...findingTools, ...citingTools, ...askTools, ...namingTools, ...recallTools, ...noteTools, ...guideTools, ...workflowTools])
+export const BUILTIN_TOOLS = Object.freeze([...docTools, ...watchTools, ...folderTools, ...environmentTools, ...webTools, ...skillTools, ...buildTools, ...testingTools, ...screenshotTools, ...checkingTools, ...discoveryTools, ...httpTools, ...readSourceTools, ...fileSourceTools, ...findingTools, ...citingTools, ...askTools, ...namingTools, ...recallTools, ...noteTools, ...guideTools, ...workflowTools, ...briefTools])
 
 /** The ids a plugin may not take. */
 export const builtinIds = () => new Set(BUILTIN_TOOLS.map((t) => t.id))

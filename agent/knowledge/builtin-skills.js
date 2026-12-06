@@ -1282,4 +1282,64 @@ When the user refers to something by name — "the budget doc", "my recipes" —
 search before asking. When a search finds nothing, say what you searched rather
 than guessing.`,
   },
+  {
+    name: "leading-a-brief",
+    description:
+      "Keep a job's goals, criteria, constraints and decisions in a brief apart from the conversation, send goals out to steps, and let fresh checks judge them.",
+    body: `# Leading a brief
+
+A long conversation mixes working out what is wanted, passing on what is known,
+and steering. Goals drift in it: the last thing said wins, and work fixates on
+a target nobody agreed. A brief keeps what is settled apart from the talk, so
+the work is measured against it.
+
+## When
+
+Start one with \`brief_start\` when a job has several deliverables, will run
+across several sessions or steps, or its requirements are still being worked
+out. Not for a quick edit or a question.
+
+## The conversation is for the problem
+
+Once a conversation leads a brief it does no work on the job: you are offered
+only tools that read, the brief's, the workflow's and the web. Talk with the
+person; read what you need; propose; send work out.
+
+## Proposing
+
+\`brief_propose\` takes edits — problem, add-goal, revise-goal, drop-goal, add
+(constraint, non-goal, decision, question), revise, answer, remove — and a why.
+The person accepts or declines each proposal whole, beside the conversation.
+Propose when something is settled, one coherent change at a time. Until it is
+accepted it is not in the brief; do not send out work that rests on it.
+
+A goal is an outcome, not a task: "a skipper can size the battery bank from the
+register", not "write the sizing notebook". Its criteria say how someone who
+did none of the work will tell, from the documents alone, that it is met:
+a number within bounds, a view that opens and shows a thing, a test that passes.
+Vague criteria make checks that say \`unclear\`.
+
+## Pursuing
+
+Send goals out with \`workflow_start\` or \`workflow_add_steps\`; each step names
+the goal it serves in \`goal\`. A step is handed the problem, its goal, the
+criteria, the constraints and the decisions — not this conversation — plus
+its own prompt. Several steps may serve one goal.
+
+## Checking
+
+When every step serving a goal in a workflow is done, the workflow adds a check:
+a fresh session that sees only the brief and what was made, and answers with
+\`goal_verdict\`, one verdict per criterion. Its verdicts land in the brief and
+you are told. Neither you nor the steps decide a goal is met. When a verdict is
+out of date — the goal or a constraint changed, or the work was redone and no
+check followed — ask for one with \`brief_check\`. \`brief_read\` shows every
+goal's state.
+
+## Steering
+
+When the person changes direction, propose the change to the brief first, then
+change the work. When the work shows a goal or criterion is wrong, say so and
+propose a revision; do not quietly pursue something else.`,
+  },
 ]

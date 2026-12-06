@@ -13,6 +13,12 @@
  *   step           is a step of a plan, so has an orchestrator to ask
  *   session.write  may write its own session document
  *   watches        may keep watches in its session document
+ *   briefs         may make a brief and propose changes to it (BRIEF.md): a
+ *                  full-access session that is not a step
+ *   lead           leads a brief (`session.brief`): offered only tools that
+ *                  read, the brief's and the workflow's (kernel/toolset.js)
+ *   check          is a check of a goal (`session.workflow.check`): offered
+ *                  goal_verdict
  *
  * A research step (`scoped`) is offered only what follows from being a step:
  * nothing in it writes a session.
@@ -22,8 +28,11 @@ export function sessionCapabilities(doc, { scoped = false } = {}) {
   const step = !!doc?.workflow?.planUrl
   if (step) has.add("step")
   if (scoped) return has
+  if (step && doc?.workflow?.check) has.add("check")
   has.add("session.write")
   has.add("watches")
   if (doc?.config?.workflows?.enabled && !step) has.add("workflows")
+  if (!step) has.add("briefs")
+  if (!step && doc?.brief?.url) has.add("lead")
   return has
 }

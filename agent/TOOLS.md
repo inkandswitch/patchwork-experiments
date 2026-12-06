@@ -57,6 +57,7 @@ decides anything about a tool.
 | `step` | it is a step of a plan | nothing: it only decides the offer |
 | `session.write` | it is a full-access session | `ctx.session` with `change` |
 | `watches` | it is a full-access session | `ctx.watches`: the session's `watches` map, writable |
+| `briefs`; `lead`, `check` | full-access, not a step; it leads a brief (`session.brief`), its offer narrowed by `leadMay`; it is a check of a goal | `ctx.briefs`: the real repo and `lead(url)`, which makes this conversation lead that brief (BRIEF.md); nothing |
 
 Only a run's built-ins are handed what a need stands for. A plugin gains
 nothing by naming one.
@@ -93,7 +94,7 @@ in a document.
 | `ctx.reader` | the reader service a fetch goes through when it is not direct, where a host replaces the default |
 | `ctx.importModule`, `ctx.importMap`, `ctx.packageBaseUrl`, `ctx.workerPreparation`, `ctx.runBundle`, `ctx.runInWorker` | how this host loads and runs a package's code, where it replaces the platform's way (`package_build`, `package_test`, `tool_check`) |
 | `ctx.scope` | in a research step only: `{ stepId }` |
-| `ctx.workflows`, `ctx.watches` | only for a tool that declares the need (above) |
+| `ctx.workflows`, `ctx.watches`, `ctx.briefs` | only for a tool that declares the need (above) |
 
 A burst has no `automerge`, `plugins`, `element` or page; its skills are its
 pool's registry's. A tool reaches nothing global: a

@@ -1847,3 +1847,32 @@
 
 /* The orchestrating session, as the first node on a workflow board. */
 .agent-wf-orchestrator { background: var(--agent-surface); }
+
+/* ---------------------------------------------------------------- brief (BRIEF.md) */
+
+.agent-brief-section { display: flex; flex-direction: column; gap: 0.5rem; }
+.agent-brief-section > h3 { margin: 0.5rem 0 0; font-size: 0.95em; }
+.agent-brief-problem { margin: 0; white-space: pre-wrap; }
+.agent-brief-criteria,
+.agent-brief-edits,
+.agent-brief-items { margin: 0.25rem 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: 0.3rem; }
+.agent-brief-items { padding-left: 0; list-style: none; }
+.agent-brief-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem; }
+.agent-brief-item button,
+.agent-brief-goal .cluster button,
+.agent-brief-section > button { font-size: 0.85em; }
+.agent-brief-mark { display: inline-block; width: 1.1em; text-align: center; font-weight: 600; color: var(--agent-muted); }
+.agent-brief-mark[data-met="yes"] { color: var(--agent-added); }
+.agent-brief-mark[data-met="no"] { color: var(--agent-danger-text); }
+.agent-brief-mark[data-met="unclear"],
+.agent-brief-mark[data-met="stale"] { color: var(--agent-warning); }
+.agent-brief-evidence { margin-left: 1.4em; color: var(--agent-muted); font-size: 0.9em; }
+.agent-brief-evidence p { margin: 0.2rem 0; white-space: pre-wrap; }
+.agent-brief-form { display: flex; flex-direction: column; gap: 0.4rem; width: 100%; }
+.agent-brief-form input,
+.agent-brief-form textarea { font: inherit; padding: 0.35rem 0.5rem; border: 1px solid var(--agent-border, currentColor); border-radius: 6px; background: transparent; color: inherit; }
+.agent-brief-history summary { cursor: pointer; color: var(--agent-muted); }
+.agent-brief { flex: 1 1 auto; width: 100%; min-width: 0; }
+.agent-brief .cluster { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.agent-brief-criteria { list-style: none; padding-left: 0; }
+.agent-brief-section > button { align-self: flex-start; }

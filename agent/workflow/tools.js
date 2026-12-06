@@ -43,6 +43,7 @@ import {
   changePlan,
 } from "./plan.js"
 import { liftBudget, dollars } from "../session/usage.js"
+import { activeGoals, changeBrief, linkPlan } from "./brief.js"
 import { ensureDriver, getDriver, keptCounts, sessionHolder } from "./driver.js"
 import { truncate } from "../documents/format.js"
 import { createFolder } from "../documents/tree.js"
@@ -87,12 +88,30 @@ const STEP_SCHEMA = {
       type: "string",
       description: "The step's main document, as its automerge: URL: the report it writes, the model it edits. The step's session is attached to it, so doc_read, doc_edit and doc_watch work on it without a url. Without one, the step passes a url on every call. Not for research steps.",
     },
+    goal: {
+      type: "string",
+      description: "The id of the goal in this conversation's brief that this step pursues, when there is a brief. The step is handed the brief's problem, that goal, its criteria, the constraints and the decisions. When every step pursuing a goal is done, a fresh session checks the goal's criteria against what they made; you do not check it yourself.",
+    },
     access: {
       type: "string",
       enum: ["full", "web"],
       description: "'web' for a research step that only needs the web: it gets web_search, web_fetch, http_request (GET and HEAD), source_read, source_list, finding_write and session_recall — and installed packages' tools that declare they work within those limits, such as web_capture from the Web snapshot package — and none of the person's documents, so it fetches without asking. Everything it fetches and every finding it writes is kept, shared with the workflow's other research steps and filed in its Sources folder. It is never handed the result of a step that had the person's documents: write what it needs into its prompt, and no document URLs. Default 'full'.",
     },
   },
+}
+
+/**
+ * Why these steps' goals do not fit the brief: each names an active goal of
+ * the brief at `briefUrl`, and there is one. Empty when they fit.
+ */
+async function goalErrors(repo, briefUrl, steps) {
+  const named = (steps ?? []).filter((s) => s?.goal)
+  if (!named.length) return []
+  if (!briefUrl) return [`${named.map((s) => `'${s.id}'`).join(", ")} name${named.length === 1 ? "s" : ""} a goal, but this workflow pursues no brief. Start one with brief_start, or leave 'goal' out.`]
+  const brief = await repo.find(briefUrl).then((h) => h.doc(), () => null)
+  if (!brief) return ["The brief this workflow pursues cannot be opened here."]
+  const active = new Set(activeGoals(brief).map((g) => g.id))
+  return named.filter((s) => !active.has(s.goal)).map((s) => `'${s.id}': no goal '${s.goal}' in the brief${(brief.goals ?? []).some((g) => g.id === s.goal) ? " (it was dropped)" : ""}. Goals: ${[...active].join(", ") || "none yet — propose some with brief_propose and wait for the person to accept"}.`)
 }
 
 /** What these tools work through, or why they cannot work here. */
@@ -109,7 +128,7 @@ function workflows(ctx) {
  * then driven from a page that has it open, which hears every change to it
  * and asks for every running step whose session has work.
  */
-async function drive(url, ctx) {
+export async function drive(url, ctx) {
   const { repo, startSession, follow, tools } = workflows(ctx)
   if (!startSession) return getDriver(url)
   const events = ctx.events ?? null
@@ -222,10 +241,12 @@ export const workflowStart = {
       ...DEFAULT_LIMITS,
       ...Object.fromEntries(Object.entries({ parallel: settings.parallel, steps: settings.steps, cost: settings.cost }).filter(([, v]) => v != null)),
     }
-    const errors = validateSteps({ steps: [], limits }, input.steps)
+    const { repo } = workflows(ctx)
+    // A conversation that leads a brief pursues it: its steps may name goals.
+    const briefUrl = session?.brief?.url ?? null
+    const errors = [...validateSteps({ steps: [], limits }, input.steps), ...(await goalErrors(repo, briefUrl, input.steps))]
     if (errors.length) throw new Error(`The plan cannot run:\n- ${errors.join("\n- ")}`)
 
-    const { repo } = workflows(ctx)
     // Where the research steps' kept sources and findings are filed for the
     // person, as the driver finds them in the plan's ledger. Made here, once,
     // rather than by the driver on first need: two tabs driving one plan could
@@ -243,8 +264,13 @@ export const workflowStart = {
         limits,
         steps: input.steps,
         sourcesFolderUrl: folder.url,
+        briefUrl,
       })
     )
+    if (briefUrl) {
+      const brief = await repo.find(briefUrl)
+      changeBrief(brief, (d) => linkPlan(d, handle.url))
+    }
     await drive(handle.url, ctx)
     return {
       text: `${describePlan(handle.doc(), handle.url)}\n\nRunning. You will be woken as steps finish; there is nothing to wait for in this turn.`,
@@ -278,7 +304,7 @@ export const workflowAddSteps = {
     const url = await planUrlFor(input, ctx)
     const handle = await workflows(ctx).repo.find(url)
     const plan = writable(handle.doc())
-    const errors = validateSteps(plan, input.steps)
+    const errors = [...validateSteps(plan, input.steps), ...(await goalErrors(workflows(ctx).repo, plan.briefUrl ?? null, input.steps))]
     if (errors.length) throw new Error(`Those steps cannot be added:\n- ${errors.join("\n- ")}`)
     changePlan(handle, (d) => {
       for (const step of input.steps) d.steps.push(newStep(step))
@@ -556,6 +582,8 @@ export const workflowEditSteps = {
   async execute(input, ctx) {
     const url = await planUrlFor(input, ctx)
     const handle = await workflows(ctx).repo.find(url)
+    const goals = await goalErrors(workflows(ctx).repo, handle.doc()?.briefUrl ?? null, (input.steps ?? []).filter((s) => s?.goal))
+    if (goals.length) throw new Error(goals.join("\n"))
     changePlan(handle, (d) => editSteps(d, input.steps))
     ;(await drive(url, ctx))?.kick()
     return described(workflows(ctx).repo, url)
@@ -606,7 +634,7 @@ export const workflowDecide = {
     const add = request.add ?? []
     const reopen = request.reopen ?? []
     if (reopen.length && typeof input.cascade !== "boolean") throw new Error("This request reopens steps: say `cascade`, true or false (see workflow_reopen).")
-    const errors = [...(add.length ? validateSteps(plan, add) : []), ...(reopen.length ? reopenErrors(plan, reopen) : [])]
+    const errors = [...(add.length ? validateSteps(plan, add) : []), ...(await goalErrors(workflows(ctx).repo, plan.briefUrl ?? null, add)), ...(reopen.length ? reopenErrors(plan, reopen) : [])]
     if (errors.length) throw new Error(`It no longer fits the plan:\n- ${errors.join("\n- ")}\nDecline it, and do what is right with workflow_add_steps or workflow_reopen.`)
 
     let interrupt = []

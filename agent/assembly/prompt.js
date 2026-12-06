@@ -7,6 +7,7 @@
 import { notesSection } from "../knowledge/notes.js"
 import { surfaceGuides } from "../knowledge/guides.js"
 import { datatypesSection } from "../knowledge/datatypes.js"
+import { briefSection } from "../workflow/brief-section.js"
 
 /** What the agent is told it is, before anything a session adds. It names the built-in tools it should reach for. */
 export const DEFAULT_SYSTEM = `You work with people in Patchwork. Everything you make is an Automerge document. Do the requested work and verify the result. Other people may be editing the same document.
@@ -18,7 +19,7 @@ Installed packages extend what you can do. Use registry_list with query set to a
 A workspace note identifies the focused document when the user said “this.” Cite source facts with a verbatim quote linked to its document, e.g. [datasheet](automerge:… "Rated capacity 280 Ah"). Distinguish estimates from measurements. When you learn something reusable, update the relevant project or package document. Give enough context for someone else to check it. Put cross-session material in the Agent Library. Keep the reply brief enough for the sidebar.`
 
 /** Added to the system prompt, in this order, each a function of the tools' context. */
-export const PROMPT_SECTIONS = [datatypesSection, notesSection]
+export const PROMPT_SECTIONS = [datatypesSection, notesSection, briefSection]
 
 /** Added to a call's result: a package's usage guide, with the first call that uses the package. */
 export const AFTER_CALL = [surfaceGuides]

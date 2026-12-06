@@ -43,6 +43,7 @@ import { settleDebris, markReconnecting } from "../session/recovery.js"
 import { makeTurn, noticeBlock } from "../session/blocks.js"
 import { WHERE, unknownBlocks, versionStanding, DEFAULT_PROVIDER_ID } from "../session/schema.js"
 import { needsWork, prepareRun, fullContext } from "./runner.js"
+import { sessionCapabilities } from "../session/capabilities.js"
 import { run as runLoop, OUTCOME } from "./loop.js"
 import { guardedStore, handleStore } from "./store.js"
 import { recordingEvents } from "./events.js"
@@ -241,7 +242,7 @@ export async function runBurst(ctx, opts) {
           flushMs: opts.flushMs,
           maxTurns: MAX_TURNS,
           stillOurs,
-          boundary: () => boundary(prepared.toolset),
+          boundary: () => boundary(prepared),
         })
       } catch (err) {
         result = failed(err)
@@ -256,6 +257,12 @@ export async function runBurst(ctx, opts) {
         continue
       }
       reconnects = 0
+      // What the session may be offered changed mid-run: prepare its tools
+      // again, from the session as it now is, and go on.
+      if (result.outcome === RETOOL) {
+        prepared = null
+        continue
+      }
       // Out of turns, not of budget: the burst goes on.
       if (result.outcome === OUTCOME.budgetExhausted && result.reason == null) continue
       // Work that arrived while the loop ran (a message during the reply) is
@@ -293,13 +300,14 @@ export async function runBurst(ctx, opts) {
         modelInfo = null
       }
     }
-    return { ...built, provider, modelInfo }
+    return { ...built, provider, modelInfo, capabilities: capabilityKey(store.doc()) }
   }
 
   /** The loop's look at the top of a turn: stand back, or settle what other runs left. */
-  async function boundary(toolset) {
+  async function boundary({ toolset, capabilities }) {
     const look = await standBack()
     if (look.ended) return { outcome: look.ended, reason: null }
+    if (capabilityKey(store.doc()) !== capabilities) return { outcome: RETOOL, reason: null }
     let settled
     const ran = guarded.change((d) => {
       settled = settleDebris(d, run, { ownRun: (other) => look.runs.has(other), rerun: (call) => toolset.get(call.tool)?.risk === "read" })
@@ -326,6 +334,12 @@ export async function runBurst(ctx, opts) {
     return { outcome: OUTCOME.error, reason: message }
   }
 }
+
+/** A turn's top found the session's capabilities changed (brief_start, the Workflows switch): its tools are prepared again. */
+const RETOOL = "retool"
+
+/** What a session can be offered, as a key: its toolset is built for this. */
+const capabilityKey = (doc) => [...sessionCapabilities(doc, { scoped: !!doc?.scope })].sort().join(",")
 
 /** A url without its heads. */
 const bare = (url) => (url == null ? null : String(url).split("#")[0])
