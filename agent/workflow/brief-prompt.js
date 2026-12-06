@@ -35,6 +35,8 @@ export function goalSlice(brief, goal) {
     `Someone who did not do the work will check it against these, using only the documents you make or change:`,
     ...goal.criteria.map((c) => `- ${c.id}: ${c.text}`),
     ...frameLines(brief),
+    // What the lead found out, with where from: a pursuer starts from it. A check is not handed it (checkPrompt).
+    ...((brief.findings ?? []).length ? [``, `### Found so far`, ...brief.findings.map((f) => `- ${f.text}${f.source ? ` (${f.source})` : ""}`)] : []),
     ``,
     `You are not the judge of whether the goal is met: do your step well, put what you make in documents, and name every document you made or changed in your result. If the goal or its criteria look wrong, say so in your result or ask with workflow_request — do not quietly do something else.`,
   ]

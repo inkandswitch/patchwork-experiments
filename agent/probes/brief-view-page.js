@@ -53,6 +53,7 @@ try {
       { op: "add", kind: "constraint", id: "lfp", text: "LFP chemistry only" },
       { op: "add", kind: "non-goal", id: "solar", text: "Solar charging is a later job" },
       { op: "add", kind: "decision", id: "volts", text: "The house bank is 12 V", why: "everything aboard is 12 V" },
+      { op: "add", kind: "finding", id: "fridge", text: "The fridge draws 4.2 A at a 40% duty cycle", source: "https://example.com/fridge-manual.pdf" },
     ])
     linkPlan(d, plan.url)
     const at = (id, verdicts, summary, session) => recordEvaluation(d, evaluationKey(plan.url, id), { goal: id.split("-")[1], goalVersion: 1, frame: 2, inputs: id === "check-size-1" ? { loads: 1, sizing: 1 } : { "write-up": 1 }, verdicts, summary, sessionUrl: session, at: 1 })
@@ -116,6 +117,25 @@ try {
 
   dispose()
   out.disposed = !q(".agent-brief")
+
+  // The Interface panel on the same brief, through the brief's own declaration, as a person.
+  const { InterfacePanel } = await import("/agent/ui/interface-panel.js")
+  const { meta, methods } = await import("/agent/workflow/brief-interface.js")
+  const registry = { all: () => [meta], load: async (id) => (id === meta.id ? { ...meta, module: { methods } } : null) }
+  const closePanel = InterfacePanel(brief, host, { repo, registry })
+  await settle(300)
+  const shown = [...host.querySelectorAll("[data-method]")].map((c) => c.dataset.method)
+  const change = host.querySelector('[data-method="change"]')
+  change.open = true
+  change.querySelector('[name="edits"]').value = JSON.stringify([{ op: "add", kind: "finding", id: "solar-later", text: "The owner plans solar next year", source: "https://example.com/owner-note" }])
+  change.querySelector("form").requestSubmit()
+  await settle(300)
+  out.panel = { shown, result: change.querySelector(".agent-iface-result")?.textContent ?? null, findings: brief.doc().findings.map((f) => f.id) }
+  closePanel()
+  // Put it back as it was, for the screenshot.
+  brief.change((d) => {
+    applyEdits(d, [{ op: "remove", id: "solar-later" }])
+  })
 
   // Again, for the screenshot.
   dispose = BriefView(brief, host, { repo })

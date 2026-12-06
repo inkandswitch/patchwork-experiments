@@ -408,8 +408,8 @@ describe("the legitimate writers", () => {
   )
   const using = (pattern) => tools.filter((f) => pattern.test(readFileSync(join(root, f), "utf8")))
 
-  it("only workflow/tools.js reaches for ctx.workflows", () => {
-    expect(using(/ctx\.workflows/)).toEqual(["workflow/tools.js"])
+  it("only the workflow's tools and interfaces reach for ctx.workflows", () => {
+    expect(using(/ctx\.workflows/)).toEqual(["workflow/brief-interface.js", "workflow/tools.js", "workflow/workflow-interface.js"])
   })
 
   it("only tools/naming.js writes through ctx.session", () => {

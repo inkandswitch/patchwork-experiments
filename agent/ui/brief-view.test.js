@@ -68,6 +68,19 @@ describe("the brief view", () => {
     expect(element.textContent).toContain("It no longer fits the brief")
   })
 
+  it("a finding is shown with its source, and a person adds one", async () => {
+    const { brief, element } = setup([{ op: "add", kind: "finding", id: "rain", text: "About 600 mm of rain a year", source: "https://example.com/climate" }])
+    expect(element.textContent).toContain("Finding About 600 mm of rain a year — from https://example.com/climate")
+    click(element, "Add finding")
+    await tick()
+    const form = element.querySelector('[data-bv-form="add:finding"]')
+    form.querySelector('[name="text"]').value = "The frost line is 450 mm"
+    form.querySelector('[name="source"]').value = "https://example.com/code"
+    click(element, "Save")
+    await tick()
+    expect(brief.doc().findings.at(-1)).toMatchObject({ text: "The frost line is 450 mm", source: "https://example.com/code", by: "person" })
+  })
+
   it("a person adds a goal, revises it, and its version moves", async () => {
     const { brief, element } = setup()
     click(element, "Add a goal")

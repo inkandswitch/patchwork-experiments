@@ -4,7 +4,7 @@
  *
  * Goals come first, each with its state and its criteria's latest verdicts;
  * then what waits on the person — the lead's proposals, to accept or decline —
- * then the problem, constraints, decisions and questions. A person edits any
+ * then the problem, constraints, decisions, questions and findings. A person edits any
  * of it here, through the same `applyEdits` the lead's accepted proposals go
  * through, so versions move the same way whoever changes it.
  *
@@ -42,7 +42,7 @@ const CARD_STATE = {
 
 const MARK = { yes: "✓", no: "✗", unclear: "?" }
 
-const KIND_LABEL = { constraint: "Constraint", "non-goal": "Not part of this job", decision: "Decision", question: "Question" }
+const KIND_LABEL = { constraint: "Constraint", "non-goal": "Not part of this job", decision: "Decision", question: "Question", finding: "Finding" }
 
 /** An id for something a person adds, from its words: unique in the brief. */
 export function idFrom(brief, words, fallback = "item") {
@@ -196,8 +196,8 @@ export function BriefView(handle, element, { repo = globalThis.repo } = {}) {
 
     // Constraints, non-goals, decisions, questions.
     const frame = el("section", "agent-brief-section")
-    frame.append(el("h3", null, "Constraints, decisions and questions"))
-    const items = [...(brief.constraints ?? []).map((c) => [c.kind, c]), ...(brief.decisions ?? []).map((d) => ["decision", d]), ...(brief.questions ?? []).map((q) => ["question", q])]
+    frame.append(el("h3", null, "Constraints, decisions, questions and findings"))
+    const items = [...(brief.constraints ?? []).map((c) => [c.kind, c]), ...(brief.decisions ?? []).map((d) => ["decision", d]), ...(brief.questions ?? []).map((q) => ["question", q]), ...(brief.findings ?? []).map((f) => ["finding", f])]
     if (!items.length) frame.append(el("p", "agent-hint", "None yet."))
     const list = el("ul", "agent-brief-items")
     for (const [kind, item] of items) list.append(itemRow(kind, item, current))
@@ -205,7 +205,7 @@ export function BriefView(handle, element, { repo = globalThis.repo } = {}) {
     if (current) {
       const adders = el("div", "cluster")
       for (const kind of Object.keys(KIND_LABEL)) {
-        if (editing === `add:${kind}`) frame.append(form(`add:${kind}`, [["text", "", true, KIND_LABEL[kind]]]))
+        if (editing === `add:${kind}`) frame.append(form(`add:${kind}`, kind === "finding" ? [["text", "", true, "What was found out"], ["source", "", false, "Where from: a URL or a document's automerge: URL"]] : [["text", "", true, KIND_LABEL[kind]]]))
         else adders.append(button(`Add ${KIND_LABEL[kind].toLowerCase()}`, "edit", `add:${kind}`))
       }
       frame.append(adders)
@@ -312,6 +312,7 @@ export function BriefView(handle, element, { repo = globalThis.repo } = {}) {
     li.append(el("span", "agent-wf-badge", open ? "Open question" : KIND_LABEL[kind]), el("span", null, ` ${item.text}`))
     if (kind === "decision" && item.why) li.append(el("span", "agent-wf-why", ` — because ${item.why}`))
     if (kind === "question" && item.answer != null) li.append(el("span", "agent-wf-why", ` → ${item.answer}`))
+    if (kind === "finding" && item.source) li.append(el("span", "agent-wf-why", ` — from ${item.source}`))
     if (current) {
       if (kind === "question") li.append(button(open ? "Answer" : "Change answer", "edit", `answer:${item.id}`))
       li.append(button("Edit", "edit", `item:${item.id}`), button("Remove", "remove", item.id))
@@ -403,7 +404,7 @@ export function BriefView(handle, element, { repo = globalThis.repo } = {}) {
     else if (key.startsWith("answer:")) ok = personEdit(key, [{ op: "answer", id: key.slice(7), text: v.text }])
     else if (key.startsWith("add:")) {
       const kind = key.slice(4)
-      ok = personEdit(key, [{ op: "add", kind, id: idFrom(brief, v.text, kind), text: v.text }])
+      ok = personEdit(key, [{ op: "add", kind, id: idFrom(brief, v.text, kind), text: v.text, ...(kind === "finding" && v.source?.trim() ? { source: v.source.trim() } : {}) }])
     }
     if (ok) editing = null
     render()

@@ -14,9 +14,8 @@ own transcript, it does through one.
       summarize?(input, output),
     }
 
-`kernel/tool.js` is the contract as the loop sees it. The built-in tools are
-in `tools/`, `knowledge/` and `workflow/tools.js`, and `assembly/builtin.js`
-lists them. A package contributes one as a plugin (*A package's tool*).
+`kernel/tool.js` is the contract as the loop sees it. `assembly/builtin.js`
+lists the built-ins; a package contributes tools as a plugin (*A package's tool*).
 
 ## What a tool declares
 
@@ -57,8 +56,9 @@ decides anything about a tool.
 | `step` | it is a step of a plan | nothing: it only decides the offer |
 | `session.write` | it is a full-access session | `ctx.session` with `change` |
 | `watches` | it is a full-access session | `ctx.watches`: the session's `watches` map, writable |
-| `briefs`; `lead`, `check` | full-access, not a step; it leads a brief (`session.brief`), its offer narrowed by `leadMay`; it is a check of a goal | `ctx.briefs`: the real repo and `lead(url)`, which makes this conversation lead that brief (BRIEF.md); nothing |
+| `briefs`; `check` | full-access, not a step; it is a check of a goal | `ctx.briefs`: the real repo and `lead(url, { heads })`, which makes this conversation lead that brief and watch its proposals (BRIEF.md); nothing |
 
+A session leading a brief is offered only what `leadMay` allows (BRIEF.md).
 Only a run's built-ins are handed what a need stands for. A plugin gains
 nothing by naming one.
 
@@ -82,7 +82,8 @@ in a document.
 | `ctx.signal` | aborted when the person stops the run, or its task is cancelled or taken by another run |
 | `ctx.events` | how to tell the session something later (*Waking the session*). In a burst it only records: what is opened there delivers nothing |
 | `ctx.recall` | earlier results of this session, in full |
-| `ctx.hasTool(id)`, `ctx.findActions(query)`, `ctx.actionsForDatatype(datatype, packageIsSpecific)` | availability by ID, keyword search, or actions for a registered datatype |
+| `ctx.hasTool(id)`, `ctx.findActions(query)`, `ctx.actionsForDatatype(datatype, packageIsSpecific)`, `ctx.interfaceFor(type)`, `ctx.interfaceTools(id)` | availability by ID, keyword search, actions for a registered datatype, and a datatype's interface tools by datatype or interface id (INTERFACES.md) |
+| `ctx.actor` | in an interface's method only: `{ kind: "agent", session }`, the calling session (INTERFACES.md) |
 | `ctx.fetchImpl` | the only way to the network: a guarded fetch (`net/guard.js`). There is no fallback to the platform's |
 | `ctx.search`, `ctx.direct` | web search, with the key from the task's input or the page, and whether fetches reach sites directly (a Node host, or the relay) |
 | `ctx.rootFolderUrl` | the account's root folder. Nothing else of the account: no run is told where the account, its module settings or its queues are |
@@ -97,9 +98,8 @@ in a document.
 | `ctx.workflows`, `ctx.watches`, `ctx.briefs` | only for a tool that declares the need (above) |
 
 A burst has no `automerge`, `plugins`, `element` or page; its skills are its
-pool's registry's. A tool reaches nothing global: a
-`"worker"` tool that touches `document`, the platform's `fetch` or a bare
-import works in a page by accident and nowhere else.
+pool's registry's. A tool reaches nothing global: a `"worker"` tool that
+touches `document`, `fetch` or a bare import works in a page by accident.
 
 **A research step's tools get a confined context instead**, built from the
 session's `scope` and nothing else (`kernel/scope.js` `confine`): `repo`,
@@ -127,17 +127,15 @@ A string, or `{ text, image?, file?, doc?, made?, facts? }`:
 - Throwing is how a tool fails: the model is shown `Error: <message>` and
   goes on. Say what to do instead.
 - Throwing an `Interruption` (`net/network.js`) says the network is away: the
-  call had no effect, nothing is written, and it runs again when the network
-  is back.
-- `summarize(input, output, facts)` gives the one line the transcript shows
-  for the call. Without one it is `<id> ok`.
+  call had no effect, and runs again when the network is back.
+- `summarize(input, output, facts)` gives the transcript's line; else `<id> ok`.
 - `text` is for the model and nothing parses it. What code needs from a call
   goes in `facts`: `mountId`, `mounted` (the view a call opened), `plugins` (the
   `{ type, id }` of each plugin it used), `listed` (those it only listed),
   `package` (a package folder it worked from). The last three are how a
   call brings its package's usage guide (`knowledge/guides.js`).
-- Anything large belongs in a document the result points at, not in the
-  result: a result travels with every later turn until it is tapered.
+- Anything large belongs in a document the result points at: a result
+  travels with every later turn until it is tapered.
 
 ## Waking the session
 
@@ -150,9 +148,8 @@ rate-limited; and a session that is running, waiting on a person or failed is
 not woken. The events are a page's: the page that shows or drives the session
 (`runners/page.js` follow) owns them, opens the session's `watches` again
 whenever they change, and asks for the work a wake makes. A burst's events
-only record: `doc_watch` in a burst writes the watch into `watches`, and the
-page listens. A watch
-leaves out edits whose change hashes the run reported as its own.
+only record: `doc_watch` there writes the watch into `watches`, and the page
+listens. A watch leaves out edits the run reported as its own.
 
 ## Where a call runs
 
@@ -172,7 +169,10 @@ leaves out edits whose change hashes the run reported as its own.
 
 ## A package's tool
 
-A package registers an `agent:tool` plugin beside its views and datatypes:
+What a package's documents can be worked with is its datatype's interface
+(INTERFACES.md): its methods become tools named `<prefix>_<method>`, looked
+up and called as below. An `agent:tool` is for a verb about no one document —
+a service:
 
     {
       type: "agent:tool",

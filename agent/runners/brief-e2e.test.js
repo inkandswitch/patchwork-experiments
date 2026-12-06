@@ -77,16 +77,16 @@ describe("a brief, end to end", () => {
     })
     const goal = { op: "add-goal", id: "bank", statement: "The battery bank is sized for the boat's daily load", criteria: ["The bank's capacity is at least the daily load", "A report says the capacity"] }
     const provider = makeMock([
-      [{ type: "call", id: "s", name: "brief_start", input: { title: "Battery bank" } }],
+      [{ type: "call", id: "s", name: "brief_create", input: { title: "Battery bank" } }],
       (request) => {
         // Leading now: it may not edit documents.
         const names = (request.tools ?? []).map((t) => t.name ?? t.id)
         if (names.includes("doc_edit")) throw new Error("a lead was offered doc_edit")
-        return [{ type: "call", id: "p", name: "brief_propose", input: { edits: [{ op: "problem", text: "The boat needs a battery bank." }, goal], why: "You said so." } }]
+        return [{ type: "call", id: "p", name: "brief_change", input: { edits: [{ op: "problem", text: "The boat needs a battery bank." }, goal], why: "You said so." } }]
       },
       [{ type: "text", delta: "I proposed the goal." }],
       // The person said go: the goal goes out to a step.
-      [{ type: "call", id: "w", name: "workflow_start", input: { title: "Bank", goal: "Size the bank", steps: [{ id: "size", title: "Size it", prompt: LEAD_WORDS, where: "worker", tier: "standard", why: "sizing", goal: "bank" }] } }],
+      [{ type: "call", id: "w", name: "workflow_create", input: { title: "Bank", goal: "Size the bank", steps: [{ id: "size", title: "Size it", prompt: LEAD_WORDS, where: "worker", tier: "standard", why: "sizing", goal: "bank" }] } }],
       [{ type: "text", delta: "Sent out." }],
       ...Array.from({ length: 8 }, () => [{ type: "text", delta: "Noted." }]),
     ])
@@ -106,10 +106,14 @@ describe("a brief, end to end", () => {
     expect(lead.doc().config.workflows.enabled).toBe(true)
     const brief = await repo.find(briefUrl)
     expect(brief.doc().goals).toEqual([])
-    expect(brief.doc().proposals[0]).toMatchObject({ id: "p1", status: "open" })
+    // One proposal per item: the problem, and the goal.
+    expect(brief.doc().proposals.map((p) => [p.id, p.status, p.edits.map((e) => e.op)])).toEqual([["p1", "open", ["problem"]], ["p2", "open", ["add-goal"]]])
+    // Leading, it watches for the person's decisions (kernel/runner.js privileges).
+    expect(lead.doc().watches.brief).toMatchObject({ url: briefUrl, path: ["proposals"], match: "accepted|declined" })
 
-    // The person accepts, and says go.
+    // The person accepts both, and says go.
     changeBrief(brief, (d) => decideProposal(d, "p1", { accept: true }))
+    changeBrief(brief, (d) => decideProposal(d, "p2", { accept: true }))
     expect(brief.doc().goals.map((g) => g.id)).toEqual(["bank"])
     lead.change((d) => d.turns.push(makeTurn("user", [textBlock("Go.")])))
 

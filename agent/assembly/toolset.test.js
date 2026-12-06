@@ -81,11 +81,12 @@ describe("the built-ins by kind, written out", () => {
   })
 
   it("only a session that may orchestrate is offered these", () => {
-    expect(sorted(WORKFLOW_TOOL_IDS)).toEqual(sorted(["workflow_start", "workflow_add_steps", "workflow_edit_steps", "workflow_status", "workflow_stop", "workflow_reopen", "workflow_keep", "workflow_decide", "workflow_answer", "workflow_budget", "brief_check"]))
+    // workflow_status only reads: any full session may look at a plan (workflow/workflow-interface.js).
+    expect(sorted(WORKFLOW_TOOL_IDS)).toEqual(sorted(["workflow_create", "workflow_change", "workflow_stop", "workflow_reopen", "workflow_decide", "workflow_answer", "brief_check"]))
   })
 
-  it("only a session leading a brief is offered this, and only a check this", () => {
-    expect(LEAD_TOOL_IDS).toEqual(["brief_propose"])
+  it("no tool needs a session to lead a brief (its change is a proposal from anyone), and only a check is offered this", () => {
+    expect(LEAD_TOOL_IDS).toEqual([])
     expect(CHECK_TOOL_IDS).toEqual(["goal_verdict"])
   })
 
@@ -98,8 +99,8 @@ describe("the built-ins by kind, written out", () => {
     expect(needing("session.write")).toEqual(["session_title"])
     expect(needing("watches")).toEqual(["doc_watch"])
     const named = new Set(BUILTIN_TOOLS.flatMap((t) => t.needs ?? []))
-    expect(sorted(needing("briefs"))).toEqual(["brief_check", "brief_propose", "brief_read", "brief_start"])
-    expect(sorted(named)).toEqual(["briefs", "check", "lead", "session.write", "step", "watches", "workflows"])
+    expect(sorted(needing("briefs"))).toEqual(["brief_change", "brief_check", "brief_create", "brief_lead"])
+    expect(sorted(named)).toEqual(["briefs", "check", "session.write", "step", "watches", "workflows"])
   })
 })
 

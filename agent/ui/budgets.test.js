@@ -18,7 +18,7 @@ import { initSession, STATUS, _resetIds } from "../session/schema.js"
 import { makeTurn, textBlock, noticeBlock } from "../session/blocks.js"
 import { initPlan, STEP, PLAN_VERSION, DEFAULT_STEP_BUDGETS, stepBudget, resumePlan, told, pauseKey } from "../workflow/plan.js"
 import { WorkflowDriver, sessionOutcome, _resetDrivers } from "../workflow/driver.js"
-import { workflowBudget } from "../workflow/tools.js"
+import { workflowBudget } from "../fixtures/workflow-calls.js"
 import { renderBudgetItem } from "./waiting.js"
 import { budgetWaiting } from "../workflow/waiting.js"
 import { settled } from "../fixtures/session.js"
@@ -168,7 +168,7 @@ describe("a step's budget", () => {
     expect(w.plan.doc().steps.map((s) => s.status)).toEqual([STEP.running, STEP.pending])
     const told = w.news.join("\n")
     expect(told.match(/## Out of budget: Step a \(a\)/g)).toHaveLength(1)
-    expect(told).toMatch(/workflow_budget[^]*workflow_stop[^]*workflow_add_steps/)
+    expect(told).toMatch(/op: "budget"[^]*workflow_stop[^]*op add/)
   })
 
   it("given more, it carries on from where it stopped", async () => {

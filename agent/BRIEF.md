@@ -3,20 +3,20 @@
 A brief is what a job is for, kept apart from the conversation about it. A
 session's transcript mixes three things: working out what is wanted, passing
 on what is known, and steering. The brief holds what that settles — the
-problem, the goals and how each will be judged, the constraints, the decisions
-and the open questions — so the work can be measured against it, not against
+problem, the goals and how each will be judged, the constraints, the decisions,
+what has been found out and the open questions — so the work can be measured against it, not against
 the last thing said.
 
 `workflow/brief.js` is the model, as functions over the brief as plain data.
-`workflow/brief-tools.js` is what a session does to one. `ui/brief-view.js`
-shows it.
+`workflow/brief-interface.js` is the brief's interface (INTERFACES.md): what
+anyone does to one. `ui/brief-view.js` shows it.
 
 ## Three roles
 
 | | |
 |---|---|
-| the **lead** | the session a brief is discussed in (`session.brief`). It talks with the person, proposes changes to the brief, and sends goals out to be pursued. It does no work on the job itself: it is offered only tools that read, the brief's, the workflow's and asking the person (*The lead's tools*) |
-| a **pursuer** | a workflow step that names a goal (`step.goal`). It is handed the problem, its goal, the criteria someone else will judge, the constraints and the decisions — never the conversation |
+| the **lead** | the session a brief is discussed in (`session.brief`). It talks with the person, records findings, proposes changes to the brief, and sends goals out to be pursued. It does no work on the job itself: it is offered only tools that read, the brief's, the workflow's and asking the person (*The lead's tools*) |
+| a **pursuer** | a workflow step that names a goal (`step.goal`). It is handed the problem, its goal, the criteria someone else will judge, the constraints, the decisions and the findings — never the conversation |
 | a **checker** | a workflow step the driver adds when a goal's pursuit is done (`step.kind: "check"`). A fresh session, prompted by code from the brief alone, that judges each criterion against what was made and answers with `goal_verdict`. A pursuer never marks its own goal met |
 
 ## The brief document
@@ -30,6 +30,7 @@ shows it.
 | `constraints` | `[{ id, kind, text }]`; `kind` is `constraint` or `non-goal` |
 | `decisions` | `[{ id, text, why }]` |
 | `questions` | `[{ id, text, answer }]`; `answer` is null while it is open |
+| `findings` | `[{ id, text, source }]`: what has been found out, and where from (a web page, a kept source, a document) |
 | `frame` | counts changes to the constraints: a verdict judged under other constraints is out of date |
 | `proposals` | `[{ id, edits, why, status, by, turnId, at, decidedAt, note }]`: what the lead asked to change; `status` is `open`, `accepted` or `declined`; `turnId`, the person's last turn in the lead session when it was made |
 | `log` | `[{ by, at, edits, proposal }]`: every change applied, by a person directly or by accepting a proposal |
@@ -37,8 +38,9 @@ shows it.
 | `evaluations` | `{ [key]: { goal, goalVersion, frame, inputs, verdicts, summary, planUrl, stepId, sessionUrl, at } }`, one per check, keyed `<plan id>/<step id>`; `verdicts` is `[{ criterion, met, evidence }]`, `met` one of `yes`, `no`, `unclear` |
 
 A brief is one of the documents only the runtime writes (`kernel/kernel-repo.js`):
-no agent tool edits it directly. A person edits it in its view; the lead
-proposes; the workflow driver records verdicts.
+no agent edits it but through its interface. A person edits it in its view or
+the Interface panel; an agent writes findings and questions and proposes the
+rest; the workflow driver records verdicts.
 
 ## Edits
 
@@ -48,23 +50,32 @@ Every change to the brief, whoever makes it, is a list of edits applied by
 | op | fields | |
 |---|---|---|
 | `problem` | `text` | |
-| `add-goal` | `id, statement, why, criteria: [text]` | version 1 |
+| `add-goal` | `id, statement, why, criteria: [text]` | version 1; each criterion one test, at most 200 characters |
 | `revise-goal` | `id, statement?, why?, criteria?` | a new version when the statement or criteria change; criteria given are the whole list |
 | `drop-goal` | `id` | |
-| `add` | `kind, id, text, why?` | `kind`: `constraint`, `non-goal`, `decision`, `question`; a constraint or non-goal moves `frame` |
+| `add` | `kind, id, text, why?, source?` | `kind`: `constraint`, `non-goal`, `decision`, `question`, `finding`; a constraint or non-goal moves `frame` |
 | `revise` | `id, text, why?` | likewise |
 | `answer` | `id, text` | answers a question |
-| `remove` | `id` | a constraint, non-goal, decision or question |
+| `remove` | `id` | a constraint, non-goal, decision, question or finding |
 
 `editErrors(brief, edits)` says why a list cannot apply, and a list applies
 whole or not at all. Ids are the plan's: letters, digits, `-` and `_`, unique
 across the brief. Criteria get ids `<goal>.<n>`, kept by their text across a
 revision so a verdict still names the criterion it judged.
 
+## Who writes what
+
+`brief_change` takes a list of edits, checked whole. A person's apply. An
+agent's are split by `agentEdits`: findings and questions (added, revised,
+removed) apply at once; every other edit is proposed, one proposal per item it
+touches — the problem, a goal, a constraint, non-goal or decision — so each is
+accepted or declined on its own. Either all of it is written or, with the
+errors saying why, none of it.
+
 ## Proposals
 
-`brief_propose` adds a proposal; it changes nothing else. A person accepts or
-declines it in the view, whole; accepting applies its edits, checked again
+A proposal changes nothing until decided. A person accepts or declines it in
+the view or with `accept` / `decline` (a person's only), whole; accepting applies its edits, checked again
 against the brief as it now stands, and a proposal that no longer applies says
 why and stays open. A proposal is decided once (`decideProposal`); two people
 deciding at once in a crossing may both apply it, and `applyEdits` of the same
@@ -108,21 +119,29 @@ the plan names the first.
 Its session is told it is a check (`session.workflow.check = { goal,
 criteria }`), which offers it `goal_verdict` and nothing else extra. Its
 prompt (`checkPrompt`) holds the problem, the goal, its criteria by id, the
-constraints and non-goals, the documents the pursuing steps made or named, and
+constraints and non-goals — not the findings: it judges from the work — the documents the pursuing steps made or named, and
 their results marked as claims to check, not evidence. When the step finishes,
 the driver reads its last `goal_verdict` call and records the evaluation in
 the brief, set only if unset; a check that ends without one is recorded with
 every criterion `unclear`.
 
-## The lead's tools
+## The interface
 
-| | |
-|---|---|
-| `brief_start` | make a brief for this conversation and lead it: the session's subject becomes the brief, its Workflows switch goes on |
-| `brief_read` | the brief as it stands, with each goal's state and latest verdicts |
-| `brief_propose` | propose edits, with why |
-| `brief_check` | check a goal again now |
-| `workflow_start`, `workflow_add_steps` | as ever; a step may name a `goal` of the lead's brief |
+| method | kind | |
+|---|---|---|
+| `brief_create` | create | make a brief; from an agent, its conversation leads it |
+| `brief_lead` | do, an agent's | lead an existing brief from this conversation, taking it over from another |
+| `brief_read` | read | the brief as it stands, with each goal's state and latest verdicts |
+| `brief_change` | change | edits, with why (*Who writes what*) |
+| `accept`, `decline` | change, a person's | decide a proposal |
+| `brief_check` | do | check a goal again now |
+
+`url` defaults to the brief the conversation leads, else its subject. Leading
+(`ctx.briefs.lead`) makes the brief the session's subject, turns Workflows
+on, and writes a watch on the brief's proposals that wakes the lead when a
+person accepts or declines one (`session.watches.brief`); *Discuss* writes the
+same (`startLead`). Steps take goals through `workflow_create` and
+`workflow_change`.
 
 A lead session (`session.brief`) is offered only tools whose `risk` is `read` or
 `self`, those that need `briefs` or `workflows`, and the `web` group. It reads

@@ -16,7 +16,8 @@ import { goalOf, VERDICT_TOOL_ID, goalSlice, checkPrompt } from "./brief-prompt.
 
 export { goalOf, VERDICT_TOOL_ID, goalSlice, checkPrompt }
 
-export const BRIEF_TYPE = "agent-brief"
+import { BRIEF_TYPE, KINDS } from "./constants.js"
+export { BRIEF_TYPE, KINDS }
 
 /** The shape of brief this code reads and writes. */
 export const BRIEF_VERSION = 1
@@ -54,7 +55,16 @@ export const PROPOSAL = { open: "open", accepted: "accepted", declined: "decline
 export const VERDICT = ["yes", "no", "unclear"]
 
 /** The kinds of item besides goals, and the list each is kept in. */
-export const KINDS = { constraint: "constraints", "non-goal": "constraints", decision: "decisions", question: "questions" }
+
+/**
+ * What an agent writes to a brief straight away: what it found out and what
+ * it needs to ask. Everything else it proposes, one proposal per item, for a
+ * person to accept (agentEdits).
+ */
+export const AGENT_WRITES = new Set(["finding", "question"])
+
+/** A criterion is one test someone can check; past this it is several. */
+export const MAX_CRITERION = 200
 
 /** Kinds that frame every goal: changing one makes every verdict out of date. */
 const FRAMING = new Set(["constraint", "non-goal"])
@@ -73,6 +83,7 @@ export function initBrief(doc, { title = null, problem = "", sessionUrl = null }
   doc.constraints = []
   doc.decisions = []
   doc.questions = []
+  doc.findings = []
   doc.frame = 0
   doc.proposals = []
   doc.log = []
@@ -109,15 +120,18 @@ export function changeBrief(handle, fn) {
 // ---------------------------------------------------------------- reading
 
 /** Every item that is not a goal, with its kind, in one list. */
-const itemsOf = (brief) => [...(brief.constraints ?? []), ...(brief.decisions ?? []), ...(brief.questions ?? [])]
+const itemsOf = (brief) => [...(brief.constraints ?? []), ...(brief.decisions ?? []), ...(brief.questions ?? []), ...(brief.findings ?? [])]
+
+/** The kind of a non-goal item, by the list it is in. */
+const LIST_KIND = { decisions: "decision", questions: "question", findings: "finding" }
 
 /** The goal, constraint, decision or question with this id, and where it is. */
 export function find(brief, id) {
   const goal = (brief.goals ?? []).find((g) => g.id === id)
   if (goal) return { kind: "goal", item: goal }
-  for (const list of ["constraints", "decisions", "questions"]) {
+  for (const list of ["constraints", "decisions", "questions", "findings"]) {
     const item = (brief[list] ?? []).find((x) => x.id === id)
-    if (item) return { kind: list === "constraints" ? item.kind : list === "decisions" ? "decision" : "question", item, list }
+    if (item) return { kind: list === "constraints" ? item.kind : LIST_KIND[list], item, list }
   }
   return null
 }
@@ -167,6 +181,8 @@ function oneEditErrors(brief, edit, at) {
     if (!Array.isArray(criteria) || !criteria.length) return [`${at}: give at least one criterion — how someone who did not do the work will tell whether the goal is met.`]
     if (!criteria.every(text)) return [`${at}: each criterion is a sentence of text.`]
     if (new Set(criteria.map((c) => c.trim())).size !== criteria.length) return [`${at}: two criteria say the same thing.`]
+    const long = criteria.find((c) => c.trim().length > MAX_CRITERION)
+    if (long) return [`${at}: a criterion is one test someone can check, at most ${MAX_CRITERION} characters; split "${long.trim().slice(0, 60)}…" into several.`]
     return []
   }
   switch (edit.op) {
@@ -186,15 +202,16 @@ function oneEditErrors(brief, edit, at) {
       return existing.item.status === GOAL.dropped ? [`${at}: '${edit.id}' is already dropped.`] : []
     case "add":
       if (!KINDS[edit.kind]) return [`${at}: kind is one of ${Object.keys(KINDS).join(", ")}.`]
+      if (edit.source != null && typeof edit.source !== "string") return [`${at}: a source is a URL or a document's automerge: URL.`]
       return [...newId(), ...(text(edit.text) ? [] : [`${at}: give its text.`])]
     case "revise":
-      if (!existing || existing.kind === "goal") return [`${at}: no constraint, non-goal, decision or question '${edit.id}' — a goal is changed with revise-goal.`]
+      if (!existing || existing.kind === "goal") return [`${at}: no constraint, non-goal, decision, question or finding '${edit.id}' — a goal is changed with revise-goal.`]
       return text(edit.text) ? [] : [`${at}: give its text.`]
     case "answer":
       if (existing?.kind !== "question") return [`${at}: no question '${edit.id}' in this brief.`]
       return text(edit.text) ? [] : [`${at}: give the answer as text.`]
     case "remove":
-      if (!existing || existing.kind === "goal") return [`${at}: no constraint, non-goal, decision or question '${edit.id}' — a goal is dropped with drop-goal.`]
+      if (!existing || existing.kind === "goal") return [`${at}: no constraint, non-goal, decision, question or finding '${edit.id}' — a goal is dropped with drop-goal.`]
       return []
     default:
       return [`${at}: op is one of problem, add-goal, revise-goal, drop-goal, add, revise, answer, remove.`]
@@ -258,6 +275,8 @@ function applyOne(doc, edit, { by, now }) {
       if (list === "constraints") item.kind = edit.kind
       if (list === "decisions") item.why = text(edit.why) ? edit.why.trim() : null
       if (list === "questions") item.answer = null
+      if (list === "findings") item.source = text(edit.source) ? edit.source.trim() : null
+      if (!doc[list]) doc[list] = []
       doc[list].push(item)
       if (FRAMING.has(edit.kind)) doc.frame = (doc.frame ?? 0) + 1
       return
@@ -268,6 +287,7 @@ function applyOne(doc, edit, { by, now }) {
       const before = item.text
       item.text = edit.text.trim()
       if (found.list === "decisions" && edit.why !== undefined) item.why = text(edit.why) ? edit.why.trim() : null
+      if (found.list === "findings" && edit.source !== undefined) item.source = text(edit.source) ? edit.source.trim() : null
       if (FRAMING.has(found.kind) && before !== item.text) doc.frame = (doc.frame ?? 0) + 1
       return
     }
@@ -342,6 +362,34 @@ export function decideProposal(doc, id, { accept, note = null, now = Date.now() 
   return []
 }
 
+/**
+ * An agent's edits, as the brief takes them (BRIEF.md): findings and
+ * questions it adds, revises or removes go in at once (`direct`); every other
+ * edit is proposed, one proposal per item it touches (`proposals`, each a list
+ * of the edits on that item, in order: an add-goal and a revise-goal of the
+ * same goal are one proposal). Checked whole first, so either all of it can
+ * be written or none: the errors say why not.
+ */
+export function agentEdits(brief, edits) {
+  const errors = editErrors(brief, edits)
+  if (errors.length) return { errors, direct: [], proposals: [] }
+  const scratch = JSON.parse(JSON.stringify(brief))
+  const direct = []
+  const byItem = new Map()
+  for (const edit of edits) {
+    const kind = edit.op === "add" ? edit.kind : ["revise", "remove"].includes(edit.op) ? find(scratch, edit.id)?.kind : null
+    applyOne(scratch, edit, { by: "check", now: 0 })
+    if (AGENT_WRITES.has(kind)) {
+      direct.push(edit)
+      continue
+    }
+    const key = edit.op === "problem" ? "problem" : `item:${edit.id}`
+    if (!byItem.has(key)) byItem.set(key, [])
+    byItem.get(key).push(edit)
+  }
+  return { errors: [], direct, proposals: [...byItem.values()] }
+}
+
 /** One edit, in words. */
 export function describeEdit(edit) {
   switch (edit.op) {
@@ -354,7 +402,7 @@ export function describeEdit(edit) {
     case "drop-goal":
       return `Drop goal ${edit.id}`
     case "add":
-      return `Add ${edit.kind} ${edit.id}: ${edit.text}`
+      return `Add ${edit.kind} ${edit.id}: ${edit.text}${edit.source ? ` (${edit.source})` : ""}`
     case "revise":
       return `Revise ${edit.id}: ${edit.text}`
     case "answer":
@@ -553,6 +601,7 @@ export function describeBrief(brief, url, plans = []) {
   section("Decisions", brief.decisions ?? [], (d) => `- ${d.id}: ${d.text}${d.why ? ` (because ${d.why})` : ""}`)
   section("Open questions", openQuestions(brief), (q) => `- ${q.id}: ${q.text}`)
   section("Answered", (brief.questions ?? []).filter((q) => q.answer != null), (q) => `- ${q.id}: ${q.text} → ${q.answer}`)
+  section("Findings", brief.findings ?? [], (f) => `- ${f.id}: ${f.text}${f.source ? ` (${f.source})` : ""}`)
   const open = openProposals(brief)
   section("Proposals waiting on the person", open, (p) => `- ${p.id}: ${p.edits.map(describeEdit).join("; ")}`)
   const decided = (brief.proposals ?? []).filter((p) => p.status !== PROPOSAL.open).slice(-5)

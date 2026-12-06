@@ -1876,3 +1876,23 @@
 .agent-brief .cluster { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
 .agent-brief-criteria { list-style: none; padding-left: 0; }
 .agent-brief-section > button { align-self: flex-start; }
+
+/* The Interface panel (ui/interface-panel.js): a datatype's methods, for a person. */
+.agent-iface { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.75rem 1rem; width: 100%; min-width: 0; overflow: auto; }
+.agent-iface h2 { margin: 0; font-size: 1.05em; }
+.agent-iface-purpose { margin: 0.25rem 0 0.5rem; color: var(--agent-muted); }
+.agent-iface-interface { display: flex; flex-direction: column; gap: 0.4rem; }
+.agent-iface-method { border: 1px solid var(--agent-border); border-radius: 6px; padding: 0.4rem 0.6rem; background: var(--agent-bg); }
+.agent-iface-method summary { cursor: pointer; display: flex; gap: 0.5rem; align-items: baseline; }
+.agent-iface-name { font-weight: 600; }
+.agent-iface-kind { font-size: 0.8em; color: var(--agent-muted); border: 1px solid var(--agent-border); border-radius: 999px; padding: 0 0.4rem; }
+.agent-iface-description { margin: 0.4rem 0; color: var(--agent-muted); white-space: pre-wrap; }
+.agent-iface-form { display: flex; flex-direction: column; gap: 0.5rem; }
+.agent-iface-field { display: flex; flex-direction: column; gap: 0.15rem; }
+.agent-iface-label { font-size: 0.85em; font-weight: 600; }
+.agent-iface-hint { font-size: 0.8em; color: var(--agent-faint); }
+.agent-iface-field input:not([type="checkbox"]), .agent-iface-field textarea, .agent-iface-field select { font: inherit; width: 100%; box-sizing: border-box; }
+.agent-iface-form > button { align-self: flex-start; }
+.agent-iface-result { margin: 0; padding: 0.5rem; background: var(--agent-surface); border-radius: 4px; white-space: pre-wrap; max-height: 24rem; overflow: auto; }
+.agent-iface-result.error, .agent-iface-none.error { color: var(--agent-danger-text); }
+.agent-iface-none { color: var(--agent-muted); }

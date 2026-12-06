@@ -20,6 +20,7 @@ import { summaryWindow } from "../session/request.js"
 import { sessionCapabilities } from "../session/capabilities.js"
 import { fitsPlacement, WORKER } from "./placement.js"
 import { toSchema } from "./tool.js"
+import { interfaceToolsFor } from "../interfaces/discovery.js"
 
 /** Rank installed descriptions, without loading the packages. An exact ID always wins. */
 export function matchingActions(entries, query, limit = 6) {
@@ -85,7 +86,8 @@ function discoveredSchemas(toolset, doc) {
       }
     }
   }
-  const upfront = (id) => isUpfront(toolset.get(id))
+  // The interface of the session's subject is offered from the start (kernel/runner.js prepareRun).
+  const upfront = (id) => isUpfront(toolset.get(id)) || !!toolset.met?.has(id)
   const schemas = toolset.schemas.filter((schema) => upfront(schema.id))
   const byId = new Map(toolset.schemas.map((schema) => [schema.id, schema]))
   for (const id of discovered) {
@@ -99,6 +101,9 @@ export function discoveryContext(toolset, tool) {
   if (!tool?.discoversActions) return {}
   return {
     findActions: (query) => findActions(toolset, query),
+    // A datatype's interface, as this run's tools (interfaces/discovery.js).
+    interfaceFor: (type) => interfaceToolsFor(toolset, type),
+    interfaceTools: (id) => toolset.tools.filter((t) => t.interface?.id === id),
     actionsForDatatype: (datatype, packageIsSpecific) => toolset.tools.filter((action) => {
       const supported = [].concat(action.supportedDatatypes ?? [])
       if (supported.length) return supported.includes(datatype.id) || supported.includes("*")
@@ -146,15 +151,15 @@ export function fullTools(doc, { builtins = [], plugins = [] } = {}) {
  * workflow's, and the web. It talks, proposes and sends goals out; the work
  * is done by steps, which see the brief and not the conversation.
  */
-/** Does `doc` lead a brief now? Read off the document as it stands, so it holds from the call after brief_start, mid-run. */
+/** Does `doc` lead a brief now? Read off the document as it stands, so it holds from the call after brief_create or brief_lead, mid-run. */
 export const isLeading = (doc) => !!doc?.brief?.url && !doc?.workflow?.planUrl
 
-export const LEAD_REFUSAL = "This conversation leads a brief, so it does no work on the job itself. Send the work to a workflow step that pursues one of the brief's goals (workflow_start with `goal`), or propose a change to the brief."
+export const LEAD_REFUSAL = "This conversation leads a brief, so it does no work on the job itself. Send the work to a workflow step that pursues one of the brief's goals (workflow_create with `goal`), or change the brief with brief_change."
 
 /**
  * `tool` as a call in `doc` may run it: itself, or — in a session that leads a
  * brief and may not use it — a stand-in that asks nobody and refuses. A run's
- * toolset is built once, before a brief_start in it; this is the rule from
+ * toolset is built once, before a brief_create in it; this is the rule from
  * the next call on.
  */
 export function withinLead(tool, doc) {

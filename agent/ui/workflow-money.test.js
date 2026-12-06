@@ -18,7 +18,7 @@ import { initPlan, PLAN, STEP, budgetOf, canExtend, orchestratorSpend, shouldPau
 import { sessionOutcome, describeProgress, WorkflowDriver, _resetDrivers, EMPTY_RESULT } from "../workflow/driver.js"
 import { waitingIn, budgetWaiting } from "../workflow/waiting.js"
 import { describeBudget } from "./waiting.js"
-import { workflowBudget } from "../workflow/tools.js"
+import { workflowBudget } from "../fixtures/workflow-calls.js"
 import { STOP } from "../session/status.js"
 
 await initSubduction()
@@ -102,7 +102,7 @@ describe("extending a step's budget", () => {
   it("past the cap, extends nothing and puts the request to the person, with what one click does", async () => {
     const { repo, plan } = await toolPlan({ in: 0, out: 0, cost: 4, orchestrator: 4 })
     const out = await workflowBudget.execute({ plan: plan.url, step: "a", add: 5, why: "needs the rest" }, { workflows: { repo } })
-    expect(out).toMatch(/Not given: \$5\.00 is more than the \$2\.00 left/)
+    expect(out).toMatch(/Not given to 'a': \$5\.00 is more than the \$2\.00 left/)
     expect(plan.doc().steps[0].budget).toBeUndefined()
     expect(plan.doc().paused).toMatchObject({ reason: "budget", stopped: ["a"], ask: { stepId: "a", stepTitle: "Step a", need: 5, why: "needs the rest" } })
     const item = budgetWaiting(plan.doc(), plan.url, plan)
@@ -115,7 +115,7 @@ describe("extending a step's budget", () => {
 
   it("requires a reason", async () => {
     const { repo, plan } = await toolPlan({ in: 0, out: 0, cost: 0 })
-    await expect(workflowBudget.execute({ plan: plan.url, step: "a", add: 1 }, { workflows: { repo } })).rejects.toThrow(/Pass `why`/)
+    await expect(workflowBudget.execute({ plan: plan.url, step: "a", add: 1 }, { workflows: { repo } })).rejects.toThrow(/`why`: what the step has done/)
   })
 })
 
@@ -152,7 +152,7 @@ describe("a step out of budget, and the person", () => {
     const roomy = describeProgress({ ...base, limits: { cost: 10 }, usage: { cost: 4, orchestrator: 1 } }, [], [], out)
     expect(roomy).toMatch(/The person has not been asked: you set this budget/)
     expect(roomy).toMatch(/\$5\.00 left under its \$10\.00 cap/)
-    expect(roomy).toMatch(/workflow_budget \{ step, add, why \}/)
+    expect(roomy).toMatch(/workflow_change \{ ops: \[\{ op: "budget", step, add, why \}\] \}/)
     const full = describeProgress({ ...base, limits: { cost: 10 }, usage: { cost: 9, orchestrator: 1 } }, [], [], out)
     expect(full).toMatch(/cap is reached/)
     expect(full).toMatch(/the person is being asked/)

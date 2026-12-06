@@ -1038,7 +1038,7 @@ export function describeProgress(plan, news, waiting = [], outOfBudget = [], { s
       `## Out of budget: ${title(b.stepId)} (${b.stepId})`,
       `It has spent ${dollars(b.spent)} of its ${dollars(b.limit)} and stopped part-way; what it kept and wrote so far is still there. The person has not been asked: you set this budget, so the decision is yours. Look at its session: did it make progress, and what is left?`,
       money.remaining > 0
-        ? `The workflow has ${dollars(money.remaining)} left under its ${dollars(money.limit)} cap (${dollars(money.spent)} spent, your own turns included). Extend it out of that with workflow_budget { step, add, why } — you need no one's leave while it fits — or stop it (workflow_stop; what depends on it will not run), or do the rest differently (workflow_add_steps). Always give a reason.`
+        ? `The workflow has ${dollars(money.remaining)} left under its ${dollars(money.limit)} cap (${dollars(money.spent)} spent, your own turns included). Extend it out of that with workflow_change { ops: [{ op: "budget", step, add, why }] } — you need no one's leave while it fits — or stop it (workflow_stop; what depends on it will not run), or do the rest differently (workflow_change, op add). Always give a reason.`
         : `The workflow's cap is reached (${dollars(money.spent)} of ${dollars(money.limit)}, your own turns included), so the person is being asked to raise it; you are told once they do. Until then do not start work, and tell them briefly what is blocked.`
     )
   }
@@ -1075,7 +1075,7 @@ export function describeProgress(plan, news, waiting = [], outOfBudget = [], { s
     lines.push(
       "",
       `## Out of date: ${st.title} (${st.id})`,
-      `It was built on ${changed.map((id) => `${title(id)} (${id})`).join(", ")}, which ${changed.length === 1 ? "has" : "have"} been reopened or changed since. Steps waiting on it are held. Reopen it (workflow_reopen) to revise its result, or keep it (workflow_keep) if it still stands.`
+      `It was built on ${changed.map((id) => `${title(id)} (${id})`).join(", ")}, which ${changed.length === 1 ? "has" : "have"} been reopened or changed since. Steps waiting on it are held. Reopen it (workflow_reopen) to revise its result, or keep it (workflow_change, op keep) if it still stands.`
     )
   }
   const approvals = waiting.filter((w) => w.kind === "approval")
@@ -1092,7 +1092,7 @@ export function describeProgress(plan, news, waiting = [], outOfBudget = [], { s
   )
   if (plan.status === PLAN.running) {
     lines.push(
-      "If these results call for more work, add steps (workflow_add_steps) or change what waiting steps depend on (workflow_edit_steps). If something shows an earlier result was wrong, reopen that step (workflow_reopen) — a failed or cancelled one too. Otherwise wait — you will hear when more finish."
+      "If these results call for more work, add steps or change what waiting steps depend on (workflow_change, ops add and edit). If something shows an earlier result was wrong, reopen that step (workflow_reopen) — a failed or cancelled one too. Otherwise wait — you will hear when more finish."
     )
   } else {
     lines.push(

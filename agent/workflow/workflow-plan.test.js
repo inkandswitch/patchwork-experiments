@@ -353,7 +353,7 @@ describe("a step's budget has one home", () => {
     const doc = plan([step("a", hasSession ? { sessionUrl: "automerge:a", reopen: { note: "again" } } : {})])
     const errors = editErrors(doc, [{ id: "a", ...fields }])
     expect(errors.length === 0).toBe(allowed)
-    if (!allowed) expect(errors.join()).toMatch(/workflow_budget/)
+    if (!allowed) expect(errors.join()).toMatch(/workflow_change \(op budget\)/)
   })
 })
 

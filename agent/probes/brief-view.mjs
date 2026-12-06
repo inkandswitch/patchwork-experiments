@@ -218,6 +218,7 @@ try {
     ["a decision typed in while the view redraws is kept and saved, the frame unmoved", out.constraint?.kept === true && out.constraint.saved === "Cells must be LFP" && out.constraint.frame === 2],
     ["Check again adds a fresh check to the plan", out.check?.steps?.at(-1) === "check-report-2"],
     ["closing the view removes it", out.disposed === true],
+    ["the Interface panel offers a person's methods and a change through it lands", JSON.stringify(out.panel?.shown) === JSON.stringify(["read", "change", "accept", "decline", "check"]) && /^Changed: Add finding solar-later/.test(out.panel.result ?? "") && JSON.stringify(out.panel.findings) === JSON.stringify(["fridge", "solar-later"])],
     ["nothing threw", !out.error && (out.errors ?? []).length === 0],
   ]
   console.log("\n=== verdict ===")

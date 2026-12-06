@@ -211,7 +211,7 @@ describe("the agent's notes on doc_edit, answered", () => {
     const plan = repo.create({ "@patchwork": { type: "agent-workflow" }, steps: [] })
     const refusing = { ...ctx, repo: { find: async (url) => ({ ...(await repo.find(url)), doc: () => plan.doc(), change() { throw new Error("Sessions and workflow plans are written only by the agent runtime; no tool may change one.") } }) } }
     await expect(docEdit.execute({ url: plan.url, ops: [{ op: "set", path: ["steps", 0], value: {} }] }, refusing)).rejects.toThrow(
-      /written only by the agent runtime.*workflow_add_steps for more steps, workflow_edit_steps for a step that has not started/
+      /written only by the agent runtime.*workflow_change \(ops add, edit, keep, budget\) for more steps or a step that has not started/
     )
   })
 })

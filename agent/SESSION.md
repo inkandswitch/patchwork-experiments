@@ -21,7 +21,7 @@ a `lease`; nothing reads it. There is no `status` field (*Status*).
 | `grants` | `{ [key]: true }`: what the person allowed |
 | `made` | the documents it created or kept, newest first |
 | `usage` | `{ in, out, turns, cached?, cacheWrite?, reasoning?, cost?, costEstimated? }`. Cache reads and writes count within input, and reasoning counts within output. The total uses provider-reported charges when available. A price estimate on any request marks the total as estimated |
-| `watches` | `{ [id]: watch }`, once `doc_watch` makes one |
+| `watches` | `{ [id]: watch }`, once `doc_watch` makes one; `brief`, the lead's watch on its brief's proposals (BRIEF.md) |
 | `tools` | `{ enabled?, disabled?, where? }`: the driver writes `where: "worker"` for a step placed on one; `enabled` and `disabled`, which tools it leaves out, are read, and nothing in the agent writes them |
 | `pinSeq` | the number the newest pinned result was given (a result's `pinned`); the lowest are released first |
 | `workflow` | `{ planUrl, stepId, orchestratorUrl, run, check? }` when it is a step of a plan; `run`, which run of the step its last instructions start (WORKFLOW.md, *The driver*); `check`, `{ goal, criteria, goalVersion, frame }` for a check of a goal (BRIEF.md). Beside it, `brief: { url }` when the session leads a brief |

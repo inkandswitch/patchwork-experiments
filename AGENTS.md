@@ -39,7 +39,13 @@ write plain CSS instead.
   `codemirror-base` package
 - `call` — ephemeral multiplayer via `handle.broadcast` (WebRTC signaling); advanced, large
 - `themes` — bundleless `patchwork:theme` plugins
-- `actions` — headless `patchwork:action` plugins with a zod `argsSchema`
+- `actions` — headless `patchwork:action` plugins with a zod `argsSchema` (Paul's; for new
+  document verbs use a datatype interface instead, below)
+- **Datatype interfaces** — what a package's documents can be worked with, declared once as a
+  `patchwork:skill` with `supportedDatatypes` and `methods`: an agent's tools, an object in code
+  and a panel for people. Contract: `agent/INTERFACES.md`; examples: `assumptions/index.js`
+  (`assumptions-register`), `web-snapshot`, `openfoam`. An `agent:tool` is only for a verb about
+  no one document (`tasks`' `task_run`, `lean`'s `lean_check` on any `.lean` file).
 
 **React — reference for behavior; only copy the approach if the user asked for React:**
 

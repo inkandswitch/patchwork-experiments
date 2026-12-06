@@ -6,8 +6,11 @@ each other run in order and the rest side by side. Because the plan is a
 document and not a script, it can be watched, edited while it runs, resumed
 after a reload, and driven from every page that has it open at once.
 
-`workflow/plan.js` is the model, as functions over the plan as plain data. `workflow/driver.js`
-runs a plan. `workflow/tools.js` is what an orchestrator and a step do to one.
+`workflow/plan.js` is the model; `workflow/driver.js` runs a plan.
+`workflow/workflow-interface.js` is its interface (INTERFACES.md):
+`workflow_create`, `_status`, `_change` (ops add, edit, keep, budget, all or
+none), `_answer`, `_stop`, `_reopen`, `_decide`; `url` defaults to the plan
+the session last started. A step asks with `workflow_request` (`workflow/tools.js`).
 
 ## The plan document
 
@@ -83,10 +86,9 @@ from where things stand and says whether it did.
 | stop | plan running or done | stopped | `stopPlan` |
 | run again | plan done or stopped, something not settled | running | `runAgain` |
 
-The graph changes as the work goes: steps are added, a pending step's
-dependencies edited, a closed step reopened. Reopening with `cascade` reopens
-everything built on it; without, what was built on it is out of date until
-reopened or kept.
+The graph changes as the work goes: steps added, a pending step's `after`
+edited, a closed step reopened — with `cascade`, everything built on it too;
+without, what was built on it is out of date until reopened or kept.
 
 A step cannot change the plan. It asks with `workflow_request` — steps to add,
 steps to reopen — and the call is the request: the driver reads it off the
@@ -159,8 +161,7 @@ running and waits: a person's stop is told to the orchestrator once per notice
 (two pressed at once on two copies may be two), its card says it is stopped
 and waits for a word or for the orchestrator, a word in the session carries it
 on, and `workflow_stop` cancels it. `workflow_answer` and a reopen take the
-step's session over (clear `burst`, a mark nobody may release), and its work
-is asked.
+step's session over (clear `burst`, a mark nobody may release) and ask its work.
 
 One job has one set of permissions: a grant given in any full-access step
 reaches the orchestrator and the other full-access steps, and releases what
@@ -184,9 +185,8 @@ nothing of the person's can reach what it sends. Its session's `scope` names
 the plan and the step, and confines it ([TOOLS.md](TOOLS.md)): its tools open
 only what is in the plan's ledger, at the heads recorded there. Everything it
 fetches and every finding it writes goes into the ledger, is shared with the
-plan's other research steps, and is filed by the driver in the plan's Sources
-folder for people. It is never handed the result of a step that had the
-person's documents.
+plan's other research steps, and is filed in the plan's Sources folder. It is
+never handed the result of a step that had the person's documents.
 
 The ledger is a document of its own, `{ "@patchwork": { type: "agent-ledger"
 }, sources }`, one per plan. `sources` maps each kept document's id to `{ url,
@@ -194,6 +194,6 @@ kind, what, type, source, name, engine, chars, by, at, heads }`: `kind` is
 `source` (read-only) or `finding` (writable by research steps), `by` the step
 that kept it, `heads` the version a step reads. The driver opens it before the
 first research step starts, naming it in the plan only while the plan names
-none. Research steps' kernels write it, from any burst; the driver only reads it,
-and wakes when it changes to file what is new. No agent tool writes a ledger, and a
-step whose plan names none, or names something else, does not run.
+none. Research steps' kernels write it, from any burst; the driver only reads
+it, and files what is new. No agent tool writes a ledger, and a step whose plan
+names none, or names something else, does not run.

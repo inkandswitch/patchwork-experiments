@@ -2,7 +2,7 @@ import { initBrief, BRIEF_VERSION } from "./brief.js"
 
 /**
  * The brief datatype (BRIEF.md): what a job is for, kept apart from the
- * conversation about it. Made by brief_start, or by hand; its view's
+ * conversation about it. Made by brief_create, or by hand; its view's
  * *Discuss* gives it a lead session.
  */
 export const AgentBriefDatatype = {

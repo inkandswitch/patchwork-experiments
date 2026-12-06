@@ -335,11 +335,12 @@ export async function runBurst(ctx, opts) {
   }
 }
 
-/** A turn's top found the session's capabilities changed (brief_start, the Workflows switch): its tools are prepared again. */
+/** A turn's top found the session's capabilities changed (brief_create, brief_lead, the Workflows switch), or its subject: its tools are prepared again. */
 const RETOOL = "retool"
 
 /** What a session can be offered, as a key: its toolset is built for this. */
-const capabilityKey = (doc) => [...sessionCapabilities(doc, { scoped: !!doc?.scope })].sort().join(",")
+// The subject too: a session attached to another document is offered that document's interface.
+const capabilityKey = (doc) => `${[...sessionCapabilities(doc, { scoped: !!doc?.scope })].sort().join(",")}|${doc?.subject ?? ""}`
 
 /** A url without its heads. */
 const bare = (url) => (url == null ? null : String(url).split("#")[0])

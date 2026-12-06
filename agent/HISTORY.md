@@ -1910,3 +1910,34 @@ switch turned on mid-run. A turn's top now compares the session's
 capabilities with those its tools were built for and prepares them again
 (kernel/burst.js `RETOOL`), and a lead's requests and calls follow the
 session as it stands (`withinLead`).
+
+## 2026-12-06: datatype interfaces
+
+The brief's first real run (a patio) showed the tools getting in the way: the
+agent met an empty brief a person had made, had no verb to take it over,
+searched three times for brief_propose (offered only after brief_start), made a
+second brief, and bundled its whole first draft into one proposal of paragraph
+criteria. Behind it was a pattern: each package invented verbs for its
+documents as global `agent:tool`s — the workflow eleven, the brief five, the
+register six — an object interface emulated one verb at a time, reachable by
+the agent alone. Paul's objections to `patchwork:action` named the two other
+halves: it gave an API with no word on what a document is for or why you would
+call a verb, and each verb was found on its own.
+
+So a datatype's interface (INTERFACES.md) is a `patchwork:skill` — the manual —
+that names its datatype and declares its methods (read, change, do, create).
+The same declaration is an agent's tools, met as a whole when a session meets a
+document of the type; an object in code (the `datatype-interfaces` library);
+and the Interface panel for people. The brief and the workflow are this
+package's own; assumptions, openscad, scene, alloy, web-snapshot, fea and
+openfoam were ported, keeping their tool ids (fea and openfoam split a verb
+that both made and changed a document into create, report and link). Lean's
+`lean_check` stays an `agent:tool`: it checks any `.lean` file, not one
+datatype. Paul's packages (actions, todo, llm, jupyter) are untouched.
+
+The brief took the run's lessons with it: findings (with sources) and
+questions an agent writes at once; everything else one proposal per item; a
+criterion is one test of at most 200 characters; `brief_lead` takes a brief
+over; leading writes a watch on the proposals, so a person's decision wakes
+the lead. `workflow_change` folds add, edit, keep and budget into ops
+rehearsed on a copy and applied all or none.

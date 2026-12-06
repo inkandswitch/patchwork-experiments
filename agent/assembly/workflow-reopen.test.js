@@ -25,7 +25,8 @@ import { initSession, STATUS } from "../session/schema.js"
 import { makeTurn, textBlock, noticeBlock } from "../session/blocks.js"
 import { PLAN, STEP, STATE, initPlan, states } from "../workflow/plan.js"
 import { ensureDriver, _resetDrivers, describeProgress } from "../workflow/driver.js"
-import { workflowReopen, workflowKeep, workflowEditSteps, workflowDecide, workflowAddSteps, workflowRequest } from "../workflow/tools.js"
+import { workflowReopen, workflowKeep, workflowEditSteps, workflowDecide, workflowAddSteps } from "../fixtures/workflow-calls.js"
+import { workflowRequest } from "../workflow/tools.js"
 import { STEP_TOOL_IDS, SCOPED_TOOL_IDS } from "../fixtures/tool-ids.js"
 import { statusOf, stopOf, STOP } from "../session/status.js"
 
@@ -144,7 +145,7 @@ describe("reopening", () => {
     }
     const w = await workflow([step("a")], { a: held })
     expect(await until(() => w.at("a").status === STEP.running && w.at("a").sessionUrl)).toBe(true)
-    await w.run((await import("../workflow/tools.js")).workflowStop, { steps: ["a"] })
+    await w.run((await import("../fixtures/workflow-calls.js")).workflowStop, { steps: ["a"] })
     release()
     expect(w.at("a").status).toBe(STEP.cancelled)
     const halted = await w.sessionOf("a")

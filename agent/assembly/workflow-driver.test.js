@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from "vitest"
 import { Repo, initSubduction, stringifyAutomergeUrl } from "@automerge/automerge-repo"
 import { initPlan, PLAN, STEP, DEFAULT_TIER_MODELS, DEFAULT_STEP_BUDGETS, stepPrompt, stepBudget, WITHHELD, RESULT_IN_PROMPT } from "../workflow/plan.js"
-import { workflowBudget, workflowStatus } from "../workflow/tools.js"
+import { workflowBudget, workflowStatus } from "../fixtures/workflow-calls.js"
 import { liftBudget } from "../session/usage.js"
 import { WorkflowDriver, sessionOutcome, describeProgress, keptCounts, _resetDrivers } from "../workflow/driver.js"
 import { scopedRepo } from "../kernel/scope.js"
@@ -187,7 +187,7 @@ describe("telling the orchestrator", () => {
   it("describes a step waiting on a person as running, and says how to continue", () => {
     const text = describeProgress({ title: "W", status: PLAN.running, steps: [step("a", { status: STEP.done, result: "r" })] }, [])
     expect(text).toMatch(/1 done/)
-    expect(text).toMatch(/workflow_add_steps/)
+    expect(text).toMatch(/workflow_change, ops add and edit/)
   })
 })
 

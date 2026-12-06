@@ -41,7 +41,7 @@ export const LEDGER_TYPE = "agent-ledger"
  */
 export const KERNEL_TYPES = ["agent-session", "agent-workflow", LEDGER_TYPE, "agent-brief"]
 
-export const KERNEL_REFUSAL = "Sessions, workflow plans, research ledgers and briefs are written only by the agent runtime; no tool may change one. Propose a change to a brief with brief_propose."
+export const KERNEL_REFUSAL = "Sessions, workflow plans, research ledgers and briefs are written only by the agent runtime; no tool may change one. Change a brief with brief_change: an agent's changes to its goals and frame are proposals a person accepts."
 
 export const isKernel = (doc) => KERNEL_TYPES.includes(doc?.["@patchwork"]?.type)
 
