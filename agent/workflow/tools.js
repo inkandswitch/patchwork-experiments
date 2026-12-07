@@ -11,26 +11,11 @@
 import { STEP_SCHEMA } from "./workflow-meta.js"
 import { validateSteps, states, STATE, STEP, budgetOf, stepBudget, staleInputs, openRequests, requestErrors } from "./plan.js"
 import { dollars } from "../session/usage.js"
-import { activeGoals } from "./brief.js"
 import { ensureDriver, getDriver, keptCounts, sessionHolder } from "./driver.js"
 import { truncate } from "../documents/format.js"
 import { sessionDoc } from "../tools/sources.js"
 
 export { STEP_SCHEMA } from "./workflow-meta.js"
-
-/**
- * Why these steps' goals do not fit the brief: each names an active goal of
- * the brief at `briefUrl`, and there is one. Empty when they fit.
- */
-export async function goalErrors(repo, briefUrl, steps) {
-  const named = (steps ?? []).filter((s) => s?.goal)
-  if (!named.length) return []
-  if (!briefUrl) return [`${named.map((s) => `'${s.id}'`).join(", ")} name${named.length === 1 ? "s" : ""} a goal, but this workflow pursues no brief. Start one with brief_create, or leave 'goal' out.`]
-  const brief = await repo.find(briefUrl).then((h) => h.doc(), () => null)
-  if (!brief) return ["The brief this workflow pursues cannot be opened here."]
-  const active = new Set(activeGoals(brief).map((g) => g.id))
-  return named.filter((s) => !active.has(s.goal)).map((s) => `'${s.id}': no goal '${s.goal}' in the brief${(brief.goals ?? []).some((g) => g.id === s.goal) ? " (it was dropped)" : ""}. Goals: ${[...active].join(", ") || "none yet — draft some with brief_change and wait for the person to merge them"}.`)
-}
 
 /** What these tools work through, or why they cannot work here. */
 function workflows(ctx) {

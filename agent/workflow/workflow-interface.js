@@ -13,8 +13,7 @@
 
 import { initPlan, newStep, validateSteps, STEP, DEFAULT_LIMITS, tierModelsFor, budgetOf, canExtend, askForBudget, startBudget, requestOf, decideRequest, reopenErrors, reopenSteps, keepSteps, editSteps, runAgain, writable, changePlan } from "./plan.js"
 import { liftBudget, dollars } from "../session/usage.js"
-import { changeBrief, linkPlan } from "./brief.js"
-import { goalErrors, drive, described, describePlan, budgetLine, lastPlanUrl } from "./tools.js"
+import { drive, described, describePlan, budgetLine, lastPlanUrl } from "./tools.js"
 import { meta } from "./workflow-meta.js"
 
 export { meta }
@@ -41,12 +40,10 @@ async function opErrors(plan, ops, repo) {
     const at = `op ${i + 1} (${op?.op ?? "?"})`
     try {
       if (op?.op === "add") {
-        const bad = [...validateSteps(scratch, op.steps), ...(await goalErrors(repo, scratch.briefUrl ?? null, op.steps))]
+        const bad = validateSteps(scratch, op.steps)
         if (bad.length) throw new Error(bad.join("; "))
         for (const step of op.steps) scratch.steps.push(newStep(step))
       } else if (op?.op === "edit") {
-        const goals = await goalErrors(repo, scratch.briefUrl ?? null, (op.steps ?? []).filter((s) => s?.goal))
-        if (goals.length) throw new Error(goals.join("; "))
         editSteps(scratch, op.steps)
       } else if (op?.op === "keep") keepSteps(scratch, op.ids)
       else if (op?.op === "budget") {
@@ -99,9 +96,7 @@ export const methods = {
     if (!settings.enabled) throw new Error("Workflows are switched off for this session. The person can turn them on in the agent's settings.")
     const limits = { ...DEFAULT_LIMITS, ...Object.fromEntries(Object.entries({ parallel: settings.parallel, steps: settings.steps, cost: settings.cost }).filter(([, v]) => v != null)) }
     const repo = repoOf(ctx)
-    // A conversation that leads a brief pursues it: its steps may name goals.
-    const briefUrl = session?.brief?.url ?? null
-    const errors = [...validateSteps({ steps: [], limits }, args.steps), ...(await goalErrors(repo, briefUrl, args.steps))]
+    const errors = validateSteps({ steps: [], limits }, args.steps)
     if (errors.length) throw new Error(`The plan cannot run:\n- ${errors.join("\n- ")}`)
     // Where the research steps' kept sources and findings are filed for the
     // person. Made here, once: two tabs driving one plan could each make one.
@@ -118,10 +113,8 @@ export const methods = {
         limits,
         steps: args.steps,
         sourcesFolderUrl: folder.url,
-        briefUrl,
       })
     )
-    if (briefUrl) changeBrief(await repo.find(briefUrl), (d) => linkPlan(d, handle.url))
     await drive(handle.url, ctx)
     return {
       text: `${describePlan(handle.doc(), handle.url)}\n\nRunning. You will be woken as steps finish; there is nothing to wait for in this turn.`,
@@ -214,7 +207,7 @@ export const methods = {
     const add = request.add ?? []
     const reopen = request.reopen ?? []
     if (reopen.length && typeof args.cascade !== "boolean") throw new Error("This request reopens steps: say `cascade`, true or false (see workflow_reopen).")
-    const errors = [...(add.length ? validateSteps(plan, add) : []), ...(await goalErrors(repo, plan.briefUrl ?? null, add)), ...(reopen.length ? reopenErrors(plan, reopen) : [])]
+    const errors = [...(add.length ? validateSteps(plan, add) : []), ...(reopen.length ? reopenErrors(plan, reopen) : [])]
     if (errors.length) throw new Error(`It no longer fits the plan:\n- ${errors.join("\n- ")}\nDecline it, and do what is right with workflow_change or workflow_reopen.`)
     let interrupt = []
     changePlan(handle, (d) => {

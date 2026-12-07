@@ -69,11 +69,6 @@ export const isUpfront = (tool) => tool?.upfront === true
  * request's prefix stays byte-stable as the work finds more.
  */
 export function requestSchemas(toolset, doc) {
-  if (isLeading(doc)) return discoveredSchemas({ ...toolset, schemas: toolset.schemas.filter((s) => leadMay(toolset.get(s.id))) }, doc)
-  return discoveredSchemas(toolset, doc)
-}
-
-function discoveredSchemas(toolset, doc) {
   if (!toolset.get("registry_list") || Array.isArray(doc.tools?.enabled)) return toolset.schemas
   const turns = (doc.turns ?? []).filter((turn) => !turn.streaming)
   const { startIndex } = summaryWindow(turns)
@@ -139,39 +134,9 @@ export function fullTools(doc, { builtins = [], plugins = [] } = {}) {
   const enabled = doc?.tools?.enabled
   const disabled = doc?.tools?.disabled ?? []
   const placement = doc?.tools?.where ?? null
-  const lead = has.has("lead")
   return (Array.isArray(enabled) ? all.filter((tool) => enabled.includes(tool.id)) : all).filter(
-    (tool) => !disabled.includes(tool.id) && offered(tool, has) && fitsPlacement(tool, placement) && (!lead || leadMay(tool)),
+    (tool) => !disabled.includes(tool.id) && offered(tool, has) && fitsPlacement(tool, placement),
   )
-}
-
-/**
- * What a session leading a brief may use (BRIEF.md, *The lead's tools*):
- * tools that only read or touch its own session, the brief's and the
- * workflow's, and the web. It talks, proposes and sends goals out; the work
- * is done by steps, which see the brief and not the conversation.
- */
-/** Does `doc` lead a brief now? Read off the document as it stands, so it holds from the call after brief_create or brief_lead, mid-run. */
-export const isLeading = (doc) => !!doc?.brief?.url && !doc?.workflow?.planUrl
-
-export const LEAD_REFUSAL = "This conversation leads a brief, so it does no work on the job itself. Send the work to a workflow step that pursues one of the brief's goals (workflow_create with `goal`), or change the brief with brief_change."
-
-/**
- * `tool` as a call in `doc` may run it: itself, or — in a session that leads a
- * brief and may not use it — a stand-in that asks nobody and refuses. A run's
- * toolset is built once, before a brief_create in it; this is the rule from
- * the next call on.
- */
-export function withinLead(tool, doc) {
-  if (!tool || !isLeading(doc) || leadMay(tool)) return tool
-  return Object.freeze({ ...tool, risk: "read", alwaysAsk: undefined, askWhen: undefined, execute: () => { throw new Error(LEAD_REFUSAL) } })
-}
-
-export const leadMay = (tool) => {
-  const risk = tool.risk ?? "write"
-  if (risk === "read" || risk === "self") return true
-  if ((tool.needs ?? []).some((n) => n === "briefs" || n === "workflows")) return true
-  return tool.group === "web"
 }
 
 /**

@@ -41,10 +41,6 @@ export const STEP_SCHEMA = {
       type: "string",
       description: "The step's main document, as its automerge: URL: the report it writes, the model it edits. The step's session is attached to it, so doc_read, doc_edit and doc_watch work on it without a url. Without one, the step passes a url on every call. Not for research steps.",
     },
-    goal: {
-      type: "string",
-      description: "The id of the goal in this conversation's brief that this step pursues, when there is a brief. The step is handed the brief's problem, that goal, its criteria, the constraints and the decisions. When every step pursuing a goal is done, a fresh session checks the goal's criteria against what they made; you do not check it yourself.",
-    },
     access: {
       type: "string",
       enum: ["full", "web"],
@@ -64,7 +60,7 @@ const OP_SCHEMA = {
   required: ["op"],
   properties: {
     op: { type: "string", enum: ["add", "edit", "keep", "budget"], description: "add: new steps. edit: steps that have not started. keep: out-of-date steps whose results still stand. budget: give one step more to spend." },
-    steps: { type: "array", items: { type: "object" }, description: "add: whole steps (id, title, prompt, where, tier, why, and after, budget, tools, subject, goal, access as needed). edit: per step its id and only the fields that change (after, prompt, title, tier, where, why, budget, tools, subject, goal). keep: not used — give `ids`." },
+    steps: { type: "array", items: { type: "object" }, description: "add: whole steps (id, title, prompt, where, tier, why, and after, budget, tools, subject, access as needed). edit: per step its id and only the fields that change (after, prompt, title, tier, where, why, budget, tools, subject). keep: not used — give `ids`." },
     ids: { type: "array", items: { type: "string" }, description: "keep: the ids of out-of-date steps whose results still stand." },
     step: { type: "string", description: "budget: the step's id." },
     add: { type: "number", description: "budget: dollars to add to what it may spend." },

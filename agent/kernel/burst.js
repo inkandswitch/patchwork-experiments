@@ -335,7 +335,7 @@ export async function runBurst(ctx, opts) {
   }
 }
 
-/** A turn's top found the session's capabilities changed (brief_create, brief_lead, the Workflows switch), or its subject: its tools are prepared again. */
+/** A turn's top found the session's capabilities changed (the Workflows switch), or its subject: its tools are prepared again. */
 const RETOOL = "retool"
 
 /** What a session can be offered, as a key: its toolset is built for this. */

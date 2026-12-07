@@ -17,21 +17,16 @@
  *       outcome,                         driver.js sessionOutcome, for a running step
  *       waiting: [item],                 workflow/waiting.js waitingIn, when it waits on a person
  *       scopeOk,                         for a running research step: confined as its plan says
- *       verdict,                         for a check: its last goal_verdict call's input, or null
- *       check,                           for a check: what its session was asked to judge (session.workflow.check)
  *     } },
- *     planUrl,                           the plan's url, which keys its checks' evaluations
- *     brief,                             the brief the plan pursues (BRIEF.md), when it names one
+ *     planUrl,                           the plan's url
  *     orchestratorCost,                  what the orchestrating session has spent, when known
  *     reasons: { [sessionUrl]: text },   why asking for a step's work failed, or its run ended, when not quietly
  *   }
  *
  * The actions, in the order they come:
  *
- *   { type: "dedupe" }                    drop the later of two steps a crossing gave one id
  *   { type: "cancel", stepIds, reason }   research steps whose scope is not theirs
  *   { type: "finish", stepId, result, at }
- *   { type: "evaluation", key, evaluation }  a check finished: its verdicts, for the brief
  *   { type: "fail", stepId, error, at }
  *   { type: "requests", requests }        what steps asked for, new to the plan
  *   { type: "waiting", waiting, outOfBudget }  what running steps wait on, for the news:
@@ -41,7 +36,6 @@
  *   { type: "usage", usage }              the plan's spend, when it has changed
  *   { type: "shareGrants" }               one job, one set of permissions
  *   { type: "fileSources" }               what research steps kept, filed for people
- *   { type: "check", step }               a goal's pursuit is done and unjudged: a check step, which starts on a later tick
  *   { type: "run", sessionUrl }           a running step's work is asked for, and its session followed here
  *   { type: "ledger" }                    open the plan's ledger: a research step is about to start, and there is none
  *   { type: "start", stepId }             a ready step begins, in a new session
@@ -53,33 +47,8 @@
  * A plan that is not running gets only the report.
  */
 
-import { isCheckStep, PLAN, STEP, toStart, isSettled, shouldPause, orchestratorSpend, newRequest, finishStep, failStep, cancelStep, beginStep, pausePlan, settlePlan } from "./plan.js"
+import { PLAN, STEP, toStart, isSettled, shouldPause, orchestratorSpend, newRequest, finishStep, failStep, cancelStep, beginStep, pausePlan, settlePlan } from "./plan.js"
 
-import { activeGoals, checkNeeded, checkStep, duplicateSteps, dropDuplicates, evaluationKey, wholeVerdicts } from "./brief.js"
-
-/**
- * What a finished check found, for the brief: its verdicts made whole against
- * the criteria its session was asked about, and what it judged — the goal's
- * version and the frame it was written under, the pursuit's versions it began
- * on.
- */
-export function evaluationOf(step, seen, planUrl, now) {
-  const asked = seen?.check ?? {}
-  const criteria = (asked.criteria ?? []).map((c) => (typeof c === "string" ? { id: c } : c))
-  const given = seen?.verdict ?? null
-  return {
-    goal: step.goal,
-    goalVersion: step.check?.goalVersion ?? asked.goalVersion ?? null,
-    frame: step.check?.frame ?? asked.frame ?? null,
-    inputs: { ...(step.inputs ?? {}) },
-    verdicts: wholeVerdicts(criteria, given),
-    summary: given ? String(given.summary ?? "") : "The check ended without giving a verdict.",
-    planUrl: planUrl ?? null,
-    stepId: step.id,
-    sessionUrl: step.sessionUrl ?? null,
-    at: now,
-  }
-}
 
 /** Why a research step whose scope was changed is cancelled. */
 export const SCOPE_REMOVED = "its research scope was removed"
@@ -108,14 +77,6 @@ export function decide(plan, observations = {}, now = Date.now()) {
   const seen = (step) => (step.sessionUrl ? sessions[step.sessionUrl] ?? null : null)
   const next = JSON.parse(JSON.stringify(plan))
   const actions = []
-  const brief = next.briefUrl ? observations.brief ?? null : null
-
-  // Two pages that added the same check in a crossing left two steps of one
-  // id: the first stands, as a step's burst reads it (kernel/burst.js).
-  if (duplicateSteps(next).length) {
-    actions.push({ type: "dedupe" })
-    dropDuplicates(next)
-  }
 
   // A research step runs confined or not at all. Its run refuses an
   // unconfined session too (kernel/scope.js); this ends the step in the plan.
@@ -149,7 +110,6 @@ export function decide(plan, observations = {}, now = Date.now()) {
     } else if (outcome.state === "done") {
       actions.push({ type: "finish", stepId: step.id, result: outcome.result, at: now })
       finishStep(next, step.id, { result: outcome.result, now })
-      if (isCheckStep(step) && brief) actions.push({ type: "evaluation", key: evaluationKey(observations.planUrl, step.id), evaluation: evaluationOf(step, seen(step), observations.planUrl, now) })
     } else {
       const error = observations.reasons?.[step.sessionUrl] ?? UNKNOWN_FAILURE
       actions.push({ type: "fail", stepId: step.id, error, at: now })
@@ -184,25 +144,10 @@ export function decide(plan, observations = {}, now = Date.now()) {
   // that from asking twice for what a task already saw (runners/ask.js).
   for (const step of next.steps) if (step.status === STEP.running && step.sessionUrl) actions.push({ type: "run", sessionUrl: step.sessionUrl })
 
-  // A goal whose pursuit is done and has not been judged as it stands gets a
-  // check (brief.js checkNeeded): added now, started on a later tick, so a
-  // crossing that added it twice is put right before either begins.
-  const added = new Set()
-  if (brief) {
-    for (const goal of activeGoals(brief)) {
-      const need = checkNeeded(brief, next, goal.id)
-      if (!need) continue
-      const step = checkStep(next, goal, need)
-      actions.push({ type: "check", step })
-      next.steps.push(step)
-      added.add(step.id)
-    }
-  }
-
   // Start what is ready. A research step keeps into the plan's ledger and
   // reads only from it, so the ledger is opened first, once per plan.
   const statuses = Object.fromEntries(Object.entries(sessions).map(([url, s]) => [url, s?.status ?? null]))
-  const starting = toStart(next, statuses).filter((id) => !added.has(id))
+  const starting = toStart(next, statuses)
   if (!next.ledgerUrl && starting.some((id) => next.steps.find((s) => s.id === id).access === "web")) actions.push({ type: "ledger" })
   for (const id of starting) {
     const step = next.steps.find((s) => s.id === id)

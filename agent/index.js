@@ -9,7 +9,6 @@
  * here are plain data, importing only workflow/constants.js.
  */
 
-import { meta as briefInterface } from "./workflow/brief-meta.js"
 import { meta as workflowInterface } from "./workflow/workflow-meta.js"
 
 export const plugins = [
@@ -60,28 +59,6 @@ export const plugins = [
     },
   },
   {
-    type: "patchwork:datatype",
-    id: "agent-brief",
-    name: "Agent Brief",
-    description: "What a job is for, kept apart from the conversation about it: the problem, goals and how each is judged, constraints, decisions and open questions. Goals are pursued by workflow steps and judged by fresh checks.",
-    icon: "Target",
-    async load() {
-      return (await import("./workflow/brief-datatype.js")).AgentBriefDatatype
-    },
-  },
-  {
-    // A brief: its goals and their state, what the lead's draft changes, and the way to the discussion.
-    type: "patchwork:tool",
-    id: "agent-brief",
-    name: "Brief",
-    icon: "Target",
-    supportedDatatypes: ["agent-brief"],
-    async load() {
-      const { BriefView } = await import("./ui/brief-view.js")
-      return (handle, element) => BriefView(handle, element)
-    },
-  },
-  {
     // Any document's interface, for a person: what it is for, and its methods as forms (INTERFACES.md).
     type: "patchwork:tool",
     id: "interface",
@@ -103,15 +80,7 @@ export const plugins = [
     },
   },
   {
-    // The brief's interface; its manual is the built-in skill of the same name.
-    ...briefInterface,
-    async load() {
-      const [{ methods }, { BUILTIN_SKILLS }] = await Promise.all([import("./workflow/brief-interface.js"), import("./knowledge/builtin-skills.js")])
-      return { documentation: BUILTIN_SKILLS.find((s) => s.name === briefInterface.id).body, methods }
-    },
-  },
-  {
-    // The workflow's interface, likewise.
+    // The workflow's interface; its manual is the built-in skill of the same name.
     ...workflowInterface,
     async load() {
       const [{ methods }, { BUILTIN_SKILLS }] = await Promise.all([import("./workflow/workflow-interface.js"), import("./knowledge/builtin-skills.js")])

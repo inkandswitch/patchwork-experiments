@@ -33,15 +33,13 @@ const { decodeHeads, encodeHeads } = AutomergeRepo
 export const LEDGER_TYPE = "agent-ledger"
 
 /**
- * The documents only the runtime writes: sessions, workflow plans, research
- * ledgers and briefs. A brief is changed by a person in its view, by a person
- * merging the lead's draft of it, and by the driver recording a check's
- * verdicts (BRIEF.md) — never by a tool's edit, which would let an agent move
- * its own goalposts.
+ * The documents only the runtime writes: sessions, workflow plans and
+ * research ledgers. A session's `delegation` (a judge's recorded answer among
+ * it) is trusted because no tool can write one.
  */
-export const KERNEL_TYPES = ["agent-session", "agent-workflow", LEDGER_TYPE, "agent-brief"]
+export const KERNEL_TYPES = ["agent-session", "agent-workflow", LEDGER_TYPE]
 
-export const KERNEL_REFUSAL = "Sessions, workflow plans, research ledgers and briefs are written only by the agent runtime; no tool may change one. Change a brief with brief_change: an agent's changes to its goals and frame go into its draft of the brief, which a person merges."
+export const KERNEL_REFUSAL = "Sessions, workflow plans and research ledgers are written only by the agent runtime; no tool may change one."
 
 export const isKernel = (doc) => KERNEL_TYPES.includes(doc?.["@patchwork"]?.type)
 

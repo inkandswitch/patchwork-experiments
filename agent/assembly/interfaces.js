@@ -6,10 +6,9 @@
  */
 
 import { interfaceTools } from "../interfaces/tools.js"
-import brief from "../workflow/brief-interface.js"
 import workflow from "../workflow/workflow-interface.js"
 
 /** `[{ meta, methods, builtin }]` */
-export const BUILTIN_INTERFACES = Object.freeze([brief, workflow])
+export const BUILTIN_INTERFACES = Object.freeze([workflow])
 
 export const builtinInterfaceTools = () => BUILTIN_INTERFACES.flatMap(({ meta, methods, builtin }) => interfaceTools(meta, async () => methods, { builtin }))

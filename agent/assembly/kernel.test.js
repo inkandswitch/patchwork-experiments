@@ -409,7 +409,7 @@ describe("the legitimate writers", () => {
   const using = (pattern) => tools.filter((f) => pattern.test(readFileSync(join(root, f), "utf8")))
 
   it("only the workflow's tools and interfaces reach for ctx.workflows", () => {
-    expect(using(/ctx\.workflows/)).toEqual(["workflow/brief-interface.js", "workflow/tools.js", "workflow/workflow-interface.js"])
+    expect(using(/ctx\.workflows/)).toEqual(["workflow/tools.js", "workflow/workflow-interface.js"])
   })
 
   it("only tools/naming.js writes through ctx.session", () => {
@@ -459,12 +459,7 @@ describe("the legitimate writers", () => {
     expect(toolset.get("extra_tool")).toBeTruthy()
     for (const t of toolset.tools) {
       const given = privileged(t)
-      if (t.needs?.includes("briefs")) {
-        // The real repo, and a way to lead a brief: never a writer of the session.
-        expect(Object.keys(given).sort(), t.id).toEqual(t.needs.includes("workflows") ? ["briefs", "workflows"] : ["briefs"])
-        expect(Object.keys(given.briefs).sort()).toEqual(["lead", "repo", "watchDraft"])
-        expect(given.briefs.repo).toBe(runner.repo)
-      } else if (WORKFLOW_TOOL_IDS.includes(t.id)) {
+      if (WORKFLOW_TOOL_IDS.includes(t.id)) {
         expect(Object.keys(given), t.id).toEqual(["workflows"])
         // A burst runs in a pool's worker, and is handed no way of starting
         // a step's session: the plan is driven from a page (workflow/tools.js drive).

@@ -20,7 +20,6 @@ import recallTools from "../tools/recall.js"
 import noteTools from "../knowledge/notes.js"
 import guideTools from "../knowledge/guides.js"
 import workflowTools from "../workflow/tools.js"
-import briefTools from "../workflow/brief-tools.js"
 import skillTools from "../knowledge/skills.js"
 import buildTools from "../tools/build.js"
 import testingTools from "../tools/testing.js"
@@ -28,7 +27,7 @@ import screenshotTools from "../tools/screenshot.js"
 import watchTools from "../tools/watch.js"
 import { BUILTIN_INTERFACES, builtinInterfaceTools } from "./interfaces.js"
 
-export const BUILTIN_TOOLS = Object.freeze([...docTools, ...watchTools, ...folderTools, ...environmentTools, ...webTools, ...skillTools, ...buildTools, ...testingTools, ...screenshotTools, ...checkingTools, ...discoveryTools, ...httpTools, ...readSourceTools, ...fileSourceTools, ...findingTools, ...citingTools, ...askTools, ...namingTools, ...recallTools, ...noteTools, ...guideTools, ...workflowTools, ...briefTools, ...builtinInterfaceTools()])
+export const BUILTIN_TOOLS = Object.freeze([...docTools, ...watchTools, ...folderTools, ...environmentTools, ...webTools, ...skillTools, ...buildTools, ...testingTools, ...screenshotTools, ...checkingTools, ...discoveryTools, ...httpTools, ...readSourceTools, ...fileSourceTools, ...findingTools, ...citingTools, ...askTools, ...namingTools, ...recallTools, ...noteTools, ...guideTools, ...workflowTools, ...builtinInterfaceTools()])
 
 /** The ids of this package's own interfaces (assembly/interfaces.js), which the registry also lists. */
 export const builtinInterfaceIds = () => new Set(BUILTIN_INTERFACES.map((i) => i.meta.id))

@@ -1,6 +1,6 @@
 /**
  * The Interface panel and the library behind it (INTERFACES.md, *People*,
- * *Code*), on the brief's own interface as the registry lists it: a person's
+ * *Code*), on a small interface declared here as a package would: a person's
  * calls go through the same methods an agent's do, as a person.
  */
 
@@ -8,15 +8,43 @@ import { describe, it, expect, beforeEach } from "vitest"
 import { Repo, initSubduction } from "@automerge/automerge-repo"
 import { InterfacePanel, fieldFor, valueOf } from "./interface-panel.js"
 import { open, create, interfacesOf } from "../interfaces/open.js"
-import { meta, methods } from "../workflow/brief-interface.js"
-import { initBrief } from "../workflow/brief.js"
 
 await initSubduction()
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 30))
 beforeEach(() => document.body.replaceChildren())
 
-/** A registry as Patchwork's, listing the brief's interface. */
+/** A tally: a count a person or an agent adds to, that only an agent may claim. */
+const meta = {
+  type: "patchwork:skill",
+  id: "tally-sheet",
+  name: "Tally",
+  description: "A running count of something, kept as a document.",
+  supportedDatatypes: ["tally"],
+  methods: {
+    read: { kind: "read", description: "The count as it stands." },
+    add: { kind: "change", description: "Add to the count.", args: { type: "object", properties: { edits: { type: "array", items: { type: "object" }, description: "Each `{ by }`: how much to add." } }, required: ["edits"] } },
+    check: { kind: "do", description: "Say whether the count is positive." },
+    claim: { kind: "do", description: "An agent's own.", actors: ["agent"] },
+    create: { kind: "create", description: "Make a tally.", args: { type: "object", properties: { title: { type: "string", description: "Its name." } } } },
+  },
+}
+const methods = {
+  read: (handle) => `${handle.doc().title}: ${handle.doc().count}`,
+  add(handle, { edits }) {
+    if (!Array.isArray(edits) || edits.some((e) => !Number.isFinite(e?.by))) throw new Error("That cannot be changed: each edit needs a number `by`.")
+    handle.change((d) => (d.count += edits.reduce((n, e) => n + e.by, 0)))
+    return `Changed: count is ${handle.doc().count}.`
+  },
+  check: (handle) => (handle.doc().count > 0 ? "positive" : "not positive"),
+  claim: () => "claimed",
+  create: async ({ title }, ctx) => {
+    const handle = ctx.repo.create({ "@patchwork": { type: "tally" }, title: title ?? "Tally", count: 0 })
+    return { text: "made", doc: { url: handle.url, kind: "tally" } }
+  },
+}
+
+/** A registry as Patchwork's, listing the interface. */
 const registry = {
   all: () => [meta],
   load: async (id) => (id === meta.id ? { ...meta, module: { documentation: "the manual", methods } } : null),
@@ -24,11 +52,8 @@ const registry = {
 
 function setup(over = () => {}) {
   const repo = new Repo({ network: [] })
-  const brief = repo.create({})
-  brief.change((d) => {
-    initBrief(d, { title: "Patio" })
-    over(d)
-  })
+  const brief = repo.create({ "@patchwork": { type: "tally" }, title: "Patio", count: 0 })
+  brief.change((d) => over(d))
   const element = document.createElement("div")
   document.body.append(element)
   const cleanup = InterfacePanel(brief, element, { repo, registry })
@@ -41,28 +66,27 @@ describe("the Interface panel", () => {
   it("says what the document is for, and offers each method a person may call — not an agent's own, nor make", async () => {
     const { element } = setup()
     await tick()
-    expect(element.querySelector("h2").textContent).toBe("Brief")
+    expect(element.querySelector("h2").textContent).toBe("Tally")
     expect(element.textContent).toContain(meta.description)
     const shown = [...element.querySelectorAll("[data-method]")].map((c) => c.dataset.method)
-    expect(shown).toEqual(["read", "change", "check"])
+    expect(shown).toEqual(["read", "add", "check"])
   })
 
-  it("a person's change applies at once, to the brief", async () => {
+  it("a person's change applies at once", async () => {
     const { brief, element } = setup()
     await tick()
-    const change = card(element, "change")
-    change.querySelector('[name="edits"]').value = JSON.stringify([{ op: "problem", text: "A patio for all weathers" }])
+    const change = card(element, "add")
+    change.querySelector('[name="edits"]').value = JSON.stringify([{ by: 3 }])
     change.querySelector("form").requestSubmit()
     await tick()
-    expect(brief.doc().problem).toBe("A patio for all weathers")
-    expect(brief.doc()["@patchwork"].mainDraftUrl).toBe(undefined)
-    expect(change.querySelector(".agent-iface-result").textContent).toContain("Changed: Problem: A patio for all weathers.")
+    expect(brief.doc().count).toBe(3)
+    expect(change.querySelector(".agent-iface-result").textContent).toContain("Changed: count is 3.")
   })
 
   it("says why a call failed, and what a field needs", async () => {
     const { element } = setup()
     await tick()
-    const change = card(element, "change")
+    const change = card(element, "add")
     const result = () => change.querySelector(".agent-iface-result")
     change.querySelector("form").requestSubmit()
     await tick()
@@ -71,7 +95,7 @@ describe("the Interface panel", () => {
     change.querySelector("form").requestSubmit()
     await tick()
     expect(result().textContent).toBe("edits is not JSON.")
-    change.querySelector('[name="edits"]').value = JSON.stringify([{ op: "drop-goal", id: "g9" }])
+    change.querySelector('[name="edits"]').value = JSON.stringify([{ by: "lots" }])
     change.querySelector("form").requestSubmit()
     await tick()
     expect(result().textContent).toMatch(/^That cannot be changed:/)
@@ -113,16 +137,16 @@ describe("the Interface panel", () => {
 describe("a document as an object", () => {
   it("open gives the methods its actor may call, and create makes one", async () => {
     const repo = new Repo({ network: [] })
-    const made = await create("agent-brief", { title: "Patio" }, { repo, registry })
-    expect(made.doc.kind).toBe("agent-brief")
-    const brief = await open(made.doc.url, { repo, registry })
-    expect(Object.keys(brief).filter((k) => typeof brief[k] === "function")).toEqual(["read", "change", "check"])
-    await brief.change({ edits: [{ op: "add", kind: "finding", id: "rain", text: "Victoria gets about 600 mm of rain a year", source: "https://example.com/climate" }] })
-    expect(await brief.read()).toContain("rain: Victoria gets about 600 mm of rain a year (https://example.com/climate)")
+    const made = await create("tally", { title: "Patio" }, { repo, registry })
+    expect(made.doc.kind).toBe("tally")
+    const tally = await open(made.doc.url, { repo, registry })
+    expect(Object.keys(tally).filter((k) => typeof tally[k] === "function")).toEqual(["read", "add", "check"])
+    await tally.add({ edits: [{ by: 2 }, { by: 5 }] })
+    expect(await tally.read()).toBe("Patio: 7")
 
     const asAgent = await open(made.doc.url, { repo, registry, actor: { kind: "agent", session: "automerge:someone" } })
-    expect(asAgent.accept).toBeUndefined()
-    expect(typeof asAgent.lead).toBe("function")
+    expect(typeof asAgent.claim).toBe("function")
+    expect(tally.claim).toBeUndefined()
     expect(interfacesOf(registry, "note")).toEqual([])
     await expect(open(repo.create({ "@patchwork": { type: "note" } }).url, { repo, registry })).rejects.toThrow("A note has no interface installed.")
   })

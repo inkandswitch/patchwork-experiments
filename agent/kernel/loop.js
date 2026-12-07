@@ -30,7 +30,7 @@ import { batchedAppender } from "./store.js"
 import { presentCall, runTool } from "./tool.js"
 import { withFileData } from "../documents/files.js"
 import { isInterruption } from "../net/network.js"
-import { discoveryContext, requestSchemas, withinLead } from "./toolset.js"
+import { discoveryContext, requestSchemas } from "./toolset.js"
 import { callNeeds } from "./placement.js"
 
 /**
@@ -777,7 +777,7 @@ async function streamTurn(opts) {
         return
       }
       for (const call of calls) {
-        const tool = withinLead(toolset.get(call.name), d)
+        const tool = toolset.get(call.name)
         // What the call asks of the person, worked out here, where the tool is
         // known, and kept on the call while it waits: whoever decides about it
         // later has only the document (session/grants.js).
@@ -837,7 +837,7 @@ async function executeCalls(opts) {
     if (signal?.aborted) return stillOurs() ? finish(store, OUTCOME.aborted, emit) : { outcome: OUTCOME.aborted, reason: NOT_OURS }
     if (!stillOurs()) return { outcome: OUTCOME.aborted, reason: NOT_OURS }
 
-    const tool = withinLead(toolset.get(call.tool), store.doc())
+    const tool = toolset.get(call.tool)
     const where = callNeeds(call, tool, store.doc().tools?.where)
 
     // A call this run cannot execute parks the session rather than failing
