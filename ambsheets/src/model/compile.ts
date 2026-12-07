@@ -61,7 +61,9 @@ export type AmbSpec =
    */
   | { kind: 'derived'; base: 'normal' | 'uniform'; description: string }
   /** Some values in one of every possible order. */
-  | { kind: 'permutation'; values: BasicRawValue[] };
+  | { kind: 'permutation'; values: BasicRawValue[] }
+  /** k of some values, in no particular order. */
+  | { kind: 'combination'; values: BasicRawValue[]; k: number };
 
 /** One choice: an amb, as written somewhere in the sheet. */
 export interface AmbInfo {
@@ -182,6 +184,14 @@ export function ambSize(spec: AmbSpec): number {
       for (let n = 2; n <= spec.values.length; n++) orders *= n;
       return orders;
     }
+    case 'combination': {
+      // n choose k, a factor at a time (each partial product is itself a whole number)
+      const n = spec.values.length;
+      const k = Math.min(spec.k, n - spec.k);
+      let ways = 1;
+      for (let i = 1; i <= k; i++) ways = (ways * (n - k + i)) / i;
+      return Math.round(ways);
+    }
     default:
       return Infinity;
   }
@@ -189,6 +199,12 @@ export function ambSize(spec: AmbSpec): number {
 
 /** True for a choice among a known list of options (as opposed to a number, or an order). */
 export const isChoice = (spec: AmbSpec) => spec.kind === 'discrete' || spec.kind === 'pick';
+
+/**
+ * True for an amb whose possibilities are numbered, so that a run of them can be meant
+ * (see patterns.ts): a choice's options, or the ways of choosing of a combination.
+ */
+export const isNumbered = (spec: AmbSpec) => isChoice(spec) || spec.kind === 'combination';
 
 /**
  * The distinct options of an amb that is a choice among known things. A value that is
@@ -376,9 +392,11 @@ export function compileSheet(data: unknown): CompiledSheet {
       case 'range': {
         const cells = rangeCells(node);
         if (isError(cells)) return () => cells;
-        const readers = cells.addrs.map((addr) => reader(addr, refs));
+        const varying = new Set<string>();
+        const readers = cells.addrs.map((addr) => reader(addr, varying));
+        for (const addr of varying) refs.add(addr);
         const numCols = cells.numCols;
-        return (s) => {
+        const build: CellFn = (s) => {
           const range: BasicRawValue[][] = [];
           for (let i = 0; i < readers.length; i++) {
             const value = readers[i](s);
@@ -389,6 +407,11 @@ export function compileSheet(data: unknown): CompiledSheet {
           }
           return range;
         };
+        if (varying.size > 0) return build;
+        // A range of cells that are the same in every scenario (a lookup table, say) is
+        // built once, not once a scenario. (Nothing changes a range once it is built.)
+        const once = build({});
+        return () => once;
       }
       case 'if': {
         const cond = compileExpr(node.cond, ctx);
@@ -433,7 +456,11 @@ export function compileSheet(data: unknown): CompiledSheet {
    */
   const compileAmb = (node: AmbNode, ctx: Context): CellFn => {
     const made =
-      node.type === 'dist' ? distribution(node, ctx) : node.type === 'permutation' ? permutation(node, ctx) : ambSpec(node);
+      node.type === 'dist'
+        ? distribution(node, ctx)
+        : node.type === 'permutation' || node.type === 'combination'
+          ? arrangement(node, ctx)
+          : ambSpec(node);
     if (isError(made)) return () => made;
     const { spec, derive } = 'spec' in made ? made : { spec: made, derive: undefined };
 
@@ -450,7 +477,7 @@ export function compileSheet(data: unknown): CompiledSheet {
     } else if (spec.kind === 'pick') {
       const readers = spec.cells.map((cell) => reader(cell, ctx.refs));
       fn = guarded((s) => readers[s[key]](s));
-    } else if (spec.kind === 'permutation') {
+    } else if (spec.kind === 'permutation' || spec.kind === 'combination') {
       fn = (s) => [s[key]]; // a range with one row
     } else {
       fn = (s) => s[key];
@@ -519,25 +546,38 @@ export function compileSheet(data: unknown): CompiledSheet {
     };
   };
 
-  /** permutation(...): the given values (numbers, cells, ranges) in some order. */
-  const permutation = (node: AmbNode & { type: 'permutation' }, ctx: Context): AmbSpec | ASError => {
+  /**
+   * permutation(...): the given values (numbers, cells, ranges) in some order.
+   * combination(k, ...): k of them, in no particular order.
+   */
+  const arrangement = (node: AmbNode & { type: 'permutation' | 'combination' }, ctx: Context): AmbSpec | ASError => {
+    const what = `${node.type}()`;
     const argCtx: Context = { ...ctx, refs: new Set() };
     const ambsBefore = ctx.ambs.length;
     const args = node.args.map((arg) => compileExpr(arg, argCtx));
     if (argCtx.refs.size > 0 || ctx.ambs.length > ambsBefore) {
       ctx.ambs.length = ambsBefore;
-      return new ASError('#VALUE!', "permutation() needs values that don't vary");
+      return new ASError('#VALUE!', `${what} needs values that don't vary`);
     }
+    const all = args.map((arg) => arg({}));
+    const k = node.type === 'combination' ? all.shift() : undefined;
     const values: BasicRawValue[] = [];
-    for (const arg of args) {
-      const value = arg({});
+    for (const value of all) {
       if (isError(value)) return value;
       if (isRange(value)) values.push(...value.flat().filter((v) => v !== null));
       else if (value !== null) values.push(value);
     }
-    if (values.length === 0) return new ASError('#N/A', 'permutation() needs at least one value');
-    if (values.length > 100) return new ASError('#N/A', 'permutation() takes at most 100 values');
-    return { kind: 'permutation', values };
+    if (values.length === 0) return new ASError('#N/A', `${what} needs at least one value`);
+    if (node.type === 'permutation') {
+      if (values.length > 100) return new ASError('#N/A', 'permutation() takes at most 100 values');
+      return { kind: 'permutation', values };
+    }
+    if (isError(k)) return k;
+    if (typeof k !== 'number' || !Number.isInteger(k) || k < 1 || k > values.length) {
+      return new ASError('#VALUE!', `combination() first takes how many to choose: a whole number from 1 to ${values.length}`);
+    }
+    if (values.length > 1000) return new ASError('#N/A', 'combination() takes at most 1,000 values');
+    return { kind: 'combination', values, k };
   };
 
   /** What kind of choice an amb literal or ambify() describes. (Or what is wrong with it.) */
@@ -873,6 +913,8 @@ function makeAmb(factory: AmbFactory, spec: AmbSpec, only: Pattern[number] = '*'
       return spec.base === 'normal' ? factory.normal(0, 1) : factory.uniform(0, 1);
     case 'permutation':
       return factory.permutationOf(spec.values);
+    case 'combination':
+      return only === '*' ? factory.combinationOf(spec.values, spec.k) : factory.combinationOf(spec.values, spec.k, ...only);
   }
 }
 
@@ -960,6 +1002,7 @@ function staticRefs(
         return addRef(node.ref);
       case 'dist':
       case 'permutation':
+      case 'combination':
         return node.args.forEach(walk);
     }
   };

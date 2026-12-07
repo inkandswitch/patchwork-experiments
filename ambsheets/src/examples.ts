@@ -155,14 +155,16 @@ function pokerHands(): Example {
   return {
     name: 'Poker hands',
     blurb:
-      'Five cards off a shuffled deck. A straight flush is 1 hand in 64,974, so a sample has none. It opens filtered on "Straight flush?", and they are found.',
+      'Five cards from a deck: 2,598,960 hands, all equally likely. A straight flush is 40 of them, 1 in 64,974, so a sample has none. It opens filtered on "Straight flush?": they are sought out, counted exactly, and can be stepped through one by one.',
     filters: { B19: yes },
     cells: {
-      A1: 'Poker: five cards off the top of a shuffled deck',
-      A3: 'Deck',
-      B3: 'deck = permutation(H2:H53)',
+      A1: 'Poker: a hand of five cards',
+      // (five of the 52, in no particular order: a deck in every order would make each
+      // hand into countless scenarios, one for every way the rest of the deck could lie)
+      A3: 'Hand',
+      B3: 'hand = combination(5, H2:H53)',
       A5: 'Card',
-      ...row(5, 'B', hand.map((_, i) => `=INDEX(deck, ${i + 1})`)),
+      ...row(5, 'B', hand.map((_, i) => `=INDEX(hand, ${i + 1})`)),
       A6: 'Rank',
       ...row(6, 'B', hand.map((col) => `=VLOOKUP(${col}5, H2:J53, 2)`)),
       A7: 'Rank, ace low',

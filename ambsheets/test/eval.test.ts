@@ -698,3 +698,50 @@ describe('one scenario at a time', () => {
     expect(new Set(rows.map((row) => focus.columns.A1[row])).size).toBe(rows.length);
   });
 });
+
+describe('combinations', () => {
+  test('k of some values in no particular order: one scenario for each way of choosing them', () => {
+    const r = run({ A1: '=combination(2, "Ann", "Bo", "Cy", "Di")', A2: '=CONCAT(A1)' });
+    expect(r.compiled.cardinality).toBe(6);
+    expect(r.mode).toBe('exhaustive');
+    expect(values(r, 'A2')).toEqual(['AnnBo', 'AnnCy', 'AnnDi', 'BoCy', 'BoDi', 'CyDi']);
+    expect(r.compiled.cells.get('A1')!.spec).toMatchObject({ kind: 'combination', k: 2 });
+  });
+
+  test('a five-card hand is one of 2,598,960, each as likely as the others', () => {
+    const cards = Object.fromEntries(Array.from({ length: 52 }, (_, i) => ['H' + (i + 1), String(i)]));
+    const r = evaluate(
+      compileSheet(sheet({ ...cards, A1: 'hand = combination(5, H1:H52)', A2: '=INDEX(hand, 1)' }, 60, 8)),
+      { ...DEFAULT_SETTINGS, samples: 40_000 },
+    );
+    expect(r.compiled.cardinality).toBe(2_598_960);
+    expect(r.mode).toBe('montecarlo');
+    // five different cards, always written in the deck's order
+    for (let i = 0; i < 200; i++) {
+      const hand = (r.columns.A1[i] as number[][])[0];
+      expect(new Set(hand).size).toBe(5);
+      expect([...hand].sort((a, b) => a - b)).toEqual(hand);
+    }
+    // the lowest of five cards from 0..51 is (52 + 1) / (5 + 1) - 1 = 7.83 on average
+    const lowest = r.columns.A2 as number[];
+    expect(Math.abs(lowest.reduce((a, b) => a + b, 0) / lowest.length - (53 / 6 - 1))).toBeLessThan(0.15);
+  });
+
+  test('a search moves from hand to hand by swapping one card', () => {
+    const compiled = compileSheet(
+      sheet({ A1: 'hand = combination(3, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)', A2: '=SUM(hand)', A3: '=A2 >= 26' }),
+    );
+    // 3 of 1..10 adding up to 26 or more: {7,9,10} and {8,9,10}, 2 of 120 ways
+    const focus = findMatching(compiled, new Map([['A3', only(true)]]), { target: 2_000, seed: 0.5 });
+    expect(focus.phase).toBe('sampling');
+    const found = new Set((focus.columns.A1 as number[][][]).map((range) => range[0].join(',')));
+    expect([...found].sort()).toEqual(['7,9,10', '8,9,10']);
+    expect(focus.probability * 60).toBeGreaterThan(0.5);
+    expect(focus.probability * 60).toBeLessThan(2);
+  });
+
+  test('mistakes', () => {
+    const r = run({ A1: '=combination(5, 1, 2, 3)', A2: '=combination(0, 1, 2)', A3: '{1, 2}', A4: '=combination(A3, 1, 2, 3)' });
+    for (const addr of ['A1', 'A2', 'A4']) expect(constant(r, addr)).toBeInstanceOf(ASError);
+  });
+});

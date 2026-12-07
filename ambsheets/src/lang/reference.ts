@@ -95,6 +95,18 @@ export const FUNCTIONS: FunctionDoc[] = [
     keywords: ['shuffle', 'order', 'arrangement', 'assignment', 'random'],
   },
   {
+    name: 'combination',
+    category: 'Several values',
+    params: [
+      { name: 'how many', doc: 'How many of the values to choose.' },
+      { name: 'values', doc: 'Values, cells or ranges (which must not vary) to choose them from.', rest: true },
+    ],
+    summary:
+      'Some of the values, in no particular order, as a range: one scenario for every way of choosing them. A hand of cards is combination(5, deck): 2,598,960 hands, where a permutation of the deck would have a scenario for every order of all 52 cards.',
+    example: '=combination(2, "Ann", "Bo", "Cy", "Di")',
+    keywords: ['subset', 'deal', 'hand', 'draw', 'pick', 'sample', 'without', 'committee'],
+  },
+  {
     name: 'ambify',
     category: 'Several values',
     params: [{ name: 'range', doc: 'The cells to choose among, like A1:A5. Empty cells are skipped.' }],

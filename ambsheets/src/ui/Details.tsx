@@ -108,6 +108,8 @@ function describe(info: CellInfo): string {
         return spec.description;
       case 'permutation':
         return `${printNumber(spec.values.length)} values in any order (${printNumber(ambSize(spec))} possible orders)`;
+      case 'combination':
+        return `${printNumber(spec.k)} of ${printNumber(spec.values.length)} values, in no particular order (${printNumber(ambSize(spec))} possible ways)`;
     }
   }
   if (info.kind === 'formula') return 'Formula with several possible values';

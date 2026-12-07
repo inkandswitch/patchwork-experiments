@@ -42,11 +42,30 @@ describe('the examples', () => {
     (run.columns.B19 as boolean[]).forEach((is, i) => expect(is).toBe(hands[i] === 'Straight flush'));
     // an ace counts low too: the five lowest spades are one
     const low = compileSheet(
-      sheet({ ...examples.find((e) => e.name === 'Poker hands')!.cells, B3: 'deck = H2:H53', H2: 'A♠', H14: '6♠', H6: '2♠' }, 60, 12),
+      sheet({ ...examples.find((e) => e.name === 'Poker hands')!.cells, B3: 'hand = H2:H6', H2: 'A♠', H6: '2♠' }, 60, 12),
     );
     expect(low.cells.get('B15')?.value).toBe('Straight flush');
     expect(low.cells.get('B18')?.value).toBe(0);
   });
+
+  test('Poker hands: a hand is five cards in no particular order, so a hand is one scenario', () => {
+    const poker = compiled('Poker hands');
+    expect(poker.cardinality).toBe(2_598_960); // (52 choose 5, not the 52! orders of a deck)
+    const run = sampled('Poker hands', 2_000);
+    for (let i = 0; i < 100; i++) {
+      const cards = ['B5', 'C5', 'D5', 'E5', 'F5'].map((addr) => run.columns[addr][i]);
+      expect(new Set(cards).size).toBe(5);
+    }
+    // a search for straight flushes moves from hand to hand, so it turns up most of the 40
+    const focus = findMatching(poker, new Map([['B19', { kind: 'values', keys: new Set(['true']) }]]), {
+      target: 5_000,
+      seed: 0.5,
+    });
+    const found = new Set((focus.columns.B3 as string[][][]).map((range) => range[0].join(' ')));
+    expect(found.size).toBeGreaterThanOrEqual(30);
+    expect(found.size).toBeLessThanOrEqual(40);
+    expect(found.has('10♠ J♠ Q♠ K♠ A♠')).toBe(true);
+  }, 60_000);
 
   test('the ones that ask about something rare open with the question asked', () => {
     const asked = examples.filter((e) => e.filters).map((e) => [e.name, ...Object.keys(e.filters!)]);

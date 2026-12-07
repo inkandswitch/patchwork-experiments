@@ -56,15 +56,27 @@ export function StatusBar() {
     }
     if (focus?.phase === 'sampling') {
       const error = Math.round(focus.relativeError * 100);
+      // The search finds the same scenario again and again when only a few match (there are
+      // 40 straight flushes, and it finds 20,000). Once it is done, say how many it found that
+      // are different: that is the real measure of its variety. (Worked out only then, since
+      // it means comparing every scenario found with the others.)
+      const found = s.passing();
+      const different = focus.done ? s.scenarioCount() : found;
+      const repeats = different < found;
       return {
         text:
-          `About ${printShare(focus.probability)} scenarios match the filters · ${printNumber(s.passing())} of them shown` +
+          `About ${printShare(focus.probability)} scenarios match the filters · ` +
+          (repeats
+            ? `${printNumber(found)} found, ${printNumber(different)} different`
+            : `${printNumber(found)} of them shown`) +
           (focus.helped > 0 ? ` · ${printNumber(focus.helped)} found ${s.sharing.credit()}` : '') +
-          (focus.acceptance < 0.02 ? ' · little variety' : ''),
+          (!repeats && focus.acceptance < 0.02 ? ' · little variety' : ''),
         title:
           `Too few of the sampled scenarios match, so these were sought out (${printNumber(focus.evaluations)} scenarios tried, in ${focus.levels} steps). ` +
           `The estimate of how many match is rough: give or take ${Math.max(error, 5)}% or more. ` +
-          `Consecutive scenarios resemble each other; ${Math.round(focus.acceptance * 100)}% of the attempts to vary them succeeded.`,
+          (repeats
+            ? `Of the ${printNumber(found)} scenarios found, ${printNumber(different)} are different: the rest are those same ones, found again. Step through the different ones with One at a time.`
+            : `Consecutive scenarios resemble each other; ${Math.round(focus.acceptance * 100)}% of the attempts to vary them succeeded.`),
       };
     }
     if (!s.filtering()) return null;
