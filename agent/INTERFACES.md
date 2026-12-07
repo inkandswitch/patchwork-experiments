@@ -25,6 +25,7 @@ manual for and declares its methods. A skill without `supportedDatatypes` and
     check:  { kind: "do",     description: "…", where: "host" },
     create: { kind: "create", description: "…", args: { … } },
   },
+  pin: { method: "read", args: { view: "standing" } },   // optional: the standing view
   async load() {
     return {
       documentation: (await import("./SKILL.md?raw")).default,
@@ -70,12 +71,17 @@ export async function create(args, ctx) { … }         // a create method
 `ctx.repo` is a repo to find and make documents with. `ctx.actor` is who is
 calling: `{ kind: "person" }` or `{ kind: "agent", session }`, the calling
 session's URL. A method may refuse an actor, or treat their writes
-differently (an agent's change to a brief's goals goes into its draft of it). A host may
+differently (the register refuses an agent's verdict on a requirement). A host may
 add more to `ctx`; a method that needs it says so in its documentation.
 
 A method answers with a string, or `{ text, doc?, made?, facts?, image?, isError? }`
 as an agent tool does (kernel/tool.js runTool): `text` is what the caller is
 told, `doc` the document made or meant.
+
+`pin`, when given, names one of the read methods and its arguments: what a
+session about such a document is shown of it, and shown again when it changes
+(JOB.md, *The subject's standing view*). It should be short, and change only
+when what the document stands for does.
 
 ## Three uses
 
@@ -113,18 +119,18 @@ another actor.
 
 ## This package's own
 
-The agent package's interfaces are built in (assembly/interfaces.js): the
-brief's (BRIEF.md) and the workflow's (WORKFLOW.md). They are declared as
-any package's and registered in the registry too, for the panel and for
-code; their tools are built-ins, so the privileges a built-in `needs`
-(kernel/runner.js privileges) reach them, and a package cannot take their ids.
+The agent package's one interface is built in (assembly/interfaces.js): the
+workflow's (WORKFLOW.md). It is declared as any package's and registered in
+the registry too, for the panel and for code; its tools are built-ins, so the
+privileges a built-in `needs` (kernel/runner.js privileges) reach them, and a
+package cannot take their ids.
 
 ## What is not an interface
 
 - **Services:** verbs about no document, such as `task_run` or `web_search`,
   stay `agent:tool` plugins or built-ins.
-- **Session roles:** what a session in a role answers or asks — a check's
-  `goal_verdict`, a step's `workflow_request` — are the agent's own tools.
+- **Session roles:** what a session in a role answers or asks — a delegate's
+  `delegation_answer`, a step's `workflow_request` — are the agent's own tools.
 - **Any document:** `doc_read` and `doc_edit` work on every document; they
   are the interface of a datatype that declares none.
 

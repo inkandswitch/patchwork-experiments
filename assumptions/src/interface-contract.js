@@ -11,6 +11,8 @@
  *     description,             what a document of this kind is for
  *     supportedDatatypes: [T], the datatypes it is the interface of
  *     toolPrefix?,             tools are `<prefix>_<method>`; default from T
+ *     pin?: { method, args? }, a standing view: one of its read methods,
+ *                              with the arguments that make it bounded
  *     methods: { <name>: { kind, description, args?, risk?, where?, actors?,
  *                          needs?, scoped?, upfront?, present?, name? } },
  *     load() → { documentation, methods: { <name>: (handle, args, ctx) | (args, ctx) } }
@@ -99,6 +101,12 @@ export function interfaceErrors(meta) {
       if (!prop || typeof prop.description !== "string" || !prop.description.trim()) at(`${where}.args.${key}`, "every argument needs a description")
     }
     for (const key of args.required ?? []) if (!(key in (args.properties ?? {}))) at(`${where}.args.required`, `'${key}' is not a property`)
+  }
+  // The standing view a session about such a document is shown (SESSION.md, *The subject's standing view*): one of its read methods.
+  if (meta.pin != null) {
+    const read = meta.methods?.[meta.pin?.method]
+    if (typeof meta.pin !== "object" || !read || read.kind !== "read") at("pin", "{ method, args? }, method naming one of its read methods")
+    else if (meta.pin.args != null && (typeof meta.pin.args !== "object" || Array.isArray(meta.pin.args))) at("pin.args", "an object of that method's arguments")
   }
   return errors
 }

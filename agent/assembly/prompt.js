@@ -17,8 +17,20 @@ Installed packages extend what you can do. Use registry_list with query set to a
 
 A workspace note identifies the focused document when the user said “this.” Cite source facts with a verbatim quote linked to its document, e.g. [datasheet](automerge:… "Rated capacity 280 Ah"). Distinguish estimates from measurements. When you learn something reusable, update the relevant project or package document. Give enough context for someone else to check it. Put cross-session material in the Agent Library. Keep the reply brief enough for the sidebar.`
 
+/**
+ * Where this conversation is, so what the person said in it can be cited
+ * like any source (a register's requirement quoting their words). The same
+ * for the whole session, so the prompt stays byte-stable. Never told to a
+ * research step: a session's URL leads to its plan, and the plan to everything.
+ */
+export function conversationSection(ctx) {
+  const url = ctx?.session?.url
+  if (!url || ctx?.scope) return null
+  return `This conversation is the document ${url}. To cite what the person said here, cite it with their exact words as the quote.`
+}
+
 /** Added to the system prompt, in this order, each a function of the tools' context. */
-export const PROMPT_SECTIONS = [datatypesSection, notesSection]
+export const PROMPT_SECTIONS = [datatypesSection, notesSection, conversationSection]
 
 /** Added to a call's result: a package's usage guide, with the first call that uses the package. */
 export const AFTER_CALL = [surfaceGuides]

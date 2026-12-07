@@ -57,7 +57,6 @@ decides anything about a tool.
 | `watches` | it is a full-access session | `ctx.watches`: the session's `watches` map, writable |
 | `delegate`; `delegated` | full-access, not itself a delegate; it is a delegate (`session.delegation`) | nothing: `delegate` and `delegation_answer` are offered by these (`ctx.delegate` is every tool's, below) |
 
-A session leading a brief is offered only what `leadMay` allows (BRIEF.md).
 Only a run's built-ins are handed what a need stands for. A plugin gains
 nothing by naming one.
 
@@ -89,7 +88,7 @@ in a document.
 | `ctx.splice`, `ctx.automerge` | automerge's `splice`, everywhere; the host's whole automerge, initialised, in a page only. Take them from here: a worker cannot resolve a bare `@automerge/automerge` |
 | `ctx.plugins` | the plugin registry module, in a page only |
 | `ctx.packageOf(type, id)` | the package a plugin came from: `{ url, heads, name }`, from the registry of the realm the call runs in |
-| `ctx.skillsFolderUrl`, `ctx.skillRegistry`, `ctx.notesFolderUrl` | where the person's skills and notes are kept, and the skills packages bring. No host gives `notesFolderUrl`, so notes go in a folder in the account's root |
+| `ctx.skillsFolderUrl`, `ctx.skillRegistry`, `ctx.datatypes`, `ctx.notesFolderUrl` | where the person's skills and notes are kept, the skills packages bring, and the datatype registry (a worker has no importmap to find it by). No host gives `notesFolderUrl`, so notes go in a folder in the account's root |
 | `ctx.element`, `ctx.getMount`, `ctx.pageFetch` | in a page only: where a host tool mounts, the views `view_mount` opened, and a fetch of the page's own origin for `plugin_source` |
 | `ctx.reader` | the reader service a fetch goes through when it is not direct, where a host replaces the default |
 | `ctx.importModule`, `ctx.importMap`, `ctx.packageBaseUrl`, `ctx.workerPreparation`, `ctx.runBundle`, `ctx.runInWorker` | how this host loads and runs a package's code, where it replaces the platform's way (`package_build`, `package_test`, `tool_check`) |

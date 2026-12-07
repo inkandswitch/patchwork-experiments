@@ -99,6 +99,12 @@ export function interfaceErrors(meta) {
     }
     for (const key of args.required ?? []) if (!(key in (args.properties ?? {}))) at(`${where}.args.required`, `'${key}' is not a property`)
   }
+  // The standing view a session about such a document is shown (SESSION.md, *The subject's standing view*): one of its read methods.
+  if (meta.pin != null) {
+    const read = meta.methods?.[meta.pin?.method]
+    if (typeof meta.pin !== "object" || !read || read.kind !== "read") at("pin", "{ method, args? }, method naming one of its read methods")
+    else if (meta.pin.args != null && (typeof meta.pin.args !== "object" || Array.isArray(meta.pin.args))) at("pin.args", "an object of that method's arguments")
+  }
   return errors
 }
 

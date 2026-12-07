@@ -1,12 +1,15 @@
 /**
  * The register's view: three lenses over one register, and an entry panel.
  *
- *   Needs attention   people's judgements to answer, problems in queue
- *                     order, and the weak leaves that matter most
+ *   Needs attention   questions for the person, people's judgements to
+ *                     answer, problems in queue order, and the weak leaves
+ *                     that matter most
  *   Entries           every entry, grouped by the first segment of its id,
  *                     rows in calculation order; groups with problems open
  *   Requirements      every check on one scale, the share of its limit it
- *                     uses, worst first
+ *                     uses, worst first; then the judged requirements, with
+ *                     who judged them and why, and Met / Unmet / Unclear
+ *                     for a person to judge
  *   Structure         the map of groups, one group's entries, one entry's
  *                     inputs and outputs (structure.js)
  *
@@ -20,6 +23,7 @@
  * outputs, where it is used, and what people have said. Ids are
  * links; following one pushes the panel, and the breadcrumb is the line of
  * inquiry. People add claims and judgements here; nobody approves anything.
+ * The job's purpose is at the top, and a person edits it there.
  *
  * Rows are built from the same parts as the agent's text (text.js), so a
  * row's cells read exactly as its figure line. Colour appears only where
@@ -32,10 +36,11 @@ import { checkFolder, readSource, recordInputs, runDocuments, runRecord } from "
 import { render as renderFormula } from "./formula.js"
 import { morph } from "./morph.js"
 import { checkClaim } from "./quote.js"
+import { VERDICTS, entryReads, isVerdict, verdictBy } from "./judged.js"
 import { evaluate, groupOf, intendedUse, materialize, peoplesMarks } from "./register.js"
 import { RANK, SET_ASIDE, SOURCE_KINDS } from "./support.js"
 import { entryIO, groupGraph, groupMap, inputsOf, layered, placeLayered, staleLinks } from "./structure.js"
-import { allProblems, progressText, unopenedText, confidenceText, entryParts, groupLine, readSetText, readsNothingText, restsOnText, sheetOrder, staleText, summaryLine, valueText } from "./text.js"
+import { allProblems, progressText, unopenedText, confidenceText, entryParts, groupLine, judgedWords, questionsFor, readSetText, readsNothingText, requirementSource, restsOnText, sheetOrder, staleText, summaryLine, valueText } from "./text.js"
 import { observedUse, scanProblems } from "./uses.js"
 import { formatBounds, formatValue, isNumeric, parseValue } from "./values.js"
 import { useCounts, usesOf } from "./where.js"
@@ -96,7 +101,7 @@ function definition(entry) {
 export function AssumptionsView(handle, element, options = {}) {
   // Patchwork hands a tool its repo on the element; window.repo is the older way.
   const repo = options.repo ?? element.repo ?? globalThis.repo ?? null
-  const state = { lens: "attention", stack: [], at: -1, q: "", support: "", kind: "", open: new Set(), closed: new Set(), form: null, error: null, preview: null, history: null, cursor: null, structure: { group: null, entry: null, unread: false }, checking: false, checkError: null, checkNote: null, progress: { documents: null, sources: null } }
+  const state = { lens: "attention", stack: [], at: -1, q: "", support: "", kind: "", open: new Set(), closed: new Set(), form: null, error: null, preview: null, history: null, cursor: null, structure: { group: null, entry: null, unread: false }, purposeEditing: false, checking: false, checkError: null, checkNote: null, progress: { documents: null, sources: null } }
   const style = h("style")
   style.textContent = CSS
   const root = h("div", { class: "asm", tabindex: "-1" })
@@ -158,6 +163,7 @@ export function AssumptionsView(handle, element, options = {}) {
       "header",
       { "data-key": "header" },
       h("h1", {}, doc.title || "Assumptions"),
+      purposeView(),
       h(
         "p",
         { class: "summary" },
@@ -177,6 +183,28 @@ export function AssumptionsView(handle, element, options = {}) {
     )
   }
 
+  /** The job's purpose, editable in place: what the job is, why, and what it is not. */
+  function purposeView() {
+    if (state.purposeEditing) {
+      return h(
+        "form",
+        { "data-submit": "purpose", "data-key": "form:purpose", class: "purpose" },
+        h("label", {}, "Purpose: the job in a paragraph — what, why, and what it is not ", h("textarea", { name: "purpose", rows: "4" }, doc.purpose ?? "")),
+        h("label", {}, "Your name ", h("input", { name: "who", value: readName() })),
+        state.error ? h("p", { class: "error", role: "alert" }, state.error) : null,
+        h("button", { type: "submit" }, "Save purpose"),
+        h("button", { type: "button", "data-cancel": "1" }, "Cancel"),
+      )
+    }
+    return h(
+      "p",
+      { class: "purpose", "data-key": "purpose" },
+      doc.purpose ? rich(doc.purpose) : h("span", { class: "quiet" }, "No purpose yet: what the job is, why, and what it is not."),
+      " ",
+      h("button", { type: "button", class: "link", "data-purpose-edit": "1" }, doc.purpose ? "Edit purpose" : "Write the purpose"),
+    )
+  }
+
   function lensView() {
     const main = h("main", { class: `lens lens-${state.lens}`, "data-key": `lens:${state.lens}` })
     if (state.lens === "attention") main.append(...attention())
@@ -187,7 +215,7 @@ export function AssumptionsView(handle, element, options = {}) {
   }
 
   const glyph = (level) => (level ? h("span", { class: "glyph", "data-level": level, role: "img", "aria-label": level }) : null)
-  const chip = (kind) => h("span", { class: `chip ${kind === "FAILS" ? "fail" : "warn"}` }, kind)
+  const chip = (kind) => h("span", { class: `chip ${kind === "FAILS" || kind === "UNMET" ? "fail" : "warn"}` }, kind)
 
   /** Text with any entry id in it turned into a link. */
   function linkify(text) {
@@ -232,6 +260,14 @@ export function AssumptionsView(handle, element, options = {}) {
   function attention() {
     const out = []
     const item = (id, key, ...children) => h("li", { "data-id": id, "data-key": key, class: state.cursor === id ? "cursor" : null }, ...children)
+    const asks = questionsFor(doc)
+    if (asks.length) {
+      out.push(
+        h("h2", {}, `Questions for you (${asks.length})`),
+        h("p", { class: "quiet" }, "Only you can settle these. Answering one sets the entry: a decision, an estimate, or a claim quoting where it is written."),
+        h("ul", { class: "queue" }, asks.map((q) => item(q.id, `q:${q.id}`, h("span", { class: "chip warn" }, "QUESTION"), " ", idLink(q.id), " ", rich(q.question), " ", h("button", { type: "button", "data-answer": q.id }, "Answer")))),
+      )
+    }
     if (evaluation.judgements.length) {
       out.push(
         h("h2", {}, "Judgements to answer"),
@@ -374,6 +410,47 @@ export function AssumptionsView(handle, element, options = {}) {
   }
 
   function requirementsLens() {
+    return [...checkedRequirements(), ...judgedRequirements()]
+  }
+
+  /** Requirements no check decides: each one's outcome, who judged it and why, and a person's Judge. Worst first. */
+  function judgedRequirements() {
+    const order = { unmet: 0, stale: 1, unclear: 2, unverified: 3, unjudged: 4, met: 5 }
+    const ids = Object.keys(doc.entries)
+      .filter((id) => evaluation.byId.get(id)?.outcome?.judged)
+      .sort((a, b) => order[evaluation.byId.get(a).outcome.result] - order[evaluation.byId.get(b).outcome.result] || (a < b ? -1 : 1))
+    if (!ids.length) return []
+    const word = (result) => (["unmet", "stale", "unverified", "unjudged"].includes(result) ? chip(result.toUpperCase()) : result)
+    return [
+      h("h2", {}, `Judged (${ids.length})`),
+      h("p", { class: "quiet" }, "Requirements no check can decide, judged by a person or by a judge session that did none of the work. A judge's verdict counts once it is found in the judge's own answer; a verdict goes stale when something it read changes."),
+      h(
+        "table",
+        { class: "requirements judged", "data-key": "judged" },
+        h("thead", {}, h("tr", {}, ["outcome", "requirement", "judged by", "why", ""].map((c) => h("th", { scope: "col" }, c)))),
+        h(
+          "tbody",
+          {},
+          ids.map((id) => {
+            const entry = doc.entries[id]
+            const ev = evaluation.byId.get(id)
+            const o = ev.outcome
+            return h(
+              "tr",
+              { "data-id": id, "data-key": `jr:${id}`, class: state.cursor === id ? "cursor" : null },
+              h("td", { class: "outcome" }, word(o.result)),
+              h("td", {}, idLink(id), entry.label ? ` ${entry.label}` : null, h("div", { class: "quiet" }, rich(requirementSource(entry, ev)))),
+              h("td", {}, o.by ? `${verdictBy(o.by)}${o.result === "stale" || o.result === "unverified" ? ` said ${o.verdict}` : ""}` : h("span", { class: "quiet" }, "nobody yet"), ev.stale?.length ? h("div", { class: "quiet" }, `since: ${staleText(ev.stale)}`) : null),
+              h("td", {}, o.says ? h("q", {}, rich(o.says)) : ""),
+              h("td", {}, h("button", { type: "button", "data-judge": id }, "Judge")),
+            )
+          }),
+        ),
+      ),
+    ]
+  }
+
+  function checkedRequirements() {
     const order = { fails: 0, broken: 1, depends: 2, holds: 3, "n/a": 4 }
     const rows = Object.keys(doc.entries)
       .filter((id) => doc.entries[id].basis === "check")
@@ -677,6 +754,7 @@ export function AssumptionsView(handle, element, options = {}) {
         ev.confidence ? h("p", {}, confidenceText(entry, ev, evaluation)) : null,
         entry.note ? h("p", { class: "quiet" }, rich(entry.note)) : null,
       ]),
+      ev.outcome?.judged ? section("Verdict", verdictSection(ev)) : null,
       section("Basis", basis(id, entry, ev)),
       section("Inputs", inputsSection(id, entry, ev)),
       section("Outputs", outputsSection(id)),
@@ -689,6 +767,8 @@ export function AssumptionsView(handle, element, options = {}) {
         h("button", { type: "button", "data-form": "judgement" }, "Add a judgement"),
         ["estimate", "choice", "formula", "check", "unknown"].includes(entry.basis) ? h("button", { type: "button", "data-form": "edit" }, "Edit") : null,
         entry.basis === "model" ? h("button", { type: "button", "data-form": "run" }, "Record a run") : null,
+        ev.outcome?.judged ? h("button", { type: "button", "data-form": "verdict" }, "Judge") : null,
+        entry.basis === "unknown" && entry.unknown?.ask === "person" ? h("button", { type: "button", "data-form": "answer" }, "Answer") : null,
       ),
       state.form ? form(id, entry) : null,
     )
@@ -768,6 +848,16 @@ export function AssumptionsView(handle, element, options = {}) {
       }
     }
     return null
+  }
+
+  /** A judged requirement's outcome: the verdict that counts, and what moved under it. */
+  function verdictSection(ev) {
+    const o = ev.outcome
+    return [
+      h("p", {}, o.result === "unmet" || o.result === "stale" || o.result === "unverified" ? [chip(o.result.toUpperCase()), " "] : null, judgedWords(o), o.says ? [" — ", h("q", {}, rich(o.says))] : null),
+      ev.stale?.length ? h("p", { class: "quiet" }, `Since it was judged: ${staleText(ev.stale)}.`) : null,
+      o.result === "unverified" ? h("p", { class: "quiet" }, "A judge's verdict counts once the check finds it in the judge session's own answer.") : null,
+    ]
   }
 
   function countLevels(ids) {
@@ -854,8 +944,9 @@ export function AssumptionsView(handle, element, options = {}) {
         "li",
         { "data-key": `jj:${j.key}` },
         ev.support?.conflicts?.some((c) => c.from === j.key) ? [chip("CONFLICT"), " "] : null,
-        `${j.by?.kind === "person" ? j.by.who ?? "a person" : "the agent"}${j.on ? ` on ${j.on}` : ""}: ${j.verdict}${j.value != null ? ` ${formatValue(j.value, entry.unit)}` : ""}`,
+        isVerdict(j) ? `${verdictBy(j.by)}: ${j.verdict}` : `${j.by?.kind === "person" ? j.by.who ?? "a person" : "the agent"}${j.on ? ` on ${j.on}` : ""}: ${j.verdict}${j.value != null ? ` ${formatValue(j.value, entry.unit)}` : ""}`,
         j.says ? [" — ", h("q", {}, rich(j.says))] : null,
+        isVerdict(j) && j.by?.kind === "agent" ? [" · ", j.by.session ? docLink(j.by.session, "the judge's session") : "no session", j.verified ? " · verified" : [" ", chip("UNVERIFIED")]] : null,
         changed ? h("span", { class: "quiet" }, " · the entry has changed since") : null,
         j.answer ? h("div", { class: "answer" }, `answered: ${j.answer.says}`) : null,
       )
@@ -926,6 +1017,33 @@ export function AssumptionsView(handle, element, options = {}) {
         field("who", "Your name", name),
         error,
         buttons("Record run"),
+      )
+    }
+    if (state.form === "verdict") {
+      return h(
+        "form",
+        { "data-submit": "verdict", "data-key": "form:verdict" },
+        h("h3", {}, `Judge ${id}`),
+        h("p", { class: "quiet" }, rich(requirementSource(entry, evaluation.byId.get(id)))),
+        h("label", {}, "Why (needed for Unmet and Unclear) ", h("textarea", { name: "says", rows: "3" })),
+        field("who", "Your name", name),
+        error,
+        VERDICTS.map((v) => [h("button", { type: "button", "data-verdict": v }, v === "met" ? "Met" : v === "unmet" ? "Unmet" : "Unclear"), " "]),
+        h("button", { type: "button", "data-cancel": "1" }, "Cancel"),
+      )
+    }
+    if (state.form === "answer") {
+      return h(
+        "form",
+        { "data-submit": "answer", "data-key": "form:answer" },
+        h("h3", {}, `Answer: ${entry.unknown?.settle || entry.label || id}`),
+        h("label", {}, "Your answer is ", h("select", { name: "as" }, [["choice", "a decision"], ["estimate", "an estimate"]].map(([v, label]) => h("option", { value: v }, label)))),
+        field("value", "The answer ('230 V', 'forced air', '40–60')"),
+        h("label", {}, "Why ", h("textarea", { name: "why", rows: "2" })),
+        field("who", "Your name", name),
+        h("p", { class: "quiet" }, "If it is written somewhere, Add a claim quoting it instead."),
+        error,
+        buttons("Answer"),
       )
     }
     if (state.form === "judgement") {
@@ -999,6 +1117,19 @@ export function AssumptionsView(handle, element, options = {}) {
       while (keys.has(`${prefix}${n}`)) n++
       return `${prefix}${n}`
     }
+    if (kind === "purpose") {
+      const text = String(data.get("purpose") ?? "").trim()
+      handle.change(
+        (d) => {
+          d.purpose = text || null
+        },
+        { message: message("set the purpose") },
+      )
+      state.purposeEditing = false
+      state.error = null
+      render()
+      return
+    }
     if (kind === "claim") {
       const source = String(data.get("source") ?? "").trim() || null
       const read = await readSource(repo, source)
@@ -1011,7 +1142,7 @@ export function AssumptionsView(handle, element, options = {}) {
       handle.change(
         (d) => {
           const e = d.entries[id]
-          const claim = plain({ key: nextKey(e.claims, "c"), source, quote: raw.quote, stated: checked.claim.stated, factor, subject: String(data.get("subject") ?? "") || null, sourceKind: raw.sourceKind, origin: null, verified: checked.claim.verified, reading: checked.claim.reading, section: checked.claim.section, context: checked.claim.context, seen: checked.claim.verified ? read.seen : null, lost: null, by, at })
+          const claim = plain({ key: nextKey(e.claims, "c"), source, quote: raw.quote, stated: checked.claim.stated, factor, subject: String(data.get("subject") ?? "") || null, sourceKind: raw.sourceKind, sourceType: read?.type ?? null, origin: null, verified: checked.claim.verified, reading: checked.claim.reading, section: checked.claim.section, context: checked.claim.context, seen: checked.claim.verified ? read.seen : null, lost: null, by, at })
           if (!e.claims) e.claims = []
           e.claims.push(claim)
           if (e.basis === "estimate" || e.basis === "unknown") {
@@ -1047,6 +1178,42 @@ export function AssumptionsView(handle, element, options = {}) {
           materialize(d, evaluate(d))
         },
         { message: message(`record a run of ${entry.model?.name ?? id}: ${formatValue(parsed.value, entry.unit)}`) },
+      )
+    } else if (kind === "verdict") {
+      const verdict = String(data.get("verdict") ?? "")
+      const says = String(data.get("says") ?? "").trim()
+      if (!VERDICTS.includes(verdict)) return fail("Choose Met, Unmet or Unclear.")
+      if (verdict !== "met" && !says) return fail(`Say why: an ${verdict} verdict without a reason gives nobody anything to act on.`)
+      // What the verdict read: the requirement's own words, so a change to them makes it stale.
+      const reads = { entries: entryReads([id], evaluation.byId), docs: {} }
+      handle.change(
+        (d) => {
+          const e = d.entries[id]
+          if (!e.judgements) e.judgements = []
+          e.judgements.push(plain({ key: nextKey(e.judgements, "j"), by, at, time: new Date().toISOString(), on: null, verdict, says: says || null, reads }))
+          materialize(d, evaluate(d))
+        },
+        { message: message(`judge ${id}: ${verdict}`) },
+      )
+    } else if (kind === "answer") {
+      const as = String(data.get("as") ?? "choice")
+      const why = String(data.get("why") ?? "").trim()
+      const parsed = parseValue(String(data.get("value") ?? "").trim())
+      if (parsed.problem) return fail(`Your answer: ${parsed.problem}`)
+      if (as === "estimate" && !why) return fail("Say how you arrived at it: an estimate carries its reasoning.")
+      handle.change(
+        (d) => {
+          const e = d.entries[id]
+          delete e.unknown
+          e.basis = as === "estimate" ? "estimate" : "choice"
+          if (as === "estimate") e.estimate = plain({ value: parsed.value, reasoning: why })
+          else {
+            e.choice = plain({ value: parsed.value, rationale: why || null, alternatives: [] })
+            if (e.kind === "fact") e.kind = "decision"
+          }
+          materialize(d, evaluate(d))
+        },
+        { message: message(`answer ${id}: ${formatValue(parsed.value, entry.unit)}`) },
       )
     } else if (kind === "judgement") {
       const [verdict, on = null] = String(data.get("verdict")).split(":")
@@ -1136,9 +1303,27 @@ export function AssumptionsView(handle, element, options = {}) {
   }
 
   function onClick(event) {
-    const target = event.target.closest?.("[data-open], [data-lens], [data-group], [data-sgroup], [data-structure], [data-structure-entry], [data-show-unread], [data-crumb], [data-close], [data-form], [data-cancel], [data-check], [data-check-stop], [data-doc], [data-history], [data-preview], tr[data-id], li[data-id]")
+    const target = event.target.closest?.("[data-verdict], [data-judge], [data-answer], [data-purpose-edit], [data-open], [data-lens], [data-group], [data-sgroup], [data-structure], [data-structure-entry], [data-show-unread], [data-crumb], [data-close], [data-form], [data-cancel], [data-check], [data-check-stop], [data-doc], [data-history], [data-preview], tr[data-id], li[data-id]")
     if (!target || !root.contains(target)) return
     const d = target.dataset
+    if (d.verdict) {
+      const data = new FormData(target.closest("form"))
+      data.set("verdict", d.verdict)
+      void submit("verdict", data)
+      return
+    }
+    if (d.judge || d.answer) {
+      openEntry(d.judge || d.answer)
+      openForm(d.judge ? "verdict" : "answer")
+      return
+    }
+    if (d.purposeEdit) {
+      state.purposeEditing = true
+      state.error = null
+      render()
+      root.querySelector("form.purpose textarea")?.focus()
+      return
+    }
     if (d.open) {
       event.preventDefault()
       if (state.lens === "structure" && doc.entries[d.open]) state.structure = { ...state.structure, group: groupOf(d.open), entry: d.open }
@@ -1181,6 +1366,7 @@ export function AssumptionsView(handle, element, options = {}) {
     else if (d.check) void check(false)
     else if (d.form) openForm(d.form)
     else if (d.cancel) {
+      state.purposeEditing = false
       state.form = null
       state.error = null
       state.preview = null
@@ -1288,7 +1474,8 @@ export function AssumptionsView(handle, element, options = {}) {
   function onKey(event) {
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)
     if (event.key === "Escape") {
-      if (state.form) state.form = null
+      if (state.purposeEditing) state.purposeEditing = false
+      else if (state.form) state.form = null
       else {
         state.stack = []
         state.at = -1
@@ -1453,6 +1640,8 @@ const CSS = `
 .asm th { text-align: left; font-weight: 500; color: var(--quiet); border-bottom: 1px solid var(--rule); padding: 4px 6px; position: sticky; top: 0; background: var(--bg); }
 .asm td { padding: 3px 6px; border-bottom: 1px solid var(--rule); vertical-align: top; }
 .asm td.value { text-align: right; white-space: nowrap; }
+.asm p.purpose { max-width: 70ch; margin: 4px 0 8px; }
+.asm form.purpose textarea { width: 100%; max-width: 70ch; }
 .asm td.bounds, .asm td.evidence, .asm td.uses, .asm td.judgements { color: var(--quiet); }
 .asm td.bounds { white-space: nowrap; }
 .asm td.flags .chip { margin: 1px 0; }

@@ -223,6 +223,7 @@ export async function pageContext(handle, { repo, events = null, view = { elemen
     },
     // Skills installed packages contribute (knowledge/skills.js packageSkills).
     skillRegistry: plugins?.getRegistry?.("patchwork:skill") ?? null,
+    datatypes: plugins?.getRegistry?.("patchwork:datatype") ?? null,
     // Which package a plugin came from, for usage guides (knowledge/guides.js).
     packageOf,
     // So view_screenshot can photograph a view that view_mount opened.

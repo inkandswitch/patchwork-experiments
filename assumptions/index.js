@@ -62,20 +62,23 @@ export const plugins = [
     supportedDatatypes: ["assumptions"],
     toolPrefix: "assumptions",
     description:
-      "Keep every number a task's models compute with — cell data, material properties, loads, limits, design choices and model outputs — in one assumptions register: each value either a claim on a quoted source, an estimate with its reasoning, an unknown, a choice, or computed by a formula or a model, with requirements checked over the values' bounds. Read before any engineering or design task whose artifacts share quantities, and before planning one as a workflow.",
+      "The job's sheet: what a job must meet and what it rests on, in one assumptions register. Its purpose (the job in a paragraph); requirements, quoted from the person's words — checked by the register when they are quantitative, judged by a fresh judge session or the person when they are not; the decisions made; the questions only the person can answer; and every number the work computes with, each a claim on a quoted source, an estimate with its reasoning, an unknown, a choice, or computed by a formula or a model. Read before starting any job with an outcome someone will check, and before planning one as a workflow.",
+    // The standing view: shown to the agent in the transcript whenever it changes (agent/INTERFACES.md).
+    pin: { method: "read", args: { view: "standing" } },
     methods: {
       create: {
         kind: "create",
         risk: "edit",
         present: { verb: "Make register", detail: "title" },
         description:
-          "Make an assumptions register for a task and file it in the task's folder. The register holds every number the task's models share, each with where it came from; the folder is where assumptions_check and assumptions_where look for uses. Read the 'assumptions-register' skill first.",
+          "Start a job: make its register, with the job's purpose, and file it in the task's folder. The register holds what the job must meet (requirements), what it rests on (facts, estimates, unknowns), what was decided and what to ask the person; the folder is where assumptions_check and assumptions_where look for uses. Read the 'assumptions-register' skill first.",
         args: {
         type: "object",
         required: ["folder"],
         properties: {
           folder: { type: "string", description: "automerge: URL of the task folder whose documents will use these entries." },
           title: { type: "string", description: "What to call it, e.g. 'Battery assumptions'." },
+          purpose: { type: "string", description: "The job in a paragraph: what is to be made or found, why, and what it is not (non-goals). The person reads it at the top of the register." },
         },
       },
       },
@@ -84,7 +87,7 @@ export const plugins = [
         risk: "read",
         present: { verb: "Read register" },
         description:
-          "Read a register. Always starts with a one-line summary, then people's judgements to answer, then problems with a fix for each. With no filter it lists one line per group; with `prefix` or `ids` it gives each entry's figure line — value with its qualifier and bounds, kind and support (corroborated, supported, weak, none; chosen for decisions), evidence, uses — and its cite string, the exact text to paste into prose. With `detail` it adds sources and quotes, the calculation, its inputs and outputs, uses and judgements. With `structure` it gives the register's structure: the map of groups, one group's entries, or one entry's inputs and outputs.",
+          "Read a register. Always starts with its purpose and a one-line summary, then people's judgements to answer, then problems with a fix for each. With no filter it lists one line per group; with `prefix` or `ids` it gives each entry's figure line — value with its qualifier and bounds, kind and support (corroborated, supported, weak, none; chosen for decisions), evidence, uses — and its cite string, the exact text to paste into prose. With `detail` it adds sources and quotes, the calculation, its inputs and outputs, uses and judgements. With `structure` it gives the register's structure: the map of groups, one group's entries, or one entry's inputs and outputs.",
         args: {
         type: "object",
         properties: {
@@ -93,6 +96,7 @@ export const plugins = [
           detail: { type: "boolean", description: "With `ids`: the full basis (claims, quotes and how they were read; the formula with values in), its inputs and outputs, its uses and judgements. Five entries a page." },
           page: { type: "number", description: "Which page, from 1: of 40 entries, or of 5 with `detail`." },
           structure: { type: "string", description: "The register's structure instead of its entries, as the Structure lens draws it. \"all\": the map of groups (an id's first word) in flow order, what each reads and how many links, and the stale paths. A group's name (\"pack\"): its entries, given and computed, what each reads and what reads it. An entry's id: its inputs and outputs." },
+          view: { type: "string", enum: ["standing"], description: "\"standing\": the job at a glance, as it is pinned in the agent's transcript — title, purpose, requirements with where each comes from and its outcome, decisions, and questions for the person." },
         },
       },
       },
@@ -133,8 +137,12 @@ export const plugins = [
                   properties: { value: VALUE, reasoning: { type: "string", description: "How the number was arrived at." } },
                 },
                 unknown: {
-                  description: "Basis: a value nobody has yet. `true`, or { range?, settle? }. It computes like any value — results over it show it — and it is the task's to-do list.",
-                  properties: { range: VALUE, settle: { type: "string", description: "The test or source that would settle it." } },
+                  description: "Basis: a value nobody has yet. `true`, or { range?, settle?, ask? }. It computes like any value — results over it show it — and it is the task's to-do list.",
+                  properties: {
+                    range: VALUE,
+                    settle: { type: "string", description: "The test or source that would settle it; with `ask: \"person\"`, the question for the person." },
+                    ask: { type: "string", enum: ["person"], description: "\"person\": only the person can settle it (a preference, a fact about their situation). It is listed as a question for them. Leave out for a research gap you can close yourself." },
+                  },
                 },
                 choice: {
                   type: "object",
@@ -179,6 +187,19 @@ export const plugins = [
               },
             },
           },
+          purpose: { type: "string", description: "The job in a paragraph (what, why, non-goals), replacing the one there." },
+          verdicts: {
+            type: "array",
+            description: "A person's verdicts on requirements without a check: [{ id, verdict, says }]. Refused from an agent: only a fresh judge (assumptions_judge) or a person may judge.",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string", description: "The requirement." },
+                verdict: { type: "string", enum: ["met", "unmet", "unclear"], description: "Whether the work meets it." },
+                says: { type: "string", description: "Why. Needed for unmet and unclear." },
+              },
+            },
+          },
           why: { type: "string", description: "Why this change: written as the change's message in the register's history. Needed to drop or override a person's claim or judgement." },
         },
       },
@@ -195,6 +216,20 @@ export const plugins = [
           folder: { type: "string", description: "Scan this folder instead of the register's own scope." },
         },
       },
+      },
+      judge: {
+        kind: "do",
+        risk: "edit",
+        present: { verb: "Judge requirements", detail: "ids" },
+        description:
+          "Judge the requirements no check decides, by a fresh judge session that did none of the work: it gets the purpose, each requirement with the person's words, and the evidence (images attached), reads with read-only tools, and answers met, unmet or unclear for each, with why. Each verdict is recorded with what it read, so it goes stale when that changes, and counts once the check finds it in the judge's recorded answer. Run it before finishing, with the deliverables as `evidence`. Never write verdicts yourself.",
+        args: {
+          type: "object",
+          properties: {
+            ids: { type: "array", items: { type: "string" }, description: "The requirements to judge. Default: every one without a check that is unjudged, stale or unverified." },
+            evidence: { type: "array", items: { type: "string" }, description: "automerge: URLs of the deliverables to judge against: the documents made, renders, images." },
+          },
+        },
       },
       where: {
         kind: "do",

@@ -13,6 +13,7 @@
  */
 
 import { render } from "./formula.js"
+import { JUDGED_OUTCOMES, isVerdict, verdictBy } from "./judged.js"
 import { groupOf, intendedUse, sortProblems, staleReason } from "./register.js"
 import { entryIO, groupGraph, groupMap, inputsOf } from "./structure.js"
 import { RANK } from "./support.js"
@@ -33,6 +34,7 @@ export function restsOnText(restsOn = {}) {
 
 function statusOf(entry, ev) {
   const kind = entry.kind ?? "fact"
+  if (ev.outcome?.judged) return `${kind}, ${judgedWords(ev.outcome)}`
   switch (entry.basis) {
     case "claims":
       return `${kind}, ${ev.support?.level ?? "none"}${ev.support?.conflicting ? ", conflicting" : ""}`
@@ -75,6 +77,12 @@ function evidenceOf(id, entry, ev) {
       return entry.check ?? ""
   }
   return ""
+}
+
+/** A judged requirement's outcome in words: "met (Ana)", "unverified (a judge)", "unjudged". */
+export function judgedWords(outcome) {
+  if (!outcome?.judged) return ""
+  return outcome.by ? `${outcome.result} (${verdictBy(outcome.by)}${outcome.result === "stale" || outcome.result === "unverified" ? ` said ${outcome.verdict}` : ""})` : outcome.result
 }
 
 function judgementsOf(entry, ev) {
@@ -159,7 +167,7 @@ export function summaryLine(doc, evaluation, problems, { title = true } = {}) {
   const attention = new Set(problems.map((p) => p.id)).size
   const unknowns = ids.filter((id) => entries[id].basis === "unknown").length
   const unused = ids.filter((id) => intendedUse(entries[id]) === "unused").length
-  const req = ["holds", "fails", "depends", "n/a", "broken"].filter((k) => outcomes[k]).map((k) => `${outcomes[k]} ${k === "holds" ? "hold" : k === "fails" ? "fail" : k === "depends" ? "depend" : k}`)
+  const req = ["holds", "fails", "depends", "n/a", "broken", ...JUDGED_OUTCOMES].filter((k) => outcomes[k]).map((k) => `${outcomes[k]} ${k === "holds" ? "hold" : k === "fails" ? "fail" : k === "depends" ? "depend" : k}`)
   const bits = [
     ...(title ? [doc?.title || "Assumptions"] : []),
     `${ids.length} entr${ids.length === 1 ? "y" : "ies"}`,
@@ -307,6 +315,10 @@ export function detailText(id, doc, evaluation, problems) {
       break
     }
   }
+  if (ev.outcome?.judged) {
+    lines.push(`    judged: ${judgedWords(ev.outcome)}${ev.outcome.says ? ` — "${ev.outcome.says}"` : ""}`)
+    if (ev.stale?.length) lines.push(`    stale: ${ev.stale.map(staleReason).join(", ")} since it was judged`)
+  }
 
   lines.push("  INPUTS AND OUTPUTS")
   lines.push(...ioLines(id, doc, evaluation).map((l) => `    ${l}`))
@@ -322,6 +334,12 @@ export function detailText(id, doc, evaluation, problems) {
   const judgements = entry.judgements ?? []
   if (!judgements.length) lines.push("    no judgements")
   for (const j of judgements) {
+    if (isVerdict(j)) {
+      lines.push(`    ${j.key} · ${j.by?.kind === "person" ? j.by.who ?? "a person" : `the judge ${j.by?.session ?? "(no session)"}${j.verified ? ", verified" : ", unverified"}`}: ${j.verdict}${j.says ? ` — "${j.says}"` : ""}`)
+      const read = [...Object.keys(j.reads?.entries ?? {}), ...Object.keys(j.reads?.docs ?? {})]
+      if (read.length) lines.push(`      read: ${read.join(", ")}`)
+      continue
+    }
     lines.push(`    ${j.key} · ${j.by?.kind === "person" ? j.by.who ?? "a person" : "the agent"}${j.on ? ` on ${j.on}` : ""}: ${j.verdict}${j.value != null ? ` ${formatValue(j.value, entry.unit)}` : ""}${j.says ? ` — "${j.says}"` : ""}`)
     if (j.answer) lines.push(`      answered: "${j.answer.says}"`)
   }
@@ -467,7 +485,7 @@ export const DETAIL_PAGE = 5
 export function readText(doc, evaluation, extraProblems = [], { ids = null, prefix = null, detail = false, page = 1 } = {}) {
   const entries = doc.entries ?? {}
   const problems = allProblems(evaluation, extraProblems)
-  const lines = [summaryLine(doc, evaluation, problems), ""]
+  const lines = [...purposeLines(doc), summaryLine(doc, evaluation, problems), ""]
   lines.push(...judgementLines(doc, evaluation))
   lines.push(...problemLines(problems, ids || prefix ? 8 : 20))
 
@@ -540,7 +558,11 @@ export function checkText(doc, evaluation, extraProblems, { constants = [], drif
   }
   if (pays.length) lines.push("WHERE EFFORT PAYS (the measurement or source that would settle each requirement that depends)", ...pays.slice(0, 20), "")
 
-  const unknowns = Object.keys(entries).filter((id) => entries[id].basis === "unknown").sort()
+  const judge = judgedToDo(doc, evaluation)
+  if (judge.length) lines.push(`TO JUDGE (${judge.length}): ${judge.map((id) => `${id} (${evaluation.byId.get(id).outcome.result})`).join(", ")}. Run assumptions_judge with the deliverables as \`evidence\`; never write a verdict yourself.`, "")
+  const asks = questionsFor(doc)
+  if (asks.length) lines.push(`QUESTIONS FOR THE PERSON (${asks.length}): only they can settle these. Ask with ask_user, then set the entry to their answer (a choice, or a claim quoting them).`, ...asks.map((q) => `  ${q.id}: ${q.question}`), "")
+  const unknowns = Object.keys(entries).filter((id) => entries[id].basis === "unknown" && entries[id].unknown?.ask !== "person").sort()
   if (unknowns.length) lines.push(`UNKNOWNS (${unknowns.length}): ${unknowns.join(", ")}. They compute like any value; each is a to-do, not a stop.`, "")
 
   if (constants.length) {
@@ -559,4 +581,143 @@ export function checkText(doc, evaluation, extraProblems, { constants = [], drif
   lines.push("Problems are things to fix or to explain. Weak support, estimates and unknowns are reported, never blockers.")
   if (pinned) lines.push(`Checked at ${heads.join(",")}. Link the register as it stood: ${pinned}`)
   return lines.join("\n").trimEnd()
+}
+
+// ---------------------------------------------------------------- the job
+
+/** The purpose as the first lines of a read: what the job is, before what's in it. */
+export function purposeLines(doc) {
+  const purpose = String(doc?.purpose ?? "").trim()
+  return purpose ? [`PURPOSE: ${purpose}`] : []
+}
+
+/** Judged requirements that want a judge: unjudged, stale or unverified. Ids, sorted. */
+export function judgedToDo(doc, evaluation) {
+  return Object.keys(doc?.entries ?? {})
+    .filter((id) => ["unjudged", "stale", "unverified"].includes(evaluation.byId.get(id)?.outcome?.judged ? evaluation.byId.get(id).outcome.result : null))
+    .sort()
+}
+
+/** The job's questions for the person: unknowns with `ask: "person"`, [{ id, question }], by id. */
+export function questionsFor(doc) {
+  const entries = doc?.entries ?? {}
+  return Object.keys(entries)
+    .filter((id) => entries[id]?.basis === "unknown" && entries[id].unknown?.ask === "person")
+    .sort()
+    .map((id) => ({ id, question: String(entries[id].unknown?.settle || entries[id].label || "(no question written)") }))
+}
+
+const clip = (text, n) => {
+  const s = String(text ?? "").replace(/\s+/g, " ").trim()
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s
+}
+const squashed = (s) => String(s ?? "").replace(/\s+/g, " ").trim().toLowerCase()
+
+/**
+ * Where a requirement comes from, in words: the person's words for a claim
+ * on a session, a source's for any other claim, `estimated` for the agent's
+ * inference, the predicate for a check. Never a number of a fact or result:
+ * a check names its inputs, not their values.
+ */
+export function requirementSource(entry, ev) {
+  switch (entry.basis) {
+    case "check":
+      return `computed: ${entry.check}${entry.appliesIf ? ` if ${entry.appliesIf}` : ""}`
+    case "claims": {
+      const used = (entry.claims ?? []).filter((c) => (ev?.used ?? []).includes(c.key))
+      const c = used[0] ?? entry.claims?.[0]
+      if (!c) return "no source"
+      const who = c.sourceType === "agent-session" ? "the person said" : `${c.subject || c.sourceKind || "a source"} says`
+      return c.quote ? `${who}: "${clip(c.quote, 200)}"` : `${who} so`
+    }
+    case "estimate":
+      return "estimated"
+    case "unknown":
+      return "unknown"
+    case "choice":
+      return "decided"
+    case "formula":
+    case "model":
+      return "computed"
+  }
+  return "no source"
+}
+
+/** A requirement's words: its label, else its value when that is words the source doesn't already quote. */
+function requirementWords(entry, ev, source) {
+  if (entry.label) return clip(entry.label, 160)
+  if (typeof ev?.value === "string" && !squashed(source).includes(squashed(ev.value))) return clip(ev.value, 160)
+  return ""
+}
+
+/** The size the standing view keeps to: it is delivered to the agent whole the first time. */
+export const STANDING_LIMIT = 4000
+
+/**
+ * The register's standing view (the interface's `pin`): the job as the agent
+ * should always have it. Title and purpose; requirements, each with where it
+ * comes from and one outcome word; decisions; questions for the person.
+ *
+ * It is shown to the agent whenever it changes, as a diff, so it holds
+ * nothing that moves without the job moving: no times, no heads, no values of
+ * facts or results (a check shows its predicate and its outcome), entries in
+ * id order. A write to anything it doesn't show leaves it byte for byte the
+ * same. Bounded: past STANDING_LIMIT, the rest of a section is counted, not
+ * shown.
+ */
+export function standingText(doc, evaluation) {
+  const entries = doc?.entries ?? {}
+  const ids = Object.keys(entries).sort()
+  const purpose = String(doc?.purpose ?? "").trim()
+  const head = [`JOB: ${clip(doc?.title || "Assumptions", 120)}`, `PURPOSE: ${purpose ? clip(purpose, 900) : "not written yet (assumptions_set with `purpose`)"}`]
+
+  const requirements = ids
+    .filter((id) => entries[id].basis === "check" || evaluation.byId.get(id)?.outcome?.judged)
+    .map((id) => {
+      const entry = entries[id]
+      const ev = evaluation.byId.get(id)
+      const source = requirementSource(entry, ev)
+      const words = requirementWords(entry, ev, source)
+      return `  ${id}${words ? `: ${words}` : ""} · ${source} · ${ev?.outcome?.result ?? "unchecked"}`
+    })
+  const decisions = ids
+    .filter((id) => entries[id].basis === "choice")
+    .map((id) => {
+      const c = entries[id].choice ?? {}
+      return `  ${id}: ${formatValue(c.value ?? null, entries[id].unit)}${c.rationale ? ` — ${clip(c.rationale, 120)}` : ""}`
+    })
+  const questions = questionsFor(doc).map((q) => `  ${q.id}: ${clip(q.question, 200)}`)
+
+  const sections = [
+    ["REQUIREMENTS", requirements, "none yet"],
+    ["DECISIONS", decisions, "none yet"],
+    ["QUESTIONS FOR THE PERSON", questions, "none"],
+  ]
+  // Each section gets an equal share of what the head leaves, and a section
+  // that needs less hands the rest on, so one long list can't hide the others.
+  let left = STANDING_LIMIT - head.join("\n").length
+  const out = [...head]
+  sections.forEach(([title, lines, empty], i) => {
+    const share = Math.floor(left / (sections.length - i))
+    const block = [""]
+    if (!lines.length) block.push(`${title}: ${empty}`)
+    else {
+      block.push(title)
+      let used = block.join("\n").length
+      for (const [n, line] of lines.entries()) {
+        const rest = lines.length - n
+        const more = `  …and ${rest} more (assumptions_read)`
+        // Room for this line and, unless it is the last, for counting the rest after it.
+        if (used + line.length + 1 + (rest > 1 ? more.length + 1 : 0) > share) {
+          block.push(more)
+          break
+        }
+        block.push(line)
+        used += line.length + 1
+      }
+    }
+    out.push(...block)
+    left -= block.join("\n").length + 1
+  })
+  return out.join("\n")
 }

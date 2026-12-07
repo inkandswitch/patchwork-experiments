@@ -11,6 +11,7 @@ export const AssumptionsDatatype = {
   init(doc) {
     doc["@patchwork"] = { type: ASSUMPTIONS }
     doc.title = "Assumptions"
+    doc.purpose = null
     doc.scope = null
     doc.entries = {}
     doc.scan = null

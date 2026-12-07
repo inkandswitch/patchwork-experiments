@@ -91,11 +91,21 @@ function hash(text) {
  * since running it rewrites them.
  */
 export function codeOf(doc, heads = []) {
+  return codeFingerprint(doc) ?? `h:${[...heads].sort().join(",")}`
+}
+
+/**
+ * A document's code fingerprint when it has code or text (codeOf's "t:"
+ * fingerprint), or null when codeOf would fall back to its heads. A verdict
+ * records only real fingerprints: a register or a session, fingerprinted by
+ * heads, would make it stale on every write.
+ */
+export function codeFingerprint(doc) {
   const parts = partsOf(doc)
   const code = parts.filter((p) => p.code)
   const texts = (code.length ? code : parts).map((p) => p.text)
   if (texts.some((t) => t.trim())) return `t:${hash(texts.join("\n\u0000\n"))}`
-  return `h:${[...heads].sort().join(",")}`
+  return null
 }
 
 /** Everything readable in a kept source: the parts any model reads, plus a capture's extracted text. */
@@ -201,10 +211,13 @@ export function runRecordOf(doc) {
   }
 }
 
-/** A kept source's fingerprint: all its readable text, or its heads when it has none. Any change counts. */
-export function sourceFingerprint(doc, heads = []) {
-  const text = sourceText(doc ?? {})
-  return text.trim() ? `t:${hash(text)}` : `h:${[...heads].sort().join(",")}`
+/**
+ * A kept source's fingerprint: all its readable text (`text`, when its
+ * datatype gave it; else sourceText), or its heads when it has none. Any
+ * change counts.
+ */
+export function sourceFingerprint(doc, heads = [], text = sourceText(doc ?? {})) {
+  return String(text ?? "").trim() ? `t:${hash(String(text))}` : `h:${[...heads].sort().join(",")}`
 }
 
 /** Every exported name of every entry, mapped back to its id. */

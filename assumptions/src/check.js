@@ -34,6 +34,11 @@
  * is what keeps the register and a model that re-renders on every change to
  * it from answering each other.
  *
+ * Verdicts the same way (judged.js): the documents a verdict read are
+ * scanned with the run documents, so a changed code fingerprint makes the
+ * verdict stale, and each agent verdict's session is opened to verify it
+ * (`verified`), written only when that changes.
+ *
  * Sources the same way: every claim records the version of its kept source
  * its quote was found in (`seen`). When the source's fingerprint moves, the
  * check looks for the quote again, since that needs no judgement: found, the
@@ -41,8 +46,10 @@
  * verified and says so (`lost`), until the quote is back or the claim changes.
  */
 
+import { isVerdict, judgeAnswered } from "./judged.js"
 import { locate, quoteIn } from "./quote.js"
 import { evaluate, materialize, writeSet } from "./register.js"
+import { datatypeText } from "./registry.js"
 import { observedUse } from "./uses.js"
 import { plainValue } from "./values.js"
 import { codeOf, limiter, nameIndex, openWithin, scanFolder, sourceFingerprint, sourceText, stopped } from "./where.js"
@@ -79,7 +86,16 @@ export function writeScan(d, scan) {
 
 const kept = (url) => /^automerge:/.test(String(url ?? ""))
 
-/** A kept source as it is now: its text and the version it was read at, or null if it can't be opened. */
+/**
+ * A kept source's text: what its datatype gives as `asSource(doc, "txt")`
+ * when the registry has one that does (an agent session gives the person's
+ * words, one message a paragraph), else its readable fields (sourceText).
+ */
+export async function sourceTextOf(doc) {
+  return (await datatypeText(doc)) ?? sourceText(doc)
+}
+
+/** A kept source as it is now: its text, datatype and the version it was read at, or null if it can't be opened. */
 export async function readSource(repo, url) {
   if (!kept(url) || !repo) return null
   try {
@@ -87,7 +103,8 @@ export async function readSource(repo, url) {
     const doc = handle.doc()
     if (!doc) return null
     const heads = headsOf(handle)
-    return { text: sourceText(doc), seen: { heads, text: sourceFingerprint(doc, heads) }, title: doc.title || doc.name || null }
+    const text = await sourceTextOf(doc)
+    return { text, seen: { heads, text: sourceFingerprint(doc, heads, text) }, title: doc.title || doc.name || null, type: typeof doc["@patchwork"]?.type === "string" ? doc["@patchwork"].type : null }
   } catch {
     return null
   }
@@ -132,13 +149,17 @@ async function recheckSources(repo, entries, previous, { signal = null, onProgre
         const heads = headsOf(handle)
         const before = previous?.[url]
         const doc = handle.doc()
-        sources[url] = before?.text && heads.length && JSON.stringify(before.heads) === JSON.stringify(heads) ? before : { heads, text: sourceFingerprint(doc, heads), path: doc.title || doc.name || null }
+        if (before?.text && heads.length && JSON.stringify(before.heads) === JSON.stringify(heads)) sources[url] = before
+        else {
+          texts.set(url, await sourceTextOf(doc))
+          sources[url] = { heads, text: sourceFingerprint(doc, heads, texts.get(url)), path: doc.title || doc.name || null }
+        }
       }),
     ),
   )
   if (signal?.aborted) throw stopped()
-  const textOf = (url) => {
-    if (!texts.has(url)) texts.set(url, sourceText(handles.get(url).doc()))
+  const textOf = async (url) => {
+    if (!texts.has(url)) texts.set(url, await sourceTextOf(handles.get(url).doc()))
     return texts.get(url)
   }
   const rechecks = []
@@ -152,12 +173,73 @@ async function recheckSources(repo, entries, previous, { signal = null, onProgre
       }
       if (c.seen?.text === now.text && c.lost !== "unavailable") continue
       const seen = { heads: now.heads, text: now.text }
-      const where = quoteIn(textOf(String(c.source)), c.quote) ? locate(textOf(String(c.source)), c.quote) : null
+      const text = await textOf(String(c.source))
+      const where = quoteIn(text, c.quote) ? locate(text, c.quote) : null
       const set = where ? { seen, lost: null, verified: true, section: where.section ?? null, context: where.context ?? null } : { seen, lost: "missing", verified: false }
       rechecks.push({ id, key: c.key, set })
     }
   }
   return { sources, rechecks }
+}
+
+/** Every agent verdict, to verify: [{ id, key, session, verdict, verified }]. */
+export function agentVerdicts(entries) {
+  const out = []
+  for (const [id, entry] of Object.entries(entries ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))) {
+    for (const j of entry?.judgements ?? []) if (isVerdict(j) && j.by?.kind === "agent") out.push({ id, key: j.key, session: j.by.session ?? null, verdict: j.verdict, verified: j.verified === true })
+  }
+  return out
+}
+
+/** Every document a verdict read, for the scan to fingerprint: its code moving makes the verdict stale. */
+export function verdictDocuments(entries) {
+  const out = new Set()
+  for (const entry of Object.values(entries ?? {})) for (const j of entry?.judgements ?? []) if (isVerdict(j)) for (const url of Object.keys(j.reads?.docs ?? {})) if (kept(url)) out.add(strip(url))
+  return [...out].sort()
+}
+
+/**
+ * Verify agent verdicts against their sessions (judged.js judgeAnswered):
+ * [{ id, key, verified }] for each whose `verified` should change. A verdict
+ * with no session is never verified. A session that can't be opened now
+ * leaves the verdict as it was: being unreachable disproves nothing, and a
+ * verdict is never verified without its session having been read.
+ */
+export async function verifyVerdicts(repo, entries, { signal = null, timeout } = {}) {
+  const sessions = new Map()
+  const open = (url) => {
+    if (!sessions.has(url)) {
+      sessions.set(
+        url,
+        openWithin((u) => repo.find(u), url, { ...(timeout ? { ms: timeout } : {}), signal })
+          .then((handle) => handle?.doc?.() ?? null)
+          .catch((error) => {
+            if (error?.name === "AbortError") throw error
+            return null
+          }),
+      )
+    }
+    return sessions.get(url)
+  }
+  const out = []
+  for (const v of agentVerdicts(entries)) {
+    let verified = false
+    if (kept(v.session) && repo) {
+      const session = await open(String(v.session))
+      if (!session) continue
+      verified = judgeAnswered(session, v.id, v.verdict)
+    }
+    if (verified !== v.verified) out.push({ id: v.id, key: v.key, verified })
+  }
+  return out
+}
+
+/** Write verification results onto their verdicts. Inside a change. */
+export function writeVerified(d, verifications) {
+  for (const { id, key, verified } of verifications) {
+    const j = (d.entries?.[id]?.judgements ?? []).find((x) => x.key === key)
+    if (j && (j.verified === true) !== verified) j.verified = verified
+  }
 }
 
 /** Re-evaluate and write every entry's results back. Inside a change. */
@@ -385,7 +467,9 @@ export function worthSaving(previous, scan, entries) {
   const before = Object.keys(previous.docs ?? {})
   if (before.length !== Object.keys(scan.docs).length) return true
   for (const [url, record] of Object.entries(scan.docs)) if (said(previous.docs?.[url]) !== said(record)) return true
-  return Object.values(entries ?? {}).some((e) => e?.basis === "model" && e.model?.ranAt && !(previous.time >= e.model.ranAt))
+  if (Object.values(entries ?? {}).some((e) => e?.basis === "model" && e.model?.ranAt && !(previous.time >= e.model.ranAt))) return true
+  // A verdict that read documents is judged against a scan newer than it, as a run is.
+  return Object.values(entries ?? {}).some((e) => (e?.judgements ?? []).some((j) => isVerdict(j) && j.time && Object.keys(j.reads?.docs ?? {}).length && !(previous.time >= j.time)))
 }
 
 /**
@@ -398,12 +482,14 @@ export function worthSaving(previous, scan, entries) {
 export async function checkFolder(handle, repo, { folderUrl = null, message = "check", quiet = false, signal = null, onProgress = null, timeout } = {}) {
   const doc = handle.doc() ?? {}
   const folder = folderUrl || doc.scope || null
-  const also = runDocuments(doc.entries)
-  if (!folder && !also.length && !claimSources(doc.entries).length) return { scan: null, saved: false, stopped: false, runs: [] }
-  let scan, sources, rechecks
+  const also = [...new Set([...runDocuments(doc.entries), ...verdictDocuments(doc.entries)])].sort()
+  const verdicts = agentVerdicts(doc.entries)
+  if (!folder && !also.length && !claimSources(doc.entries).length && !verdicts.length) return { scan: null, saved: false, stopped: false, runs: [] }
+  let scan, sources, rechecks, verifications
   try {
     scan = await scanFolder(repo, { entries: doc.entries ?? {}, registerUrl: handle.url, folderUrl: folder, also, previous: doc.scan ?? null, at: headsOf(handle), signal, onProgress, ...(timeout ? { timeout } : {}) })
     ;({ sources, rechecks } = await recheckSources(repo, doc.entries, doc.scan?.sources, { signal, onProgress, ...(timeout ? { timeout } : {}) }))
+    verifications = await verifyVerdicts(repo, doc.entries, { signal, ...(timeout ? { timeout } : {}) })
   } catch (error) {
     if (error?.name === "AbortError") return { scan: null, saved: false, stopped: true, runs: [] }
     throw error
@@ -428,10 +514,11 @@ export async function checkFolder(handle, repo, { folderUrl = null, message = "c
     return views.get(key)
   }
   const runs = runsToRead(doc, scan, evaluate(doc), { registerUrl: handle.url, registerAt })
-  if (quiet && !runs.length && !rechecks.length && !sourcesMoved && !worthSaving(doc.scan, scan, doc.entries)) return { scan, saved: false, stopped: false, runs }
+  if (quiet && !runs.length && !rechecks.length && !verifications.length && !sourcesMoved && !worthSaving(doc.scan, scan, doc.entries)) return { scan, saved: false, stopped: false, runs }
   handle.change(
     (d) => {
       writeScan(d, scan)
+      writeVerified(d, verifications)
       for (const run of runs) if (d.entries?.[run.id]?.basis === "model") writeModel(d.entries[run.id], run.model)
       for (const { id, key, set } of rechecks) {
         const claim = (d.entries?.[id]?.claims ?? []).find((c) => c.key === key)

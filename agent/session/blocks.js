@@ -84,11 +84,14 @@ export function eventBlock(source, text, opts = {}) {
     text: String(text),
     count: opts.count ?? 1,
     at: opts.at ?? Date.now(),
+    // A standing view's whole text and document (kernel/standing.js), to diff the next one against; never sent.
+    ...(opts.standing ? { standing: { url: String(opts.standing.url), full: frozen(opts.standing.full) } } : {}),
   }
 }
 
 /** An event block as the model reads it. */
 export function describeEvent(block) {
+  if (block.source === "standing") return `[What this session's subject stands for${block.label ? `, ${block.label}` : ""}. Not a message from the user: you are shown it when it changes.]\n${block.text ?? ""}`
   const watching = block.label ? `, watching ${block.label}` : ""
   return `[Event from ${block.source}${watching}. Not a message from the user: you asked to be woken when this happened.]\n${block.text ?? ""}`
 }

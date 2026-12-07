@@ -20,11 +20,11 @@ a `lease`; nothing reads it. There is no `status` field (*Status*).
 | `reconnecting` | `{ reason, since, attempts } \| null`, while its run waits for the network: set from the first request the network refuses, and kept through every try. Cleared when a request gets through, when the burst ends (not when its pool hands it on), and by any stop |
 | `grants` | `{ [key]: true }`: what the person allowed |
 | `made` | the documents it created or kept, newest first |
-| `usage` | `{ in, out, turns, cached?, cacheWrite?, reasoning?, cost?, costEstimated? }`. Cache reads and writes count within input, and reasoning counts within output. The total uses provider-reported charges when available. A price estimate on any request marks the total as estimated |
-| `watches` | `{ [id]: watch }`, once `doc_watch` makes one; `brief`, `brief-draft` and `brief-drafts`, the lead's watches on its brief and its draft of it (BRIEF.md, *Drafts*) |
-| `tools` | `{ enabled?, disabled?, where? }`: the driver writes `where: "worker"` for a step placed on one; `enabled` and `disabled`, which tools it leaves out, are read, and nothing in the agent writes them |
+| `usage` | `{ in, out, turns, cached?, cacheWrite?, reasoning?, cost?, costEstimated?, delegated? }`; `delegated`, dollars the children it delegated to spent, which its budget counts (JOB.md). Cache reads and writes count within input, and reasoning counts within output. The total uses provider-reported charges when available. A price estimate on any request marks the total as estimated |
+| `watches` | `{ [id]: watch }`, once `doc_watch` makes one |
+| `tools` | `{ enabled?, disabled?, where? }`: the driver writes `where: "worker"` for a step placed on one, and a delegate is made with all three (JOB.md, *Delegation*); `enabled` and `disabled`, which tools it leaves out, are read, and nothing in the agent writes them |
 | `pinSeq` | the number the newest pinned result was given (a result's `pinned`); the lowest are released first |
-| `workflow` | `{ planUrl, stepId, orchestratorUrl, run, check? }` when it is a step of a plan; `run`, which run of the step its last instructions start (WORKFLOW.md, *The driver*); `check`, `{ goal, criteria, goalVersion, frame }` for a check of a goal (BRIEF.md). Beside it, `brief: { url }` when the session leads a brief |
+| `workflow` | `{ planUrl, stepId, orchestratorUrl, run }` when it is a step of a plan; `run`, which run of the step its last instructions start (WORKFLOW.md, *The driver*). Beside it, `delegation: { parent, role, schema, answer, at }` when it is a delegate, written only by the runtime (JOB.md, *Delegation*) |
 | `scope` | `{ kind: "web", planUrl, stepId }` when it is a research step: the step it is, whose plan names the ledger it reads and keeps into (`kernel/scope.js`) |
 | `aside`, `asides` | a side thread's pointer to the step it was copied from, and a step's list of its side threads |
 

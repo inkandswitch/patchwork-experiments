@@ -91,7 +91,7 @@ export function interfaceTools(meta, implementation, { builtin = null, current =
         ...(typeof method.groupCovers === "string" ? { groupCovers: method.groupCovers } : {}),
         target: method.kind === "create" ? "none" : { fields: ["url"], fallback: "subject" },
         supportedDatatypes: [...meta.supportedDatatypes],
-        interface: Object.freeze({ id: meta.id, name: meta.name ?? meta.id, purpose: meta.description, method: method.name, kind: method.kind }),
+        interface: Object.freeze({ id: meta.id, name: meta.name ?? meta.id, purpose: meta.description, method: method.name, kind: method.kind, pin: meta.pin ? Object.freeze({ method: meta.pin.method, args: { ...(meta.pin.args ?? {}) } }) : null }),
         present: presentOf(method),
         // As registered now, for a caller that admitted this tool by what it
         // declared (kernel/scope.js admitted).

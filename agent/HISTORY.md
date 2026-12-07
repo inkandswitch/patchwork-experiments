@@ -1951,3 +1951,37 @@ opens, edits, merges or deletes in the Drafts sidebar. Findings and questions
 still go straight in. The person edits the brief directly; the lead is woken by
 a person's log entries, its draft's `mergedAt`, and its draft leaving the main
 draft's list. `accept`/`decline` left the interface.
+
+## 2026-12-07: the job, reconciled
+
+The person's word on the brief, after a day of it: more faff than benefit,
+and part of a nexus — briefs, the assumptions register, workflows and the
+agent — never reconciled. Five places each held part of "the job": the
+transcript, the brief, the register, the workflow plan and the research
+ledger. Decisions lived in the brief and as register choices; findings in the
+brief, as claims and in the ledger; constraints and criteria in the brief and
+as requirements; questions in the brief, as unknowns and through ask_user;
+there were three ways of being out of date, two upper sessions (the lead and
+the orchestrator), two ways of proposing (drafts and requests) and two kinds
+of check. The lead could not do the work it discussed.
+
+Designed over three rounds — two of my own critique, one by an independent
+reviewer, whose six findings were all taken — the brief is gone and the
+register is the job's sheet: its purpose, requirements quoted from the
+person's words (a session is a source: its datatype gives what people said),
+decisions, questions for the person, facts with sources, and verdicts on
+qualitative requirements given by a fresh judge or a person. Both write it
+directly; Automerge keeps who.
+
+Three general pieces carry it (JOB.md). A datatype's interface may pin a
+standing view, which a session about such a document is shown in the
+transcript when it changes — never in the system prompt, whose every change
+would throw away the prompt cache. Delegation runs fresh child sessions to
+completion inside a burst, answering in a shape they were given; the
+register's judge is one, and counts only a verdict it finds in the judge's
+own session, which no tool can write — so no session can mark its own work
+met. Workflows lose briefUrl, goals and check steps.
+
+Not done: the register as the plan (results declared before their models
+exist, its outstanding list as the work), workflow steps as delegations, and
+a page's own way to ask an agent to judge.

@@ -47,9 +47,23 @@ describe("the interface", () => {
     expect(meta.supportedDatatypes).toEqual(["assumptions"])
   })
 
-  it("keeps the old tool ids", () => {
-    const old = ["assumptions_create", "assumptions_read", "assumptions_set", "assumptions_check", "assumptions_where", "assumptions_export"]
+  it("keeps the old tool ids, and adds judge", () => {
+    const old = ["assumptions_create", "assumptions_read", "assumptions_set", "assumptions_check", "assumptions_judge", "assumptions_where", "assumptions_export"]
     expect(Object.keys(meta.methods).map((name) => toolIdOf(meta, name)).sort()).toEqual(old.sort())
+  })
+
+  it("pins the standing view, a read method's", () => {
+    expect(meta.pin).toEqual({ method: "read", args: { view: "standing" } })
+    expect(meta.methods[meta.pin.method].kind).toBe("read")
+    expect(meta.methods.read.args.properties.view.enum).toContain("standing")
+  })
+
+  it("the contract accepts a pin only on a read method, with object args", () => {
+    const at = (pin) => interfaceErrors({ ...meta, pin }).filter((e) => e.startsWith("pin"))
+    expect(at(undefined)).toEqual([])
+    expect(at({ method: "read" })).toEqual([])
+    expect(at({ method: "read", args: { view: "standing" } })).toEqual([])
+    for (const bad of [{ method: "set" }, { method: "check" }, { method: "nope" }, { args: {} }, "read", { method: "read", args: [] }, { method: "read", args: "standing" }]) expect(at(bad).length, JSON.stringify(bad)).toBeGreaterThan(0)
   })
 
   it("load() implements every declared method", async () => {
