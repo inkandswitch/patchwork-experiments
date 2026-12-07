@@ -47,6 +47,7 @@ import { sessionCapabilities } from "../session/capabilities.js"
 import { run as runLoop, OUTCOME } from "./loop.js"
 import { guardedStore, handleStore } from "./store.js"
 import { recordingEvents } from "./events.js"
+import { makeDelegate } from "./delegate.js"
 import { asInterruption, reconnectDelay, onOnline } from "../net/network.js"
 import { Automerge, AutomergeRepo } from "../host/modules.js"
 
@@ -287,6 +288,11 @@ export async function runBurst(ctx, opts) {
     // Its tools' events only record (kernel/events.js recordingEvents): a
     // watch is written into the session and the page showing it listens.
     const base = { events: recordingEvents(), ...(opts.context ?? {}), repo }
+    // Delegation (kernel/delegate.js), for every tool of a full session that
+    // is not itself a delegate: never a research step's, whose tools must
+    // reach nothing of the person's, and depth one.
+    const doc = store.doc()
+    if (!doc.scope && !doc.delegation) base.delegate = delegateFor()
     const fullCtx = fullContext(base, guarded, { record })
     const built = await prepareRun(store.doc(), { ctx: base, store: guarded, fullCtx, builtins: opts.builtins ?? [], plugins: opts.plugins ?? (async () => []), buildToolset: opts.buildToolset ?? null })
     if (!store.doc().scope && base.rootFolderUrl) await maintainSessionFolder(repo, guarded, base.rootFolderUrl)
@@ -301,6 +307,31 @@ export async function runBurst(ctx, opts) {
       }
     }
     return { ...built, provider, modelInfo, capabilities: capabilityKey(store.doc()) }
+  }
+
+  /**
+   * `ctx.delegate`: each child a nested burst of this task's run, on this
+   * loop's signal, its own writes counted as this run's, with this burst's
+   * options but its own session and none of the account's filing.
+   */
+  function delegateFor() {
+    return makeDelegate({
+      repo,
+      parentUrl: opts.session,
+      parentDoc: () => store.doc(),
+      signal: controller.signal,
+      needsWork: (doc) => needsWork(doc),
+      recordSpend: (cost) =>
+        guarded.change((d) => {
+          if (!d.usage) d.usage = { in: 0, out: 0, turns: 0 }
+          d.usage.delegated = (d.usage.delegated ?? 0) + cost
+        }),
+      runChild: (url, { subject = null } = {}) =>
+        runBurst(
+          { ...ctx, signal: controller.signal, progress: (p) => record(p?.own ?? []), log: (line) => ctx.log?.(`↳ ${line}`) },
+          { ...opts, session: url, heads: null, context: { ...(opts.context ?? {}), subject, rootFolderUrl: null } },
+        ),
+    })
   }
 
   /** The loop's look at the top of a turn: stand back, or settle what other runs left. */

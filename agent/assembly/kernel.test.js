@@ -412,8 +412,8 @@ describe("the legitimate writers", () => {
     expect(using(/ctx\.workflows/)).toEqual(["workflow/tools.js", "workflow/workflow-interface.js"])
   })
 
-  it("only tools/naming.js writes through ctx.session", () => {
-    expect(using(/ctx\.session\??\.change/)).toEqual(["tools/naming.js"])
+  it("only tools/naming.js and a delegate's answer write through ctx.session", () => {
+    expect(using(/ctx\.session\??\.change/)).toEqual(["tools/delegate.js", "tools/naming.js"])
   })
 
   it("only tools/watch.js reaches for ctx.watches", () => {

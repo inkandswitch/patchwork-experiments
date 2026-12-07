@@ -134,9 +134,16 @@ export function fullTools(doc, { builtins = [], plugins = [] } = {}) {
   const enabled = doc?.tools?.enabled
   const disabled = doc?.tools?.disabled ?? []
   const placement = doc?.tools?.where ?? null
-  return (Array.isArray(enabled) ? all.filter((tool) => enabled.includes(tool.id)) : all).filter(
-    (tool) => !disabled.includes(tool.id) && offered(tool, has) && fitsPlacement(tool, placement),
-  )
+  return (Array.isArray(enabled) ? all.filter((tool) => enabled.includes(tool.id)) : all)
+    .filter((tool) => !disabled.includes(tool.id) && offered(tool, has) && fitsPlacement(tool, placement))
+    // A tool shaped by the session it is offered to (tools/delegate.js
+    // delegation_answer), which remembers the tool it was shaped from: a
+    // built-in's privileges go by that one's identity (kernel/runner.js).
+    .map((tool) => {
+      if (typeof tool.forSession !== "function") return tool
+      const shaped = tool.forSession(doc)
+      return shaped === tool ? tool : Object.freeze({ ...shaped, origin: tool })
+    })
 }
 
 /**

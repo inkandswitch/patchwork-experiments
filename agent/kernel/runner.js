@@ -203,7 +203,8 @@ export function privileges(base, store, { builtins = [], plugins = async () => [
     watches: { watches: watchesWriter(store) },
   }
   return (tool) => {
-    if (!own.has(tool)) return null
+    // A session-shaped copy of a built-in is that built-in (kernel/toolset.js fullTools).
+    if (!own.has(tool) && !own.has(tool?.origin)) return null
     const given = Object.assign({}, ...(tool.needs ?? []).map((need) => values[need] ?? null))
     return Object.keys(given).length ? given : null
   }

@@ -24,7 +24,7 @@ import { loadPluginTools } from "./plugins.js"
 import { BUILTIN_TOOLS } from "./builtin.js"
 import { scopedHttpRequest } from "../tools/http.js"
 import { UNDECLARED_MID_RUN, webScope } from "../kernel/scope.js"
-import { WORKFLOW_TOOL_IDS, STEP_TOOL_IDS, SCOPED_TOOL_IDS, FULL_TOOLS, researchToolset } from "../fixtures/tool-ids.js"
+import { WORKFLOW_TOOL_IDS, STEP_TOOL_IDS, DELEGATED_TOOL_IDS, SCOPED_TOOL_IDS, FULL_TOOLS, researchToolset } from "../fixtures/tool-ids.js"
 import { withLedger } from "../fixtures/ledger.js"
 
 await initSubduction()
@@ -55,8 +55,8 @@ const registry = (colliding) => {
 function expectedFull(enabled, disabled) {
   const pool = [...BUILTIN_IDS, "extra_tool"]
   const listed = Array.isArray(enabled) ? pool.filter((id) => enabled.includes(id)) : pool
-  // Not a step here, so not the step's tool either.
-  return listed.filter((id) => !disabled.includes(id) && id !== RESEARCH_ONLY && !WORKFLOW_TOOL_IDS.includes(id) && !STEP_TOOL_IDS.includes(id))
+  // Not a step here, so not the step's tool either; nor a delegate, so not its answer.
+  return listed.filter((id) => !disabled.includes(id) && id !== RESEARCH_ONLY && !WORKFLOW_TOOL_IDS.includes(id) && !STEP_TOOL_IDS.includes(id) && !DELEGATED_TOOL_IDS.includes(id))
 }
 
 const repo = new Repo({ network: [] })
@@ -87,14 +87,15 @@ describe("the built-ins by kind, written out", () => {
 
   it("only a step is offered this", () => {
     expect(STEP_TOOL_IDS).toEqual(["workflow_request"])
+    expect(DELEGATED_TOOL_IDS).toEqual(["delegation_answer"])
   })
 
   it("and these need a writer of their own session", () => {
     const needing = (need) => BUILTIN_TOOLS.filter((t) => t.needs?.includes(need)).map((t) => t.id)
-    expect(needing("session.write")).toEqual(["session_title"])
+    expect(needing("session.write")).toEqual(["session_title", "delegation_answer"])
     expect(needing("watches")).toEqual(["doc_watch"])
     const named = new Set(BUILTIN_TOOLS.flatMap((t) => t.needs ?? []))
-    expect(sorted(named)).toEqual(["session.write", "step", "watches", "workflows"])
+    expect(sorted(named)).toEqual(["delegate", "delegated", "session.write", "step", "watches", "workflows"])
   })
 })
 

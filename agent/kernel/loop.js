@@ -1097,7 +1097,7 @@ function checkBudget({ store, provider, emit, prices }) {
   if (provider.limits?.sessionDollars != null && isPriced(prices)) {
     const configured = doc.config?.budget
     const limit = Number.isFinite(configured) && configured >= 0 ? configured : provider.limits.sessionDollars
-    const spent = doc.usage?.cost ?? 0
+    const spent = spentDollars(doc)
     if (spent < limit) return null
     return stopForBudget(store, { spent, limit, unit: "dollars", listPrice: true }, emit)
   }
@@ -1120,9 +1120,12 @@ function checkBudget({ store, provider, emit, prices }) {
 export function spentBudget(doc) {
   const limit = doc?.config?.budget
   if (typeof limit !== "number" || !Number.isFinite(limit)) return null
-  const spent = doc?.usage?.cost ?? 0
+  const spent = spentDollars(doc)
   return spent >= limit ? { spent, limit } : null
 }
+
+/** What a session has spent in dollars: its own requests and what the children it delegated to spent (kernel/delegate.js). */
+export const spentDollars = (doc) => (doc?.usage?.cost ?? 0) + (doc?.usage?.delegated ?? 0)
 
 /**
  * Stop for the budget: say so in a notice, which records it too, so whoever

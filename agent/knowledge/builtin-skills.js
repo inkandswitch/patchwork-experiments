@@ -1283,4 +1283,24 @@ When the user refers to something by name — "the budget doc", "my recipes" —
 search before asking. When a search finds nothing, say what you searched rather
 than guessing.`,
   },
+  {
+    name: "delegating",
+    description: "Hand a bounded subtask to a fresh session and use what it answers; or, as a delegate, answer.",
+    body: `# Delegating
+
+\`delegate\` hands up to four subtasks to fresh sessions at once and waits for
+what each answers. Use it when a piece of work would fill this conversation
+with material the job does not need afterwards: a long source to read and
+report on, a question to research, an approach to try.
+
+A child sees nothing of this conversation. Its \`task\` is all it has: say what
+to do, name the documents by URL, and say what to answer with. It cannot ask
+the person or delegate further, runs only tools that work without the page,
+and spends from this session's budget. Its session stays, so its work can be
+checked; quote what it found, with the source it cites, rather than its
+conclusion alone.
+
+**As a delegate**, when you are given an answer shape, give the answer with
+\`delegation_answer\` once you are done, then end with one short line.`,
+  },
 ]
