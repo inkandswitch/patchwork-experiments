@@ -332,6 +332,18 @@ export function createSettingsPanel({ store, onKey = () => {}, onChange = () => 
   relayKeyInput.type = "password"
   relayKeyInput.placeholder = "Relay key, if it has one"
   relayKeyInput.autocomplete = "off"
+  // What the person typed into the relay's fields since the dialog opened.
+  // Only that is saved: a field showing what the dialog read when it opened
+  // must not overwrite the account — before the account answers, it reads empty.
+  let relayEdited = false
+  for (const input of [relayInput, relayKeyInput]) input.addEventListener("input", () => (relayEdited = true))
+  /** Show the relay as the account (or this device) has it, unless the person is changing it. */
+  function showRelay() {
+    if (relayEdited) return
+    const relay = readRelay()
+    relayInput.value = relay?.url ?? ""
+    relayKeyInput.placeholder = relay?.key ? "Relay key — saved; type to replace" : "Relay key, if it has one"
+  }
   // web_search is Brave's Search API: it needs a key, and in a browser the relay.
   const searchKeyInput = document.createElement("input")
   searchKeyInput.type = "password"
@@ -382,12 +394,16 @@ export function createSettingsPanel({ store, onKey = () => {}, onChange = () => 
       element.setAttribute("open", "")
     }
     if (!models || modelsFor !== providerId()) loadModels()
-    // The relay's address, not its key: a key is never shown back.
-    relayInput.value = readRelay()?.url ?? ""
-    searchKeyInput.placeholder = readKey(SEARCH_KEY_ID) ? "Brave Search API key — saved; type to replace" : "Brave Search API key"
-    keyInput.placeholder = readKey("openrouter") ? "OpenRouter API key — saved; type to replace" : "OpenRouter API key (sk-or-…)"
+    relayEdited = false
+    showSaved()
     renderCredentials()
     ;(providerRadios.find((r) => r.checked) ?? close).focus?.()
+  }
+  /** What is saved, as the account has it now: the relay's address, and whether each key is set (a key is never shown back). */
+  function showSaved() {
+    showRelay()
+    searchKeyInput.placeholder = readKey(SEARCH_KEY_ID) ? "Brave Search API key — saved; type to replace" : "Brave Search API key"
+    keyInput.placeholder = readKey("openrouter") ? "OpenRouter API key — saved; type to replace" : "OpenRouter API key (sk-or-…)"
   }
   function shut() {
     if (!shown()) return
@@ -401,6 +417,7 @@ export function createSettingsPanel({ store, onKey = () => {}, onChange = () => 
     keyInput.value = ""
     relayKeyInput.value = ""
     searchKeyInput.value = ""
+    relayEdited = false
   }
 
   close.addEventListener("click", shut)
@@ -555,8 +572,11 @@ export function createSettingsPanel({ store, onKey = () => {}, onChange = () => 
       prepareSignIn()
     }
   }
+  // The account answering, or a key changed on another device: show it, even with the dialog open.
   const offKeys = onKeyChange(() => {
-    if (shown()) renderCredentials()
+    if (!shown()) return
+    showSaved()
+    renderCredentials()
   })
 
   // ---- model --------------------------------------------------------------
@@ -665,10 +685,10 @@ export function createSettingsPanel({ store, onKey = () => {}, onChange = () => 
       if (providerId() === "openrouter") onKey(value)
       keyInput.value = ""
     }
-    // The relay: saved as typed, cleared by emptying its address.
+    // The relay: saved as typed, cleared by emptying its address — only when the person typed in it.
     const relayUrl = relayInput.value.trim()
     const current = readRelay()
-    if (relayUrl !== (current?.url ?? "") || (relayKeyInput.value && relayKeyInput.value !== current?.key)) {
+    if (relayEdited && (relayUrl !== (current?.url ?? "") || (relayKeyInput.value && relayKeyInput.value !== current?.key))) {
       writeRelay(relayUrl ? { url: relayUrl, key: relayKeyInput.value || current?.key || "" } : null)
     }
     relayKeyInput.value = ""
