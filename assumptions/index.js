@@ -38,7 +38,7 @@ export const plugins = [
     type: "patchwork:datatype",
     id: "assumptions",
     name: "Job register",
-    description: "A job's register: what it must meet (requirements in the person's own words, checked or judged), what it rests on (sourced facts, estimates, open questions), what was decided, and what its models computed. Make one first for any design, build or engineering job.",
+    description: "A job's sheet: what it must meet (the person's own words, checked or judged), what it rests on (sources, estimates, open questions), what was decided. Make one first for any design or build job.",
     icon: "ListChecks",
     async load() {
       return (await import("./src/datatype.js")).AssumptionsDatatype
