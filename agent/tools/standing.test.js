@@ -63,6 +63,9 @@ describe("what is shown", () => {
     const block = eventBlock(STANDING, "shown", { label: "Sheet", standing: { url: "automerge:madeUpSheet", full: "a" } })
     const doc = { turns: [makeTurn("user", [textBlock("hi")]), makeTurn("user", [block]), makeTurn("user", [eventBlock("doc_watch", "other")])] }
     expect(lastShown(doc)).toEqual({ url: "automerge:madeUpSheet", full: "a" })
+    // A view behind a summary the model no longer has: shown whole again.
+    const summarised = { turns: [...doc.turns, makeTurn("assistant", [{ type: "summary", id: "s1", text: "so far", upToTurnId: doc.turns[2].id }])] }
+    expect(lastShown(summarised)).toBe(null)
     expect(describeEvent(block)).toMatch(/^\[What this session's subject stands for, Sheet\. Not a message from the user/)
   })
 })

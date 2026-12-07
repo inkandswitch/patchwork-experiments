@@ -23,6 +23,7 @@
 import { makeTurn, eventBlock } from "../session/blocks.js"
 import { interfaceToolsFor } from "../interfaces/discovery.js"
 import { typeOf } from "../interfaces/tools.js"
+import { summaryWindow } from "../session/request.js"
 
 export const STANDING = "standing"
 
@@ -31,10 +32,15 @@ export const MAX_STANDING = 8000
 
 const bare = (url) => String(url ?? "").split("#")[0]
 
-/** The view last shown in `doc`: `{ url, full }`, or null. */
+/**
+ * The view last shown in `doc` that the model still has: `{ url, full }`, or
+ * null. Turns a summary stands in for are not sent, so a view shown before it
+ * counts as never shown, and the whole view is shown again.
+ */
 export function lastShown(doc) {
-  const turns = doc?.turns ?? []
-  for (let i = turns.length - 1; i >= 0; i--) {
+  const turns = (doc?.turns ?? []).filter((turn) => !turn.streaming)
+  const { startIndex } = summaryWindow(turns)
+  for (let i = turns.length - 1; i >= startIndex; i--) {
     const blocks = turns[i].blocks ?? []
     for (let j = blocks.length - 1; j >= 0; j--) {
       const b = blocks[j]
@@ -92,7 +98,8 @@ export function standingNews(last, now) {
 export async function readStanding(doc, { toolset, ctx, waitMs = 5000 }) {
   const url = doc?.subject
   if (!url || doc?.scope || !ctx?.repo) return null
-  const handle = await Promise.race([Promise.resolve(ctx.repo.find(url)).catch(() => null), new Promise((r) => setTimeout(() => r(null), waitMs))])
+  let timer
+  const handle = await Promise.race([Promise.resolve(ctx.repo.find(url)).catch(() => null), new Promise((r) => (timer = setTimeout(() => r(null), waitMs)))]).finally(() => clearTimeout(timer))
   const subject = handle?.doc?.()
   if (!subject) return null
   const tools = interfaceToolsFor(toolset, typeOf(subject))

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { verifyVerdicts } from "./check.js"
-import { counts, isJudgedRequirement, judgeAnswered } from "./judged.js"
+import { judgedWords, counts, isJudgedRequirement, judgeAnswered } from "./judged.js"
 import { evaluate } from "./register.js"
 import { codeFingerprint, codeOf } from "./where.js"
 
@@ -106,19 +106,27 @@ describe("the outcome is the latest verdict that counts", () => {
 
 describe("an agent's verdict is verified against its judge session", () => {
   const S = "automerge:fakeJudgeSession1"
+  const R = "automerge:fakeRegister1"
+  const entry = { ...words("readable in direct sun") }
+  const W = judgedWords(entry)
+  const judge = (over = {}) => ({ "@patchwork": { type: "agent-session" }, delegation: { role: "judge", about: { register: R, words: { ui_readable: W } }, answer: { verdicts: [{ id: "ui_other", verdict: "unmet" }, { id: "ui_readable", verdict: "met" }] }, ...over } })
   // What can be at the verdict's session.
   const sessions = {
     none: null, // the verdict names no session
     unopenable: "throw",
     plain: {},
-    worker: { delegation: { role: "worker", answer: { verdicts: [{ id: "ui_readable", verdict: "met" }] } } },
-    noAnswer: { delegation: { role: "judge" } },
-    otherId: { delegation: { role: "judge", answer: { verdicts: [{ id: "ui_other", verdict: "met" }] } } },
-    otherVerdict: { delegation: { role: "judge", answer: { verdicts: [{ id: "ui_readable", verdict: "unmet" }] } } },
-    matches: { delegation: { role: "judge", answer: { verdicts: [{ id: "ui_other", verdict: "unmet" }, { id: "ui_readable", verdict: "met" }] } } },
+    notASession: { delegation: judge().delegation }, // the right shape in a document any tool can write
+    worker: judge({ role: "worker" }),
+    noAnswer: judge({ answer: null }),
+    otherId: judge({ answer: { verdicts: [{ id: "ui_other", verdict: "met" }] } }),
+    otherVerdict: judge({ answer: { verdicts: [{ id: "ui_readable", verdict: "unmet" }] } }),
+    otherRegister: judge({ about: { register: "automerge:fakeRegister2", words: { ui_readable: W } } }),
+    otherWords: judge({ about: { register: R, words: { ui_readable: "readable indoors" } } }),
+    noAbout: judge({ about: null }),
+    matches: judge(),
   }
 
-  it("over every session and what was recorded before (16 cases)", async () => {
+  it("over every session and what was recorded before (24 cases)", async () => {
     for (const [name, session] of Object.entries(sessions)) {
       for (const was of [false, true]) {
         const repo = {
@@ -127,18 +135,28 @@ describe("an agent's verdict is verified against its judge session", () => {
             return { doc: () => session }
           },
         }
-        const j = { key: "j1", by: { kind: "agent", session: name === "none" ? null : S }, at: [], time: T, on: null, verdict: "met", says: "ok", reads: { entries: {}, docs: {} }, ...(was ? { verified: true } : {}) }
-        const entries = { ui_readable: { ...words("readable in direct sun"), judgements: [j] } }
-        const out = await verifyVerdicts(repo, entries, { timeout: 1000 })
-        // Unreachable disproves nothing: it stays as it was. Otherwise only a
-        // judge session whose answer holds the same verdict for the same id.
+        const j = { key: "j1", by: { kind: "agent", session: name === "none" ? null : S }, at: [], time: T, on: null, verdict: "met", says: "ok", reads: { entries: {}, docs: {} }, words: W, ...(was ? { verified: true } : {}) }
+        const entries = { ui_readable: { ...entry, judgements: [j] } }
+        const out = await verifyVerdicts(repo, entries, { timeout: 1000, register: R })
+        // Unreachable disproves nothing: it stays as it was. Otherwise only an
+        // agent session that judged, about this register and these words,
+        // whose answer holds the same verdict for the same id.
         const now = name === "unopenable" ? was : name === "matches"
         expect(out, `${name} was ${was}`).toEqual(now === was ? [] : [{ id: "ui_readable", key: "j1", verified: now }])
-        if (session && session !== "throw") expect(judgeAnswered(session, "ui_readable", "met")).toBe(name === "matches")
+        if (session && session !== "throw") expect(judgeAnswered(session, "ui_readable", "met", { register: R, words: W }), name).toBe(name === "matches")
         const outcome = evaluate({ entries: { ui_readable: { ...entries.ui_readable, judgements: [{ ...j, verified: now }] } } }).byId.get("ui_readable").outcome.result
         expect(outcome, `${name} was ${was}`).toBe(now ? "met" : "unverified")
       }
     }
+  })
+
+  it("a verdict on words the requirement no longer has is stale", () => {
+    const j = { key: "j1", by: { kind: "person" }, at: [], time: T, on: null, verdict: "met", says: "ok", reads: { entries: {}, docs: {} }, words: W }
+    expect(evaluate({ entries: { ui_readable: { ...entry, judgements: [j] } } }).byId.get("ui_readable").outcome.result).toBe("met")
+    const reworded = { ...words("readable indoors"), judgements: [j] }
+    const ev = evaluate({ entries: { ui_readable: reworded } }).byId.get("ui_readable")
+    expect(ev.outcome.result).toBe("stale")
+    expect(ev.stale).toEqual([{ reason: "reworded" }])
   })
 })
 

@@ -59,8 +59,9 @@ const sorted = (object) => Object.entries(object ?? {}).sort(([a], [b]) => (a < 
  * for entries, [{ doc, path, reason: "changed" | "unavailable" }] for
  * documents. `byId` is the evaluation's; `scan` the register's last scan.
  */
-export function verdictStale(j, byId, scan) {
+export function verdictStale(j, byId, scan, entry = null) {
   const reasons = []
+  if (entry && j?.words != null && str(j.words) !== judgedWords(entry)) reasons.push({ reason: "reworded" })
   for (const [id, recorded] of sorted(j?.reads?.entries)) {
     const now = byId.get(id)
     if (!now || now.missing) reasons.push({ input: id, reason: "gone" })
@@ -91,7 +92,7 @@ export function judgedOutcome(entry, byId, scan) {
     const pending = verdicts.filter((j) => j.by?.kind === "agent").at(-1)
     return pending ? { result: "unverified", judged: true, verdict: pending.verdict, key: pending.key, by: plainBy(pending.by), says: pending.says ?? null } : { result: "unjudged", judged: true }
   }
-  const stale = verdictStale(latest, byId, scan)
+  const stale = verdictStale(latest, byId, scan, entry)
   return { result: stale.length ? "stale" : latest.verdict, judged: true, verdict: latest.verdict, key: latest.key, by: plainBy(latest.by), says: latest.says ?? null, ...(stale.length ? { stale } : {}) }
 }
 
@@ -105,11 +106,31 @@ export const verdictBy = (by) => (by?.kind === "person" ? by.who || "a person" :
  * `id`: `delegation.role === "judge"` and `delegation.answer.verdicts` holds
  * { id, verdict }. The agent runtime writes `delegation`; tools can't.
  */
-export function judgeAnswered(session, id, verdict) {
+export function judgeAnswered(session, id, verdict, { register = null, words = null } = {}) {
+  // An agent session, which only the agent runtime writes: any other
+  // document could be made to hold this shape by any tool.
+  if (str(session?.["@patchwork"]?.type) !== "agent-session") return false
   const delegation = session?.delegation
   if (str(delegation?.role) !== "judge") return false
+  // Asked about this register, and about these words of this requirement: a
+  // judge's "met" for another register, or for what the requirement used to
+  // say, verifies nothing here.
+  if (register != null && bareUrl(delegation?.about?.register) !== bareUrl(register)) return false
+  if (words != null && str(delegation?.about?.words?.[id]) !== words) return false
   const list = delegation?.answer?.verdicts
   return Array.isArray(list) && list.some((v) => str(v?.id) === id && str(v?.verdict) === verdict)
+}
+
+const bareUrl = (url) => str(url).split("#")[0]
+
+/**
+ * The words a requirement is judged by, as the judge is shown them: its
+ * label, its text value, and the quotes it rests on. A verdict records them;
+ * when they change the verdict is stale — it judged something else.
+ */
+export function judgedWords(entry) {
+  const value = typeof entry?.value === "string" ? entry.value : null
+  return [str(entry?.label), value, ...(entry?.claims ?? []).map((c) => str(c?.quote))].filter(Boolean).join("\n")
 }
 
 /** What a verdict read of the register: each id's value now. */
@@ -165,7 +186,7 @@ export function judgeTask({ title, purpose, items, evidence, registerUrl }) {
     ...items.map((r) => `- ${r.id}: ${r.text || "(no words)"}${r.source ? ` — ${r.source}` : ""}`),
     "",
     "EVIDENCE",
-    ...(evidence.length ? evidence.map((e) => `- ${e.title || "untitled"}: ${e.url}${e.image ? " (an image, attached)" : ""}`) : ["- none named: find the deliverables yourself from the register's folder"]),
+    ...(evidence.length ? evidence.map((e) => `- ${e.title || "untitled"}: ${e.url}${e.image ? " (an image: doc_read it to look at it)" : ""}`) : ["- none named: find the deliverables yourself from the register's folder"]),
     "",
     "HOW",
     "- Read the evidence with your tools (doc_read, doc_tree, doc_search, source_read, source_list). The register is at " + (registerUrl || "(unknown)") + "; assumptions_read shows its entries.",

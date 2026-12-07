@@ -24,7 +24,7 @@ a `lease`; nothing reads it. There is no `status` field (*Status*).
 | `watches` | `{ [id]: watch }`, once `doc_watch` makes one |
 | `tools` | `{ enabled?, disabled?, where? }`: the driver writes `where: "worker"` for a step placed on one, and a delegate is made with all three (JOB.md, *Delegation*); `enabled` and `disabled`, which tools it leaves out, are read, and nothing in the agent writes them |
 | `pinSeq` | the number the newest pinned result was given (a result's `pinned`); the lowest are released first |
-| `workflow` | `{ planUrl, stepId, orchestratorUrl, run }` when it is a step of a plan; `run`, which run of the step its last instructions start (WORKFLOW.md, *The driver*). Beside it, `delegation: { parent, role, schema, answer, at }` when it is a delegate, written only by the runtime (JOB.md, *Delegation*) |
+| `workflow` | `{ planUrl, stepId, orchestratorUrl, run }` when it is a step of a plan; `run`, which run of the step its last instructions start (WORKFLOW.md, *The driver*). Beside it, `delegation: { parent, role, schema, about, answer, at }` when it is a delegate, written only by the runtime (JOB.md, *Delegation*) |
 | `scope` | `{ kind: "web", planUrl, stepId }` when it is a research step: the step it is, whose plan names the ledger it reads and keeps into (`kernel/scope.js`) |
 | `aside`, `asides` | a side thread's pointer to the step it was copied from, and a step's list of its side threads |
 

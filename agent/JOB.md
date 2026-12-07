@@ -42,10 +42,10 @@ the agent from it; the pop-out shows the subject beside the transcript.
 `ctx.delegate(specs)` (`kernel/delegate.js`), on every tool of a burst of a
 full session that is not itself a delegate:
 
-    [{ title, task, role?, tools?, answer?, attach?, budget?, subject? }] → [{ session, answer, text, error, cost }]
+    [{ title, task, role?, tools?, answer?, about?, attach?, budget?, subject? }] → [{ session, answer, text, error, cost }]
 
 Each spec is a child session, made in one change through the real repo:
-`delegation: { parent, role, schema, answer, at }`; the parent's provider,
+`delegation: { parent, role, schema, about, answer, at }`; the parent's provider,
 model, params and grants; its own budget (by role: a judge $1, a delegate $2);
 `tools.where: "worker"`, never `ask_user` or `delegate`, and when `tools` is
 given only those and `delegation_answer`, whose input schema is `answer`; the
@@ -72,10 +72,15 @@ The register judges its qualitative requirements this way
 (`assumptions_judge`): it builds a judge's task from the register alone —
 never the calling conversation — and asks `ctx.delegate` for one child with
 read tools only and an answer schema of verdicts. It records each verdict with
-the judge's session and what was read; its check counts an agent's verdict
-only once it finds that verdict in the judge's `delegation.answer`. A session
-cannot mark its own work met, by any write, because the judge's session is
-something no tool can write.
+the judge's session, what was read and the words judged; its check counts an
+agent's verdict only once it finds, in an agent session that judged
+(`delegation.role`), that verdict in its `answer`, given about this register and
+these words (`delegation.about`); a verdict whose words have since changed is
+stale. A session
+cannot mark its own work met through any tool's write to a session, because
+none can write one. A tool can still write the register itself — a
+judgement claiming to be a person's, say — which only protected paths in the
+register, part of the isolation work, would close.
 
 ## A session as a source
 

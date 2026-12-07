@@ -93,7 +93,7 @@ in a document.
 | `ctx.reader` | the reader service a fetch goes through when it is not direct, where a host replaces the default |
 | `ctx.importModule`, `ctx.importMap`, `ctx.packageBaseUrl`, `ctx.workerPreparation`, `ctx.runBundle`, `ctx.runInWorker` | how this host loads and runs a package's code, where it replaces the platform's way (`package_build`, `package_test`, `tool_check`) |
 | `ctx.scope` | in a research step only: `{ stepId }` |
-| `ctx.delegate(specs)` | in a burst of a full session that is not itself a delegate: fresh child sessions run to completion, `[{ title, task, role?, tools?, answer?, attach?, budget?, subject? }]` → `[{ session, answer, text, error, cost }]` (SESSION.md, *Delegation*). Every tool of such a session has it, a package's too: any may spend the person's model on a child, which the isolation work is to narrow |
+| `ctx.delegate(specs)` | in a burst of a full session that is not itself a delegate: fresh child sessions run to completion, `[{ title, task, role?, tools?, answer?, about?, attach?, budget?, subject? }]` → `[{ session, answer, text, error, cost }]` (SESSION.md, *Delegation*). Every tool of such a session has it, a package's too: any may spend the person's model on a child, which the isolation work is to narrow |
 | `ctx.workflows`, `ctx.watches` | only for a tool that declares the need (above) |
 
 A burst has no `automerge`, `plugins`, `element` or page; its skills are its

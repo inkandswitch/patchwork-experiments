@@ -48,7 +48,7 @@ import {
   peoplesMarks,
   pickValue,
 } from "./register.js"
-import { JUDGE_ANSWER, JUDGE_TOOLS, VERDICTS, entryReads, isImageDoc, isJudgedRequirement, judgeAnswered, judgeTask } from "./judged.js"
+import { JUDGE_ANSWER, JUDGE_TOOLS, VERDICTS, entryReads, isImageDoc, isJudgedRequirement, judgeAnswered, judgeTask, judgedWords } from "./judged.js"
 import { SOURCE_KINDS } from "./support.js"
 import { adoptRegistry } from "./registry.js"
 import { checkText, detailText, readText, allProblems, structureText, standingText, judgedToDo, requirementSource, PAGE } from "./text.js"
@@ -626,13 +626,17 @@ export async function judge(handle, input, ctx) {
     const ev = evaluation.byId.get(id)
     return { id, text: entry.label || (typeof ev.value === "string" ? ev.value : "") || entry.note || "", source: requirementSource(entry, ev) }
   })
+  // The words each requirement is judged by, as the judge is shown them: kept
+  // on the judge's own session (`about`) and on each verdict, so a verdict
+  // verifies only against a judge asked about these words of this register.
+  const words = Object.fromEntries(ids.map((id) => [id, judgedWords(entries[id])]))
   const spec = {
     title: `Judge: ${doc.title || "requirements"}`,
+    about: { register: String(handle.url).split("#")[0], words },
     task: judgeTask({ title: doc.title, purpose: doc.purpose, items, evidence, registerUrl: handle.url }),
     role: "judge",
     tools: [...JUDGE_TOOLS],
     answer: JUDGE_ANSWER,
-    attach: evidence.filter((e) => e.image).map((e) => e.url),
   }
   let result
   try {
@@ -683,7 +687,7 @@ export async function judge(handle, input, ctx) {
       const record = await codeNow(url)
       if (record) docs[url] = record
     }
-    records.push({ id, verdict: v.verdict, says: String(v.says ?? "").trim() || null, reads: { entries: entryReads([id, ...cited], evaluation.byId), docs }, verified: sessionDoc ? judgeAnswered(sessionDoc, id, v.verdict) : false })
+    records.push({ id, verdict: v.verdict, says: String(v.says ?? "").trim() || null, reads: { entries: entryReads([id, ...cited], evaluation.byId), docs }, words: words[id], verified: sessionDoc ? judgeAnswered(sessionDoc, id, v.verdict, { register: handle.url, words: words[id] }) : false })
   }
   const at = headsOf(handle)
   const time = new Date().toISOString()
@@ -694,7 +698,7 @@ export async function judge(handle, input, ctx) {
         if (!e) continue
         if (!e.judgements) e.judgements = []
         const keys = new Set(e.judgements.map((j) => j.key))
-        e.judgements.push(plain({ key: nextKey("j", keys), by: { kind: "agent", session }, at, time, on: null, verdict: r.verdict, says: r.says, reads: r.reads, ...(r.verified ? { verified: true } : {}) }))
+        e.judgements.push(plain({ key: nextKey("j", keys), by: { kind: "agent", session }, at, time, on: null, verdict: r.verdict, says: r.says, reads: r.reads, words: r.words, ...(r.verified ? { verified: true } : {}) }))
       }
       settle(d)
     },

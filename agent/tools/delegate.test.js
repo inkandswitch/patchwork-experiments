@@ -9,6 +9,7 @@ import { Repo, initSubduction } from "@automerge/automerge-repo"
 import { initSession, _resetIds } from "../session/schema.js"
 import { makeTurn, textBlock } from "../session/blocks.js"
 import { sessionCapabilities } from "../session/capabilities.js"
+import { stopOf } from "../session/status.js"
 import { seedChild, specsProblem, DEFAULT_BUDGET, NEVER_DELEGATED, MAX_DELEGATES, lastText } from "../kernel/delegate.js"
 import { fullTools, toolsetOf } from "../kernel/toolset.js"
 import { needsWork } from "../kernel/runner.js"
@@ -35,7 +36,7 @@ describe("a child, as made", () => {
     const d = {}
     seedChild(d, { title: "T", task: "Do it", role, tools, answer }, parent, "automerge:madeUpParent", 5)
     const r = role ?? "delegate"
-    expect(d.delegation).toEqual({ parent: "automerge:madeUpParent", role: r, schema: answer ?? null, answer: null, at: 5 })
+    expect(d.delegation).toEqual({ parent: "automerge:madeUpParent", role: r, schema: answer ?? null, about: null, answer: null, at: 5 })
     expect(d.config.budget).toBe(DEFAULT_BUDGET[r])
     expect(d.config.workflows).toEqual({ enabled: false })
     expect(d.config.model).toBe(parent.config.model)
@@ -65,6 +66,8 @@ describe("who may delegate and who answers", () => {
     expect(has({ config: {} })).toEqual(["delegate"])
     expect(has({ config: {}, workflow: { planUrl: "automerge:p" } })).toEqual(["delegate"])
     expect(has({ config: {}, delegation: { parent: "automerge:p" } })).toEqual(["delegated"])
+    // Nor may a delegate keep a watch that would wake it after its answer.
+    expect(sessionCapabilities({ config: {}, delegation: { parent: "automerge:p" } }).has("watches")).toBe(false)
     expect(has({ config: {}, workflow: { planUrl: "automerge:p" } }, { scoped: true })).toEqual([])
   })
 
@@ -204,6 +207,46 @@ describe("a parent's burst running its children's", () => {
     const child = (await w.repo.find(facts.delegated[0].session)).doc()
     expect(needsWork(child)).toBe(false)
     expect(child.burst).toBe(null)
+  })
+
+  it("a child left waiting on an approval is stopped, not left for a person to set going later", async () => {
+    const asks = { id: "write_thing", name: "write_thing", where: "worker", risk: "write", description: "writes", input_schema: { type: "object", properties: {} }, execute: () => "wrote" }
+    const w = world(
+      {
+        "PARENT": [[{ type: "call", id: "c1", name: "delegate", input: { tasks: [{ title: "Write", task: "CHILD W: write it" }] } }], [{ type: "text", delta: "noted" }]],
+        "CHILD W": [[{ type: "call", id: "w1", name: "write_thing", input: {} }]],
+      },
+      { extra: [asks] },
+    )
+    await w.runner.tick()
+    const facts = w.store.doc().turns.flatMap((t) => t.blocks).find((b) => b.type === "result").facts
+    expect(facts.delegated[0].error).toMatch(/could not do here \(awaiting-approval\)/)
+    const child = (await w.repo.find(facts.delegated[0].session)).doc()
+    expect(stopOf(child)?.kind).toBe("halted")
+  })
+
+  it("children share what the parent has left, and none is started when nothing is", async () => {
+    const budgets = []
+    const look = { id: "ask_two", name: "ask_two", where: "worker", risk: "read", description: "test", input_schema: { type: "object", properties: {} }, async execute(_, ctx) {
+      const results = await ctx.delegate([{ title: "A", task: "CHILD A: a" }, { title: "B", task: "CHILD B: b" }])
+      for (const r of results) budgets.push((await ctx.repo.find(r.session)).doc().config.budget)
+      return "ok"
+    } }
+    const w = world({ "PARENT": [[{ type: "call", id: "c1", name: "ask_two", input: {} }], [{ type: "text", delta: "ok" }]] }, { extra: [look] })
+    w.store.change((d) => (d.config.budget = 1.5))
+    await w.runner.tick()
+    expect(budgets).toEqual([0.75, 0.75])
+
+    // Nearly spent: the one child gets what is left, not its own $2. (With
+    // nothing left the parent's own budget stops it before it can call.)
+    budgets.length = 0
+    const low = world({ "PARENT": [[{ type: "call", id: "c1", name: "ask_two", input: {} }], [{ type: "text", delta: "ok" }]] }, { extra: [look] })
+    low.store.change((d) => {
+      d.config.budget = 3
+      d.usage.delegated = 2.9
+    })
+    await low.runner.tick()
+    expect(budgets.map((x) => +x.toFixed(2))).toEqual([0.05, 0.05])
   })
 
   it("a delegate has no ctx.delegate of its own, and a full session's tools do", async () => {

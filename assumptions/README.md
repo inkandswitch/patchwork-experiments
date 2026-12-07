@@ -128,16 +128,21 @@ same name are refused.
   with no check whose value is words takes its outcome from the latest
   verdict that counts: met, unmet or unclear, else unjudged, stale or
   unverified. A person's verdict counts as given; an agent's counts only when
-  the check finds it in its judge session's recorded answer
-  (`delegation.role: "judge"`, written by the agent runtime, which no tool
-  can write), so no session can mark its own work met. `assumptions_set`
-  refuses verdicts from anyone but a person; `assumptions_judge` builds one
-  judge's task from the register alone (purpose, requirements with their
-  words, the evidence, images attached) and records what it answers. A
-  verdict is stale exactly when something it read moved: an entry's value,
-  or the code of a document it read, as the scan sees it — the same rule as
-  a model's read set. Only documents with code are recorded, so a verdict
-  never goes stale on a write to a session or a register.
+  the check finds it in an agent session that judged — `delegation.role:
+  "judge"`, asked about this register and these words of the requirement
+  (`delegation.about`), its answer holding the verdict — all written by the
+  agent runtime, which no tool can write, so no session can mark its own
+  work met through a session. (A tool that writes the register itself can
+  still forge a person's verdict: closing that is the isolation work's.)
+  `assumptions_set` refuses verdicts from anyone but a person;
+  `assumptions_judge` builds one judge's task from the register alone
+  (purpose, requirements with their words, the evidence, images named for it
+  to read) and records what it answers with the words it judged. A verdict
+  is stale exactly when something it read moved: the requirement's words, an
+  entry's value, or the code of a document it read, as the scan sees it —
+  the same rule as a model's read set. Only documents with code are
+  recorded, so a verdict never goes stale on a write to a session or a
+  register.
 - **The standing view is the job at a glance**: title, purpose,
   requirements (where each comes from, one outcome word), decisions and
   questions for the person, at most 4 kB. It holds no times, heads or values

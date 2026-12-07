@@ -26,9 +26,12 @@ export function sessionCapabilities(doc, { scoped = false } = {}) {
   if (step) has.add("step")
   if (scoped) return has
   has.add("session.write")
-  has.add("watches")
+  // A delegate runs once, to its answer: a watch it left would wake it later.
   if (doc?.delegation) has.add("delegated")
-  else has.add("delegate")
+  else {
+    has.add("watches")
+    has.add("delegate")
+  }
   if (doc?.config?.workflows?.enabled && !step) has.add("workflows")
   return has
 }

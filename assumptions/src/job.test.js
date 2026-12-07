@@ -215,7 +215,7 @@ describe("assumptions_judge", () => {
       specs.push(...list)
       return list.map(() => {
         const answer = answerFor({ code: code.url, image: image.url, register: url })
-        const child = makeDoc({ "@patchwork": { type: "agent-session" }, title: "Judge", messages: [], ...(delegation ? { delegation: { parent: agent.session, role: "judge", answer, at: "2026-12-01T10:00:00.000Z" } } : {}) })
+        const child = makeDoc({ "@patchwork": { type: "agent-session" }, title: "Judge", messages: [], ...(delegation ? { delegation: { parent: agent.session, role: "judge", about: list[0].about, answer, at: "2026-12-01T10:00:00.000Z" } } : {}) })
         return { session: child.url, answer, text: "done", error: null }
       })
     }
@@ -232,12 +232,16 @@ describe("assumptions_judge", () => {
     }))
     expect(specs).toHaveLength(1)
     const [spec] = specs
-    expect(spec).toMatchObject({ role: "judge", tools: ["doc_read", "doc_tree", "doc_search", "source_read", "source_list", "assumptions_read"], attach: [image.url] })
+    expect(spec).toMatchObject({ role: "judge", tools: ["doc_read", "doc_tree", "doc_search", "source_read", "source_list", "assumptions_read"], about: { register: url } })
+    // An image is named for the judge to doc_read, not attached without its pixels.
+    expect(spec.attach).toBeUndefined()
+    expect(spec.task).toContain(`${image.url} (an image: doc_read it to look at it)`)
+    expect(Object.keys(spec.about.words)).toEqual(["ui_readable"])
     expect(spec.answer.properties.verdicts.items.properties.verdict.enum).toEqual(["met", "unmet", "unclear"])
     expect(spec.task).toMatch(/THE JOB: A bilge alarm for a 30 ft boat/)
     expect(spec.task).toMatch(/- ui_readable: Readable in direct sun — the person said: "The display must be readable in direct sun\."/)
     expect(spec.task).not.toMatch(/alarm_level_ok/) // decided by its check, never judged
-    expect(spec.task).toMatch(new RegExp(`render.png: ${image.url} \\(an image, attached\\)`))
+    expect(spec.task).toMatch(new RegExp(`render.png: ${image.url} \\(an image: doc_read it to look at it\\)`))
     expect(out).toMatch(/^Judged 1 requirement; judge session automerge:/)
     const entry = (await repo.find(url)).doc().entries.ui_readable
     expect(entry.judgements).toHaveLength(1)
@@ -253,13 +257,13 @@ describe("assumptions_judge", () => {
   })
 
   it("counts an agent's verdict only once the check finds it in a judge session's answer, and stales it when the code moves", async () => {
-    const { url, code, out } = await judged(() => ({ verdicts: [{ id: "ui_readable", verdict: "met", says: "ok" }] }), { delegation: false })
+    const { url, code, out, specs } = await judged(() => ({ verdicts: [{ id: "ui_readable", verdict: "met", says: "ok" }] }), { delegation: false })
     expect(out).toMatch(/not verified/)
     const handle = await repo.find(url)
     expect(handle.doc().entries.ui_readable.outcome.result).toBe("unverified")
     // The runtime writes the session's delegation; the check finds it.
     const sessionUrl = handle.doc().entries.ui_readable.judgements[0].by.session
-    ;(await repo.find(sessionUrl)).change((d) => (d.delegation = { role: "judge", answer: { verdicts: [{ id: "ui_readable", verdict: "met", says: "ok" }] } }))
+    ;(await repo.find(sessionUrl)).change((d) => (d.delegation = { role: "judge", about: specs[0].about, answer: { verdicts: [{ id: "ui_readable", verdict: "met", says: "ok" }] } }))
     await call("check", url, {})
     expect(handle.doc().entries.ui_readable.judgements[0].verified).toBe(true)
     expect(handle.doc().entries.ui_readable.outcome.result).toBe("met")

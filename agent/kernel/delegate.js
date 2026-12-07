@@ -6,14 +6,14 @@
  * burst — the `delegate` tool, and an interface method such as the register's
  * `assumptions_judge`:
  *
- *   await ctx.delegate([{ title, task, role?, tools?, answer?, attach?, budget?, subject? }])
+ *   await ctx.delegate([{ title, task, role?, tools?, answer?, about?, attach?, budget?, subject? }])
  *     → [{ session, answer, text, error, cost }]   one per spec, in order
  *
  * A child is a real session document, so a person can open it and see what
  * it did, made through the real repo in one change with everything that
  * confines it:
  *
- *   - `delegation: { parent, role, schema, answer, at }`. Sessions are written
+ *   - `delegation: { parent, role, schema, about, answer, at }`. Sessions are written
  *     only by the runtime (kernel/kernel-repo.js), so `answer` — what the
  *     child gave through its `delegation_answer` tool — can be trusted by whoever reads
  *     it later: the register counts a judge's verdict only when the judge's
@@ -81,7 +81,8 @@ export function seedChild(d, spec, parent, parentUrl, now = Date.now()) {
   })
   if (d.config.providerId == null) delete d.config.providerId
   if (d.config.model == null) delete d.config.model
-  d.delegation = { parent: String(parentUrl), role, schema: spec.answer ? plain(spec.answer) : null, answer: null, at: now }
+  // `about`: what its delegator says it is about (the register a judge judges, and the words), kept where no tool writes.
+  d.delegation = { parent: String(parentUrl), role, schema: spec.answer ? plain(spec.answer) : null, about: spec.about ? plain(spec.about) : null, answer: null, at: now }
   d.tools = { where: "worker", disabled: [...NEVER_DELEGATED] }
   if (Array.isArray(spec.tools)) d.tools.enabled = [...new Set([...spec.tools, "delegation_answer"])]
   d.grants = plain({ ...(parent?.grants ?? {}) })
@@ -106,12 +107,22 @@ export function lastText(doc) {
  * adds to the parent's `usage.delegated`; `needsWork(doc)` says whether a
  * session still has work a run must do.
  */
-export function makeDelegate({ repo, parentUrl, parentDoc, runChild, recordSpend, needsWork, signal = null }) {
+export function makeDelegate({ repo, parentUrl, parentDoc, runChild, recordSpend, needsWork, remaining = () => null, signal = null }) {
   return async function delegate(specs) {
     const problem = specsProblem(specs)
     if (problem) throw new Error(problem)
     const parent = parentDoc()
-    return Promise.all(specs.map((spec) => one(spec, parent)))
+    // What the parent has left is shared among the children of this call: a
+    // child's budget is the smaller of its own and its share, so one call
+    // cannot spend past the parent's budget by more than a child's last turn.
+    const left = remaining()
+    if (left != null && left <= 0) throw new Error("This session has no budget left to delegate with.")
+    const share = left == null ? null : left / specs.length
+    const bounded = specs.map((spec) => {
+      const own = Number.isFinite(spec.budget) ? Number(spec.budget) : DEFAULT_BUDGET[spec.role ?? "delegate"] ?? DEFAULT_BUDGET.delegate
+      return { ...spec, budget: share == null ? own : Math.min(own, share) }
+    })
+    return Promise.all(bounded.map((spec) => one(spec, parent).catch((err) => ({ session: null, answer: null, text: "", error: `It could not be started: ${err?.message ?? err}`, cost: 0 }))))
   }
 
   async function one(spec, parent) {
@@ -129,8 +140,10 @@ export function makeDelegate({ repo, parentUrl, parentDoc, runChild, recordSpend
       error = `Its run failed: ${err?.message ?? err}`
     }
     const doc = child.doc()
-    // Never left half-run for something else to pick up later.
-    if (error && needsWork(doc)) child.change((d) => stopSession(d, STOP.halted, `Stopped by the conversation that delegated it: ${error}`))
+    // Never left for something else to pick up later: whatever it waits on —
+    // a call to run, an approval, a reply cut off — a stop ends it, and
+    // nothing asks for a stopped session's work until someone speaks to it.
+    if (error) child.change((d) => stopSession(d, STOP.halted, `Stopped by the conversation that delegated it: ${error}`))
     const cost = Number(doc?.usage?.cost ?? 0)
     if (cost > 0) recordSpend(cost)
     const answer = doc?.delegation?.answer ?? null

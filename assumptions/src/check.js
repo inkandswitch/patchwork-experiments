@@ -186,7 +186,7 @@ async function recheckSources(repo, entries, previous, { signal = null, onProgre
 export function agentVerdicts(entries) {
   const out = []
   for (const [id, entry] of Object.entries(entries ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))) {
-    for (const j of entry?.judgements ?? []) if (isVerdict(j) && j.by?.kind === "agent") out.push({ id, key: j.key, session: j.by.session ?? null, verdict: j.verdict, verified: j.verified === true })
+    for (const j of entry?.judgements ?? []) if (isVerdict(j) && j.by?.kind === "agent") out.push({ id, key: j.key, session: j.by.session ?? null, verdict: j.verdict, words: j.words ?? null, verified: j.verified === true })
   }
   return out
 }
@@ -205,7 +205,7 @@ export function verdictDocuments(entries) {
  * leaves the verdict as it was: being unreachable disproves nothing, and a
  * verdict is never verified without its session having been read.
  */
-export async function verifyVerdicts(repo, entries, { signal = null, timeout } = {}) {
+export async function verifyVerdicts(repo, entries, { signal = null, timeout, register = null } = {}) {
   const sessions = new Map()
   const open = (url) => {
     if (!sessions.has(url)) {
@@ -227,7 +227,8 @@ export async function verifyVerdicts(repo, entries, { signal = null, timeout } =
     if (kept(v.session) && repo) {
       const session = await open(String(v.session))
       if (!session) continue
-      verified = judgeAnswered(session, v.id, v.verdict)
+      // A verdict that records no words was given before they were recorded: it verifies nothing.
+      verified = v.words != null && judgeAnswered(session, v.id, v.verdict, { register, words: v.words })
     }
     if (verified !== v.verified) out.push({ id: v.id, key: v.key, verified })
   }
@@ -489,7 +490,7 @@ export async function checkFolder(handle, repo, { folderUrl = null, message = "c
   try {
     scan = await scanFolder(repo, { entries: doc.entries ?? {}, registerUrl: handle.url, folderUrl: folder, also, previous: doc.scan ?? null, at: headsOf(handle), signal, onProgress, ...(timeout ? { timeout } : {}) })
     ;({ sources, rechecks } = await recheckSources(repo, doc.entries, doc.scan?.sources, { signal, onProgress, ...(timeout ? { timeout } : {}) }))
-    verifications = await verifyVerdicts(repo, doc.entries, { signal, ...(timeout ? { timeout } : {}) })
+    verifications = await verifyVerdicts(repo, doc.entries, { signal, register: handle.url, ...(timeout ? { timeout } : {}) })
   } catch (error) {
     if (error?.name === "AbortError") return { scan: null, saved: false, stopped: true, runs: [] }
     throw error

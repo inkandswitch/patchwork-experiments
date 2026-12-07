@@ -44,7 +44,7 @@ import { makeTurn, noticeBlock } from "../session/blocks.js"
 import { WHERE, unknownBlocks, versionStanding, DEFAULT_PROVIDER_ID } from "../session/schema.js"
 import { needsWork, prepareRun, fullContext } from "./runner.js"
 import { sessionCapabilities } from "../session/capabilities.js"
-import { run as runLoop, OUTCOME } from "./loop.js"
+import { run as runLoop, OUTCOME, spentDollars } from "./loop.js"
 import { guardedStore, handleStore } from "./store.js"
 import { recordingEvents } from "./events.js"
 import { makeDelegate } from "./delegate.js"
@@ -120,6 +120,8 @@ export async function runBurst(ctx, opts) {
   const guarded = guardedStore(store, { signal: controller.signal, settled: ctx.settled })
 
   const own = []
+  // The provider the last preparation got: its checkpoint bounds what children may spend.
+  let currentProvider = null
   const record = (hashes) => {
     const fresh = (hashes ?? []).filter((hash) => !own.includes(hash))
     if (!fresh.length) return
@@ -297,6 +299,7 @@ export async function runBurst(ctx, opts) {
     const built = await prepareRun(store.doc(), { ctx: base, store: guarded, fullCtx, builtins: opts.builtins ?? [], plugins: opts.plugins ?? (async () => []), buildToolset: opts.buildToolset ?? null })
     if (!store.doc().scope && base.rootFolderUrl) await maintainSessionFolder(repo, guarded, base.rootFolderUrl)
     const provider = await opts.getProvider()
+    currentProvider = provider
     let modelInfo = null
     if (opts.getModelInfo) {
       try {
@@ -321,8 +324,17 @@ export async function runBurst(ctx, opts) {
       parentDoc: () => store.doc(),
       signal: controller.signal,
       needsWork: (doc) => needsWork(doc),
+      // What the parent may still spend, in dollars, when it has a dollar
+      // budget: its own, else its provider's checkpoint (kernel/loop.js checkBudget).
+      remaining: () => {
+        const doc = store.doc()
+        const limit = Number.isFinite(doc?.config?.budget) ? doc.config.budget : (currentProvider?.limits?.sessionDollars ?? null)
+        return limit == null ? null : limit - spentDollars(doc)
+      },
+      // Money spent is recorded even past a stop or a cancel, where the
+      // guarded store refuses: it was spent, and the budget must count it.
       recordSpend: (cost) =>
-        guarded.change((d) => {
+        store.change((d) => {
           if (!d.usage) d.usage = { in: 0, out: 0, turns: 0 }
           d.usage.delegated = (d.usage.delegated ?? 0) + cost
         }),
