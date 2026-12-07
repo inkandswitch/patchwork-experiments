@@ -70,8 +70,8 @@ value (\`assumptions_set\`, many per call).
   the register live and goes stale only when a value it read moves. A model
   reading its own result is a CYCLE, not stale.
 
-Models read the register, never retype it: a linked notebook or OpenSCAD model
-imports it, or \`assumptions_export\` writes \`id = value\` files. Prose cites by
+Models read the register, never retype it: a notebook or OpenSCAD model links
+it as an import and reads it live, \`id = value\` per entry. Prose cites by
 the cite string \`assumptions_read\` gives ("≤ 0.25 mΩ (\`cell_R_ac_mOhm\`)").
 \`assumptions_read\` with \`structure\` shows how it hangs together.
 

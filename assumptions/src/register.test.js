@@ -4,7 +4,7 @@ import { evaluate, formulaCycles, materialize, pickValue } from "./register.js"
 import { supportFor } from "./support.js"
 import { observedUse, useFlag } from "./uses.js"
 import { AssumptionsDatatype } from "./datatype.js"
-import { renderExport } from "./export.js"
+import { renderSource } from "./source.js"
 
 const claim = (key, stated, extra = {}) => ({ key, stated, sourceKind: "datasheet", verified: true, ...extra })
 
@@ -261,7 +261,7 @@ describe("the register as source for other tools (asSource)", () => {
     ["json", "json"],
     [".PY", "python"],
   ])("%s gives the %s export", (ext, format) => {
-    expect(AssumptionsDatatype.asSource(doc, ext)).toBe(renderExport(doc.entries, { format, title: "Nootka" }))
+    expect(AssumptionsDatatype.asSource(doc, ext)).toBe(renderSource(doc.entries, { format, title: "Nootka" }))
   })
   it.each([["md"], [""], [undefined]])("%j gives null", (ext) => {
     expect(AssumptionsDatatype.asSource(doc, ext)).toBeNull()

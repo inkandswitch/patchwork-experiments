@@ -29,7 +29,6 @@
 
 import { checkFolder, headsOf, plain, readSource, recordInputs, runRecord, settle } from "./check.js"
 import { AssumptionsDatatype } from "./datatype.js"
-import { EXPORT_FORMATS, renderExport } from "./export.js"
 import { parse } from "./formula.js"
 import { checkClaim } from "./quote.js"
 import {
@@ -53,7 +52,7 @@ import { SOURCE_KINDS } from "./support.js"
 import { adoptRegistry } from "./registry.js"
 import { checkText, detailText, readText, allProblems, structureText, standingText, judgedToDo, requirementSource, PAGE } from "./text.js"
 import { observedUse, scanProblems } from "./uses.js"
-import { codeFingerprint, constantsIn, driftIn, exportsIn, usesOf } from "./where.js"
+import { codeFingerprint, constantsIn, driftIn, usesOf } from "./where.js"
 import { isText, parseValue, sameValue } from "./values.js"
 
 // ---------------------------------------------------------------- helpers
@@ -557,7 +556,6 @@ export async function checkRegister(handle, repo, options = {}) {
   const text = checkText(doc, evaluation, extra, {
     constants: constantsIn(doc.scan, doc.entries),
     drift: driftIn(doc.scan, doc.entries),
-    exports: exportsIn(doc.scan),
     pinned: pinnedUrl(handle),
     heads: headsOf(handle),
     runs,
@@ -764,54 +762,6 @@ function detailHeader(doc) {
   return `${Object.keys(s?.docs ?? {}).length} documents in the scan (${s?.read ?? 0} read now, ${s?.reused ?? 0} unchanged)${s?.truncated ? "; stopped early: too many documents" : ""}.`
 }
 
-// ---------------------------------------------------------------- export
-
-export async function exportTool(handle, input, ctx) {
-  const doc = handle.doc()
-  const format = input.format ?? "json"
-  const spec = EXPORT_FORMATS[format]
-  if (!spec) return `format is one of ${Object.keys(EXPORT_FORMATS).join(", ")}.`
-  const evaluation = evaluate(doc)
-  const entries = Object.fromEntries(
-    Object.entries(doc.entries ?? {}).map(([id, entry]) => {
-      const ev = evaluation.byId.get(id)
-      return [id, { ...plain(entry), value: ev?.value ?? null, support: ev?.support ?? null, confidence: ev?.confidence ?? null }]
-    }),
-  )
-  const content = renderExport(entries, { format, title: doc.title, registerUrl: handle.url })
-  const name = input.name || `${doc.title || "assumptions"}.${spec.extension}`
-
-  let target = input.into ? await ctx.repo.find(String(input.into).trim()) : null
-  const folderUrl = input.folder || doc.scope
-  const folder = !target && folderUrl ? await openFolder(ctx, folderUrl) : null
-  if (folder) {
-    const same = folder.doc().docs.find((d) => d.name === name)
-    if (same) target = await ctx.repo.find(same.url)
-  }
-  let made = false
-  if (!target) {
-    if (!folderUrl) return "Pass `folder` or `into`: there is nowhere to put the export."
-    target = await newDoc(ctx)
-    made = true
-  }
-  target.change(
-    (d) => {
-      if (made) d["@patchwork"] = { type: "file" }
-      d.name = name
-      d.extension = spec.extension
-      d.mimeType = spec.mimeType
-      d.content = content
-      d.generatedFrom = { register: handle.url, heads: headsOf(handle) }
-    },
-    { message: message(ctx, `export the register as ${format}`) },
-  )
-  if (made) fileInFolder(folder, { name, type: "file", url: target.url })
-  return {
-    text: `${made ? "Exported" : "Updated"} '${name}' (${target.url}) from ${Object.keys(entries).length} entries. Models read their numbers from it by entry id; export again after the register changes.`,
-    doc: { url: target.url, name, kind: "file" },
-  }
-}
-
 export { detailText }
 
 /** The interface's methods by name, as load() hands them to the agent, the panel and code. */
@@ -821,5 +771,5 @@ const adopting = (fn) => (...args) => {
   return fn(...args)
 }
 
-export const methods = Object.fromEntries(Object.entries({ create, read, set, check, judge, where, export: exportTool }).map(([name, fn]) => [name, adopting(fn)]))
+export const methods = Object.fromEntries(Object.entries({ create, read, set, check, judge, where }).map(([name, fn]) => [name, adopting(fn)]))
 

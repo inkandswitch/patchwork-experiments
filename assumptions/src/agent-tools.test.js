@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import { Repo, initSubduction } from "@automerge/automerge-repo"
-import { check, create, exportTool, read, set, where } from "./test-calls.js"
+import { check, create, read, set, where } from "./test-calls.js"
+import { AssumptionsDatatype } from "./datatype.js"
 import { registerReads } from "./check.js"
 import { runKeyOf } from "./where.js"
 import { outOfDate } from "./consistency.js"
@@ -552,7 +553,7 @@ describe("check and where", () => {
     expect(doc.entries.cell_R_ac_mOhm.support.level).toBe("supported")
   })
 
-  it("exports nominals and stated bounds only, at full precision", async () => {
+  it("gives a linked model nominals and stated bounds only, at full precision", async () => {
     const register = await newRegister()
     const source = sheet().url
     await set.execute(
@@ -567,8 +568,7 @@ describe("check and where", () => {
       },
       ctx,
     )
-    await exportTool.execute({ register, format: "python" }, ctx)
-    const exported = (await repo.find(folder.doc().docs.find((d) => d.name.endsWith(".py")).url)).doc().content
+    const exported = AssumptionsDatatype.asSource((await repo.find(register)).doc(), "py")
     expect(exported).toMatch(/^cell_R_ac_mOhm_max = 0\.25/m)
     expect(exported).not.toMatch(/^cell_R_ac_mOhm = /m)
     expect(exported).toMatch(/^pack_third_x = 0\.3333333333333333/m)

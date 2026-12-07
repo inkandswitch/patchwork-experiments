@@ -48,7 +48,7 @@ describe("the interface", () => {
   })
 
   it("keeps the old tool ids, and adds judge", () => {
-    const old = ["assumptions_create", "assumptions_read", "assumptions_set", "assumptions_check", "assumptions_judge", "assumptions_where", "assumptions_export"]
+    const old = ["assumptions_create", "assumptions_read", "assumptions_set", "assumptions_check", "assumptions_judge", "assumptions_where"]
     expect(Object.keys(meta.methods).map((name) => toolIdOf(meta, name)).sort()).toEqual(old.sort())
   })
 

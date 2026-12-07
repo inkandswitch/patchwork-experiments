@@ -88,10 +88,10 @@ describe("the toolset a step gets", () => {
   it("a worker step gets a package's tools — the Nootka step's assumptions_set among them", async () => {
     const assumptions = [
       { id: "assumptions_set", where: "worker", risk: "edit" },
-      { id: "assumptions_export", where: "worker", risk: "read" },
+      { id: "assumptions_where", where: "worker", risk: "read" },
     ]
     const got = ids(await buildToolset(WORKER_STEP, { plugins: () => loadPluginTools({ registry: registryOf(assumptions) }) }))
-    expect(got).toEqual(expect.arrayContaining(["assumptions_set", "assumptions_export", "doc_edit", "workflow_request"]))
+    expect(got).toEqual(expect.arrayContaining(["assumptions_set", "assumptions_where", "doc_edit", "workflow_request"]))
     expect(got).not.toContain("view_mount")
   })
 })

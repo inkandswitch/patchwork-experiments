@@ -246,22 +246,6 @@ export const plugins = [
         },
       },
       },
-      export: {
-        kind: "do",
-        risk: "edit",
-        present: { verb: "Export register", detail: "format" },
-        description:
-          "Write the register as a file models read: JSON, Python or OpenSCAD, one `id = value` per entry at full precision. The bare id is the nominal, written only when there is one; bounds are id_min and id_max, written only when stated. Unknowns are listed in a comment. An export of the same name in the folder is updated rather than duplicated. Export again after any change to the register.",
-        args: {
-        type: "object",
-        properties: {
-          format: { type: "string", enum: ["json", "python", "scad"], description: "Default json." },
-          folder: { type: "string", description: "Folder to put it in. Default: the register's scope folder." },
-          into: { type: "string", description: "automerge: URL of an earlier export to overwrite." },
-          name: { type: "string", description: "File name. Default: the register's title and the format's extension." },
-        },
-      },
-      },
     },
     async load() {
       const { documentation } = (await import("./src/skill.js")).default

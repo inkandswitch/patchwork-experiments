@@ -23,7 +23,7 @@ are this package's acceptance test (`src/run5.test.js`).
 
 | plugin | id | what |
 |---|---|---|
-| datatype | `assumptions` | the register document; `asSource(doc, ext, { for })` gives the export for "py", "scad" or "json", without what the asking document writes |
+| datatype | `assumptions` | the register document; `asSource(doc, ext, { for })` gives its source for "py", "scad" or "json", without what the asking document writes |
 | tool | `assumptions` | the view: the purpose, Needs attention, Entries, Requirements, Structure, and the entry panel |
 | skill (interface) | `assumptions-register` | the datatype's interface: the manual (how to run a job from its register) and seven methods, offered to the agent as the tools below and to people in the Interface panel; its `pin` is the standing view |
 | method | `assumptions_create` | start a job: make its register with its purpose, filed in and scoped to a task folder (`create`) |
@@ -32,7 +32,6 @@ are this package's acceptance test (`src/run5.test.js`).
 | method | `assumptions_check` | the before-you-finish call: scan the folder, verify judges' verdicts, and list everything to act on (`do`) |
 | method | `assumptions_judge` | judge the requirements no check decides, by a fresh judge session through `ctx.delegate` (`do`) |
 | method | `assumptions_where` | where one entry is used, in the register and the folder (`do`) |
-| method | `assumptions_export` | JSON / Python / OpenSCAD `id = value` file for models to read (`do`) |
 
 ## The document
 
@@ -56,7 +55,7 @@ is a judgement with `on: null` and `verdict` met | unmet | unclear, with
 a judge's, `verified`. `register.js` documents every field. Ids are identifiers with at least one
 underscore (`cell_vent_gas_L_per_Ah`), grouped by their first segment; the same
 token appears in Python, OpenSCAD, JSON and prose, so where-used is a whole-word
-search. Bounds export as `id_min` / `id_max`, so two ids that would export the
+search. Bounds are read as `id_min` / `id_max`, so two ids that would read as the
 same name are refused.
 
 ## How it decides
@@ -89,14 +88,14 @@ same name are refused.
 - **Models read the register live.** A notebook (the `jupyter-linked`
   package) or an OpenSCAD model that links the register asks its datatype for
   `asSource(doc, "py" | "scad" | "json", { for: its own URL })` and gets the
-  export as the register is now, so nothing is pasted, without what that model
+  source as the register is now, so nothing is pasted, without what that model
   writes: its results and every formula and check computed from them (its
   *write set*). So an import never reads its own writes, and an included
   `id = value` can't shadow the model's own assignment.
 - **A model result is judged by what its run read, not by the register's
   version.** Its *read set* is what the run read of the register, per entry,
   with the value read: from a linked notebook's run record (`model.reads`:
-  an import or the json view's root reads the whole export, a path reads
+  an import or the json view's root reads the whole source, a path reads
   one entry), else the inputs the result declares. It is stale exactly when a
   value it read is now different beyond the model's tolerance, or the code of
   a document it read changed. A write anywhere else — the model's own
@@ -199,7 +198,7 @@ over a finite space of cases:
   beyond its tolerance, over every combination of what it read, what was
   written after, how, a note edited, the history kept or gone, and a run
   record or declared inputs (2048 cases), checked against `diffPath`; cycles
-  are exactly reads of the write set, and the write set is what an export
+  are exactly reads of the write set, and the write set is what a source
   leaves out (over every formula graph on a model and three formulas); a
   check writes only for a new result, value read or code (every combination
   of seven moves) and saves a scan only for what a document says (every
@@ -220,7 +219,7 @@ over a finite space of cases:
   `ctx.delegate`, and with a fake one: the task, the reads, verification by
   the check, staleness when the judged code moves.
 - **agent-tools.test.js**: the tools against an in-memory repo — refusals,
-  model inputs, change messages, people's marks, incremental scans, exports.
+  model inputs, change messages, people's marks, incremental scans.
 - **run5.test.js**: Run 5's discrepancies, the presentation rules, and bounded output.
 - **view.test.js**: rows read as figure lines, no meaning by colour alone,
   the requirements scale, navigation, keyboard, judgements and claims, repair;

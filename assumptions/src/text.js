@@ -537,7 +537,7 @@ export function unopenedText(scan) {
 }
 
 /** What assumptions_check returns: everything to act on, in queue order, and where effort pays. */
-export function checkText(doc, evaluation, extraProblems, { constants = [], drift = [], exports = [], pinned = null, heads = [], runs = [] } = {}) {
+export function checkText(doc, evaluation, extraProblems, { constants = [], drift = [], pinned = null, heads = [], runs = [] } = {}) {
   const entries = doc.entries ?? {}
   const problems = allProblems(evaluation, extraProblems)
   const lines = [summaryLine(doc, evaluation, problems), ""]
@@ -577,7 +577,6 @@ export function checkText(doc, evaluation, extraProblems, { constants = [], drif
     lines.push("")
   }
   lines.push(...unopenedText(doc.scan))
-  if (exports.length) lines.push(`Exports of this register: ${exports.map((e) => `${e.doc} (${e.url})`).join(", ")}`, "")
   lines.push("Problems are things to fix or to explain. Weak support, estimates and unknowns are reported, never blockers.")
   if (pinned) lines.push(`Checked at ${heads.join(",")}. Link the register as it stood: ${pinned}`)
   return lines.join("\n").trimEnd()
