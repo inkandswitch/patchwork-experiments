@@ -235,9 +235,11 @@ describe("the header", () => {
 
   it("labels the model by the last part of its name, with its effort", () => {
     const of = (config) => value(session({}, (d) => Object.assign(d.config, config))).model
-    expect(of({ model: "~anthropic/claude-opus-latest" })).toBe("claude-opus-latest")
+    expect(of({ model: "~anthropic/claude-opus-latest", params: {} })).toBe("claude-opus-latest")
+    // A new session works at high effort (session/schema.js), and says so.
+    expect(of({ model: "~anthropic/claude-opus-latest" })).toBe("claude-opus-latest · high")
     expect(of({ model: "anthropic/claude-opus-5.5", params: { reasoning: { effort: "high" } } })).toBe("claude-opus-5.5 · high")
-    expect(value(session({}, (d) => delete d.config.model)).model).toBe("no model")
+    expect(value(session({}, (d) => { delete d.config.model; d.config.params = {} })).model).toBe("no model")
   })
 
   it("links the workflow a step belongs to, or the latest one an orchestrator started", () => {

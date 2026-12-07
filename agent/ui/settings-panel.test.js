@@ -38,7 +38,7 @@ const type = (input, value) => {
 
 describe("what the panel shows of a session", () => {
   it("offers effort levels only once it knows the model", () => {
-    expect(settingsValue(session({ model: "lab/thinker" }), null).effort).toEqual({
+    expect(settingsValue(session({ model: "lab/thinker", params: {} }), null).effort).toEqual({
       options: [["", "model default"]],
       chosen: "",
       disabled: true,
@@ -60,7 +60,7 @@ describe("what the panel shows of a session", () => {
       disabled: false,
       note: "This model has no effort setting.",
     })
-    expect(settingsValue(session({ model: "lab/plain" }), [PLAIN]).effort.disabled).toBe(true)
+    expect(settingsValue(session({ model: "lab/plain", params: {} }), [PLAIN]).effort.disabled).toBe(true)
   })
 
   it("says what the model runs at, and what the session overrides, leaving out what has controls of its own", () => {

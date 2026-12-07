@@ -33,6 +33,10 @@ so you always have the job, and you see what the person changed.
      (\`pack_mass_kg <= pack_mass_limit_kg\`). The register decides it.
    - **Qualitative** ("readable in direct sun"): a requirement whose value is
      their words, with no check. It is judged later.
+   - **One test each.** A sentence that asks for several things ("a design,
+     drawings I can read and a cost") is several requirements, each quoting
+     only the words that ask for its one thing ("drawings I can read"), so
+     each is met or not on its own.
 3. **Decisions are choices**: \`choice: { value, rationale, alternatives }\`.
 4. **Ask the person** with ask_user when only they can say. A question that
    blocks you, or that you can't ask yet, is an unknown with \`ask: "person"\`

@@ -191,6 +191,8 @@ export function judgeTask({ title, purpose, items, evidence, registerUrl }) {
     "HOW",
     "- Read the evidence with your tools (doc_read, doc_tree, doc_search, source_read, source_list). The register is at " + (registerUrl || "(unknown)") + "; assumptions_read shows its entries.",
     "- Judge each requirement strictly against the person's words. Answer `met` only when what you read shows it, `unmet` when it shows otherwise, and `unclear` when the evidence can't show it either way.",
+    "- Hold each deliverable to what a competent professional would hand this person for it, not to whether something of that name exists: a drawing someone builds from is to scale and dimensioned (a sketch marked not to scale is not one); a figure that matters traces to a calculation or a source. When in doubt, it is not `met`.",
+    "- A requirement that asks for several things is `met` only when every one of them is; say which fall short.",
     "- For each, say why in `says`, citing what you read; list the register entries you relied on in `entries` and the documents in `docs`.",
     "- Answer through your answer tool, once, with a verdict for every requirement above.",
   ]
