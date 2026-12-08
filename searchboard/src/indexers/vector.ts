@@ -54,6 +54,7 @@ async function embedTexts(
     input,
     key: `searchboard:texts:${purpose}:${hashText(texts.join("\u0000"))}:${texts.length}`,
     needs: ["browser"],
+    atOnce: 1, // (the model: a machine loads it in one worker)
   })) as EmbedOutput;
   if (out.kind !== "texts") throw new Error("The embedding task answered for something else.");
   return out.vectors.map((v) => new Float32Array(v));
@@ -79,6 +80,7 @@ async function embedDoc(
     // the same text is one vector, whatever version it came from
     key: `searchboard:doc:${meta.url}:${textHash}`,
     needs: ["browser"],
+    atOnce: 1,
   })) as EmbedOutput;
   if (out.kind !== "doc") throw new Error("The embedding task answered for something else.");
   return out.vector && new Float32Array(out.vector);

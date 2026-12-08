@@ -38,26 +38,26 @@ describe("taskRunner", () => {
     await expect(run(ask)).rejects.toThrow(NO_TASKS);
   });
 
-  it("asks one task at a time from a page", async () => {
-    const started: string[] = [];
+  it("asks as the asks come, each saying how many of its code a machine may run at once", async () => {
+    const started: { key: string; atOnce?: number }[] = [];
     const finish: Record<string, () => void> = {};
     const tasks = client(
       (_repo, request) =>
         new Promise((resolve) => {
-          started.push(request.key);
+          started.push({ key: request.key, atOnce: request.atOnce });
           finish[request.key] = () => resolve(request.key);
         })
     );
     const run = taskRunner({} as any, async () => tasks);
-    const first = run({ ...ask, key: "first" });
-    const second = run({ ...ask, key: "second" });
+    const first = run({ ...ask, key: "first", atOnce: 1 });
+    const second = run({ ...ask, key: "second", atOnce: 1 });
     await new Promise((r) => setTimeout(r, 10));
-    expect(started).toEqual(["first"]);
-    finish.first();
-    expect(await first).toBe("first");
-    await new Promise((r) => setTimeout(r, 10));
-    expect(started).toEqual(["first", "second"]);
+    expect(started).toEqual([
+      { key: "first", atOnce: 1 },
+      { key: "second", atOnce: 1 },
+    ]);
     finish.second();
-    expect(await second).toBe("second");
+    finish.first();
+    expect(await Promise.all([first, second])).toEqual(["first", "second"]);
   });
 });

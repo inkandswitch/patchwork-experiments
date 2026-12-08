@@ -18,6 +18,7 @@ import {
   LAPSE_MS,
   MAX_LOG_LINES,
   checkKey,
+  checkAtOnce,
   checkNeeds,
   delistTask,
   endingRun,
@@ -124,6 +125,7 @@ export function inSamePackage(fromUrl, path) {
  * @property {string} [key]  What makes this the same task as another: asking twice under one key, while the first has not ended, is asking once. Left out, the task gets a key of its own.
  * @property {string[]} [needs]  What a machine must have to run it: plain labels (`unix`, `node`, `browser`, `pool:<id>` for one machine in particular). Only a pool that has every one takes it; until one serves the queue, it waits.
  * @property {string} [near]  The id of the pool the asker is next to: that pool takes it at once whenever it may, and the others hold back for it (see `preferred` in task-advice.js).
+ * @property {number} [atOnce]  How many runs of this code one machine may have going on at once: 1 for code that holds something heavy, such as a model, that a machine should load once. The rest wait for one to end, or go to another machine. Left out, as many as a machine has slots for.
  */
 
 const copy = (/** @type {unknown} */ value) =>
@@ -144,22 +146,25 @@ const ARRIVING = { tries: 5, each: 3_000 };
  * Two askers at once each list their own; the merge keeps one, and both find
  * the same task under the key from then on. Which is why the task this
  * returns is only where the key pointed when asked: follow the key (`watch`,
- * `run`), not the url. The task asked once keeps the needs it was asked with.
+ * `run`), not the url. The task asked once keeps the needs (and `atOnce`) it
+ * was asked with.
  *
  * A key whose task's document is not here yet is waited on (ARRIVING)
  * before anything is decided, so asking can take that long.
  *
  * Throws, writing nothing, for a key that cannot be one, for needs that are
- * not a list of labels, and for a `near` that is not a pool's id.
+ * not a list of labels, for a `near` that is not a pool's id, and for an
+ * `atOnce` that is not a whole number above 0.
  * @param {any} repo
  * @param {string} queueUrl
  * @param {Ask} ask
  * @returns {Promise<{ key: string, taskUrl: string }>}
  */
-export async function ask(repo, queueUrl, { importUrl, input, key, needs, near }) {
+export async function ask(repo, queueUrl, { importUrl, input, key, needs, near, atOnce }) {
   const jobKey = key ?? crypto.randomUUID();
   checkKey(jobKey);
   checkNeeds(needs);
+  checkAtOnce(atOnce);
   if (near !== undefined && near !== null && typeof near !== 'string') {
     throw new Error("`near` names a pool by its id, a string.");
   }
@@ -191,6 +196,7 @@ export async function ask(repo, queueUrl, { importUrl, input, key, needs, near }
     input: copy(input),
     key: jobKey,
     ...(needs && needs.length > 0 ? { needs: [...needs] } : {}),
+    ...(typeof atOnce === 'number' ? { atOnce } : {}),
     runs: [],
   });
   // Saved before the queue names it, so that a pool that sees the entry finds the task.
@@ -1280,6 +1286,7 @@ export async function doWork(repo, request, { onProgress, signal, until, queue }
     checkKey(request.key);
   }
   checkNeeds(request.needs);
+  checkAtOnce(request.atOnce);
   const stays = !travels(request.importUrl);
   const noPoolId = () =>
     new Error(

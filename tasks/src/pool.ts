@@ -5,15 +5,17 @@
 // Every decision is a rule in task-rules.js; this file only applies them to
 // the documents and to what has been heard.
 //
-// It takes only work it has what for (`has`, see `satisfies`), and of what it
-// may take, it takes its turn (task-advice.js): it hears the other pools
-// serving each queue (their `serving`, within the lapse), and ranks those
-// that are taking once, when it first sees a task listed that it may take
-// (as the entry says, before the task's document is here), with itself as it
-// last said it was, never as it is this instant: every pool then ranks from
-// the same words. The pools take turns at the task, a HOLD_MS each, round
-// the order, and a pool takes the task when it is its turn and it has a free
-// slot; the turn of a pool that has said it is full for a HOLD_MS, or is no
+// It takes only work it has what for (`has`, see `satisfies`), and no more
+// runs of one code at once than its tasks say (`atOnce`, see `roomFor`); the
+// next run of a code goes to the idle worker that last ran it, which still
+// holds whatever the code loaded. Of what it may take, it takes its turn
+// (task-advice.js): it hears the other pools serving each queue (their
+// `serving`, within the lapse), and ranks those that are taking once, when it
+// first sees a task listed that it may take (as the entry says, before the
+// task's document is here), with itself as it last said it was, never as it
+// is this instant: every pool then ranks from the same words. The pools
+// take turns at the task, a HOLD_MS each, round the order, and a pool takes
+// the task when it is its turn and it has a free slot; the turn of a pool that has said it is full for a HOLD_MS, or is no
 // longer heard, passes to the next. The ranking is kept while the task stays
 // takeable, and made anew when the pools taking change: one in the order
 // says it has no slots, or one outside it says it has some. Until it has
@@ -59,6 +61,7 @@ import {
   orphans,
   RULES,
   rulesLabels,
+  roomFor,
   satisfies,
   settles,
   stopReason,
@@ -279,6 +282,8 @@ interface Served extends Followed<Queue> {
 interface Slot {
   worker: RunWorker;
   run: Running | null;
+  /** The code it was last handed, which it may still hold (a model it loaded, say). */
+  code?: string;
   /** Terminated or exited: it says nothing more that counts, and is never handed a job. */
   gone: boolean;
 }
@@ -286,6 +291,8 @@ interface Slot {
 interface Running {
   id: string;
   key: string;
+  /** Its task's code, as read when it was taken. */
+  code: string;
   task: Handle<Task>;
   queue: Handle<Queue>;
   /** Null until the run's start is saved and its job handed over. */
@@ -597,7 +604,12 @@ export class Pool {
           return;
         }
         // A pool still listening says it is not taking, has ranked nothing, and takes nothing.
-        if (this.runs.size < slots && followed.firstSight && this.mayTakeNow(followed, served, work, now)) {
+        if (
+          this.runs.size < slots &&
+          roomFor(task, this.runsOf(task.importUrl)) &&
+          followed.firstSight &&
+          this.mayTakeNow(followed, served, work, now)
+        ) {
           this.claim(work, queue, handle, task);
         }
       });
@@ -921,6 +933,7 @@ export class Pool {
     const run: Running = {
       id: crypto.randomUUID(),
       key: work.key,
+      code: read.importUrl,
       task,
       queue,
       slot: null,
@@ -959,13 +972,14 @@ export class Pool {
     }
     let slot: Slot;
     try {
-      slot = this.idle.pop() ?? this.startWorker();
+      slot = this.idleFor(job.importUrl) ?? this.startWorker();
     } catch (error) {
       this.log(run, `a worker could not be started: ${(error as Error)?.message ?? error}`);
       this.complete(run, { status: this.lostAs(run) });
       return;
     }
     slot.run = run;
+    slot.code = job.importUrl;
     run.slot = slot;
     // Held from now: its start is saved, and its code is about to be called.
     run.heldSince = this.clock.now();
@@ -980,6 +994,21 @@ export class Pool {
       this.kill(run);
       this.complete(run, { status: this.lostAs(run) });
     }
+  }
+
+  /** How many of its runs, going on or not yet saved as over, are of this code. */
+  private runsOf(code: string) {
+    let count = 0;
+    for (const run of this.runs.values()) {
+      count += run.code === code ? 1 : 0;
+    }
+    return count;
+  }
+
+  /** An idle worker for a run of `code`: the one that last ran it if there is one, which may still hold what it loaded, else the last to go idle. */
+  private idleFor(code: string): Slot | undefined {
+    const at = this.idle.findLastIndex((slot) => slot.code === code);
+    return this.idle.splice(at < 0 ? this.idle.length - 1 : at, 1)[0];
   }
 
   private startWorker(): Slot {

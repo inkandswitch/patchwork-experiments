@@ -22,6 +22,7 @@ import { describe, expect, it } from 'vitest';
 import {
   allHeard,
   BEAT_MS,
+  checkAtOnce,
   checkNeeds,
   claimRun,
   delistTask,
@@ -61,6 +62,7 @@ import {
   RULES,
   rulesLabels,
   rulesNeed,
+  roomFor,
   satisfies,
   settles,
   stopReason,
@@ -2728,6 +2730,25 @@ describe('satisfies', () => {
     }
     for (const needs of ['unix', [''], [7], ['unix', null], { 0: 'unix' }]) {
       expect(() => checkNeeds(needs), JSON.stringify(needs)).toThrow(/list of labels/);
+    }
+  });
+});
+
+describe('roomFor', () => {
+  const task = (atOnce?: unknown) => ({ importUrl: 'x', input: null, key: 'k', runs: [], ...(atOnce === undefined ? {} : { atOnce }) }) as Task;
+
+  it('a task that says nothing has room whatever is running; one that says n, while fewer than n are', () => {
+    expect([0, 1, 5, 100].map((running) => roomFor(task(), running))).toEqual([true, true, true, true]);
+    expect([0, 1, 2].map((running) => roomFor(task(1), running))).toEqual([true, false, false]);
+    expect([0, 1, 2, 3].map((running) => roomFor(task(2), running))).toEqual([true, true, false, false]);
+  });
+
+  it('checkAtOnce lets an asker write none or a whole number above 0, and nothing else', () => {
+    for (const atOnce of [undefined, null, 1, 2, 64]) {
+      expect(() => checkAtOnce(atOnce), String(atOnce)).not.toThrow();
+    }
+    for (const atOnce of [0, -1, 1.5, '1', Number.NaN, Infinity, [1]]) {
+      expect(() => checkAtOnce(atOnce), String(atOnce)).toThrow(/atOnce/);
     }
   });
 });

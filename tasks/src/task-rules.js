@@ -157,6 +157,7 @@
  * @property {any} input
  * @property {string} key  The key it was asked for under, in its queue's `jobs`.
  * @property {string[]} [needs]  What a machine must have to run it: plain labels, every one of which a pool's `has` must hold (see `satisfies`). Written by `ask` only when there are some; none written, any pool may.
+ * @property {number} [atOnce]  How many runs of its code one pool may have going on at once (see `roomFor`). Written by `ask` only when it was given; none written, as many as the pool has slots for.
  * @property {Run[]} runs  What has happened to it, in order: every run a pool took, and any stop someone asked for. Appended to; a run is replaced, whole, once, when it is completed.
  */
 
@@ -790,6 +791,19 @@ export function satisfies(has, needs) {
   return needs.every((need) => typeof need === 'string' && need !== '' && labels.includes(need));
 }
 
+/**
+ * Whether a pool may start a run of `task` while `running` runs of the same
+ * code (the same `importUrl`) are going on in it. A task that says `atOnce`
+ * has at most that many: its code holds something one machine should hold
+ * once, such as a model, so the rest wait for one to end. A task that says
+ * nothing has no such limit. Other pools are not held back by it: each
+ * machine holds its own.
+ * @param {Task} task
+ * @param {number} running
+ * @returns {boolean}
+ */
+export const roomFor = (task, running) => typeof task.atOnce !== 'number' || running < task.atOnce;
+
 // Changes. Each is to be called inside a change to the document.
 
 /**
@@ -800,6 +814,17 @@ export function satisfies(has, needs) {
 export function checkKey(key) {
   if (key === '__proto__') {
     throw new Error('"__proto__" cannot be a key');
+  }
+}
+
+/**
+ * Throws for an `atOnce` an asker must not write: anything but a whole
+ * number, 1 or more (none at all is fine).
+ * @param {unknown} atOnce
+ */
+export function checkAtOnce(atOnce) {
+  if (atOnce !== undefined && atOnce !== null && !(typeof atOnce === 'number' && Number.isInteger(atOnce) && atOnce >= 1)) {
+    throw new Error('`atOnce` is how many runs of the code one machine may have at once: a whole number, 1 or more.');
   }
 }
 
