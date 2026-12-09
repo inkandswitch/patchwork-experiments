@@ -34,7 +34,7 @@
 // needs no sync server, on a document its run worker makes.
 //
 //   (in tasks/, after `pnpm build`)
-//   node probes/browser-run.mjs [--show] [--no-network] [--lifetimes]
+//   node probes/browser-run.mjs [--show] [--no-network] [--lifetimes] [--latency]
 //   (one browser probe at a time on a machine: each starts a Chrome of its own)
 //
 // --lifetimes runs checks 31 to 38 as well (linkLifetimes and linkHeals say
@@ -197,6 +197,9 @@ const SYNC_SERVER = (() => {
 })();
 // --lifetimes: checks 31 to 38 as well (see linkLifetimes and linkHeals)
 const LIFETIMES = process.argv.includes("--lifetimes");
+
+// --latency runs check 18, which the others stand on, and check 1 with 30 asks, and stops.
+const LATENCY = process.argv.includes("--latency");
 
 // Check 37 cuts one page off the network and mends it again with DevTools'
 // network emulation (offline), on the page and on every worker under it,
@@ -963,13 +966,15 @@ try {
   {
     const first = await A.js(`probe.timeRun(${J(NOOP)})`);
     const times = [];
-    for (let i = 0; i < 10; i++) times.push((await A.js(`probe.timeRun(${J(NOOP)})`)).ms);
+    const asks = LATENCY ? 30 : 10;
+    for (let i = 0; i < asks; i++) times.push((await A.js(`probe.timeRun(${J(NOOP)})`)).ms);
     check(
-      "1 a do-nothing task, ten in a row",
-      times.length === 10,
+      `1 a do-nothing task, ${asks} in a row`,
+      times.length === asks,
       `first (starts a run worker) ${first.ms.toFixed(0)} ms; then median ${median(times).toFixed(1)} ms, worst ${Math.max(...times).toFixed(1)} ms`,
     );
   }
+  if (LATENCY) { stop(failed ? 1 : 0); await new Promise(() => {}); }
 
   // 19. A task that writes a document through ctx.repo, with no sync server
   // to reach (this harness's Repos point at ws://127.0.0.1:9): the page's

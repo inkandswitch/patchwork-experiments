@@ -13,9 +13,45 @@ runs, 2026-11-27). The browser pool on its stand-in page, asked from that page, 
 in a database they shared with the page. Since every worker reaches documents only through the
 pipe to its page's Repo, the same check reads about 210 ms (median 207.7 ms, worst 211.4 ms, ten
 asks, `--no-network`, 2026-12-01; 217–225 ms when the pipe went in): a listing, a claim and an
-ending each cross the pipe as a round of the Repo's sync, which it holds back by its own throttle.
-That has not been traced step by step. Throughput, many quick tasks at once, is measured by
-simulation only (`probes/burst-sim`).
+ending each cross the pipe as a round of the Repo's sync, which it holds back by its own throttle
+(traced below). Throughput, many quick tasks at once, is measured by simulation only
+(`probes/burst-sim`).
+
+### In a page: the Repo's sync throttle
+
+Almost all of the page's 210 ms is the Repo's throttle on syncing a document: after a document's
+sync, its next one waits until 100 ms have passed (`DocSynchronizer.syncDebounceRate = 100`, an
+`asyncThrottle` per document). It is fixed: neither the site's Repo (`@chee/automerge-repo`
+2.6.0-rabbit.1) nor automerge-repo upstream offers an option for it, as it does for saving
+(`saveDebounceRate`). A do-nothing task meets it twice (traced 2026-12-08 by logging, in the page,
+every change and sync of the Repo's synchronizers next to the steps of `ask` and `run`):
+
+- **In the page.** The pool's deleting of the previous task's entry arrives and the page syncs the
+  queue; the next ask's listing, a few ms later, waits out the rest of the 100 ms. Only asks that
+  follow one another closely meet this, as a burst does.
+- **In the pool's worker.** The run's start and its end are written a few ms apart, and the end
+  goes only when the start's 100 ms are up.
+
+Check 1 with `--no-network --latency` (30 asks), the site's Repo patched in `node_modules` for each
+row and put back (2026-12-08, median / worst):
+
+| | as it is | no throttle in workers | no throttle anywhere |
+|---|---|---|---|
+| asks one after another | 206 / 210 ms | 100 / 105 ms | **10.5 / 13.7 ms** |
+| asks 300 ms apart | 118.5 / 122 ms | **23 / 27 ms** | |
+
+What would remove it belongs to the Repo:
+
+- **A Repo option for the sync throttle**, like `saveDebounceRate`. The workers' Repos, which
+  webworker-lib.ts makes and whose one link is the pipe to their own page, would be made with it
+  at 0: asks 300 ms apart 118 → 23 ms. A Repo without the option ignores it, so Tasks could pass it
+  before the site's Repo has it. The workers load the site's Repo through the import map, so the
+  gain comes only once the site's Repo has the option.
+- **A throttle per link rather than per document**, so that nothing between a page and its own
+  workers waits, and only links that cross the network batch: the 10 ms row.
+
+The Node path's "end trails the claim (85–100 ms)" below is probably the same throttle; not
+checked.
 
 ### Where the time goes
 
@@ -105,7 +141,8 @@ after the document was sent; looking again only at the next beat took 3.6 s. A R
 `pnpm build:node`, then `node probes/node-run.mjs --only 1,16`: check 1 prints the total and its
 three parts (asked to taken, taken to ended with the time in the thread, ended to the asker),
 check 16 the late listing. `probes/browser-run.mjs` prints the browser pool's figure as its first
-check. Step-by-step tracing is in scratch copies under `/Users/pvh/dev/pwx-one/scratch/`
+check; `pnpm build`, then `node probes/browser-run.mjs --no-network --latency` runs only that
+(30 asks, about a minute). Step-by-step tracing is in scratch copies under `/Users/pvh/dev/pwx-one/scratch/`
 (`skeptic-tasks`: trace points written to `$TASKS_TRACE` on the machine's clock, `probes/bb/lat.mjs`
 and its drivers `arms.sh` and `late.sh`, `analyze.mjs`; `repolens-overlay`: the patched Repo).
 They are not part of this package, switch experiments by environment variables, and may be gone.

@@ -15,8 +15,9 @@
 // task's document is here), with itself as it last said it was, never as it
 // is this instant: every pool then ranks from the same words. The pools
 // take turns at the task, a HOLD_MS each, round the order, and a pool takes
-// the task when it is its turn and it has a free slot; the turn of a pool that has said it is full for a HOLD_MS, or is no
-// longer heard, passes to the next. The ranking is kept while the task stays
+// the task when it is its turn and it has a free slot; the turn of a pool
+// that has said it is full for a HOLD_MS, or is no longer heard, passes to
+// the next. The ranking is kept while the task stays
 // takeable, and made anew when the pools taking change: one in the order
 // says it has no slots, or one outside it says it has some. Until it has
 // listened to a queue for LISTEN_MS it does not know who else serves it:
