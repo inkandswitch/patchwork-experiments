@@ -189,6 +189,23 @@ it("indexes nothing just because it started", async () => {
   expect(element.textContent).toContain("Fox notes");
 });
 
+it("re-checks every indexed document in the background only where the person started it", async () => {
+  const { root } = makeTree();
+  // the engine is shared once it is up, and the loop starts (or not) with it
+  const engineUp = () => waitFor(() => getSharedEngine());
+
+  await ready(root);
+  expect((await engineUp()).reindexLoop.isRunning()).toBe(false);
+  dispose?.();
+  dispose = undefined;
+  document.body.innerHTML = "";
+  expect(getSharedEngine()).toBeNull();
+
+  localStorage.setItem("searchboard:reindex-loop", "on");
+  await ready(root);
+  expect((await engineUp()).reindexLoop.isRunning()).toBe(true);
+});
+
 it("indexes a folder when it's opened, and not again once it's indexed", async () => {
   const { root, sub } = makeTree();
   const element = await ready(root);

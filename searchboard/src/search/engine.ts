@@ -33,7 +33,8 @@ const ENGINE_VERSION = 4;
 const DOC_LOAD_TIMEOUT_MS = 30_000;
 // The background loop walks every indexed doc, one at a time, waiting for the
 // browser to be idle before each and pausing between them; once through, it
-// rests before the next pass.
+// rests before the next pass. It runs only where something starts it: a pass
+// leaves every one of those documents loaded in the Repo it was given.
 const REINDEX_PASS_REST_MS = 5 * 60_000;
 const REINDEX_DOC_PAUSE_MS = 500;
 const COMPACT_OPS_THRESHOLD = 2_000_000;
@@ -508,7 +509,8 @@ export class IndexEngine extends EventEmitter<EngineEvents> {
         for (const { meta } of this.collectDocLinks(fi.url, false)) {
           await whenIdle();
           if (!running()) return;
-          // unchanged docs cost a find and a heads check, nothing more
+          // an unchanged doc costs a find and a heads check; the find loads
+          // the whole document, and the Repo keeps every one it has loaded
           await this.indexOneDoc(fi, meta);
           await sleep(REINDEX_DOC_PAUSE_MS);
         }

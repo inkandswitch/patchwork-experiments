@@ -49,8 +49,9 @@ type SearchboardDoc = SideboardAccountDoc | FolderDoc;
 
 const EMBEDDING_INDEXER = "nomic-embed-1.5";
 
-// Per-device preferences: whether the background reindex loop runs (on unless
-// turned off) and whether to run the embedding model (on unless turned off).
+// Per-device preferences: whether the background reindex loop runs (off unless
+// turned on: it loads every indexed document into the tab, and a Repo keeps
+// what it loads) and whether to run the embedding model (on unless turned off).
 // The model only ever runs as Tasks work, in the person's pool, so without
 // the Tasks package there are no embeddings, whatever the preference.
 function pref(key: string): string | null {
@@ -244,10 +245,12 @@ export function Searchboard(props: PatchworkToolProps<SearchboardDoc>) {
         setInitProgress(null);
         setVersionWarning(currentEngine.versionWarning ?? null);
         setDebugStats(currentEngine.stats() ?? null);
-        if (pref("reindex-loop") !== "off") currentEngine.reindexLoop.start();
+        // Nothing is indexed or re-checked just because the sidebar started:
+        // only folders a person opens (folder.tsx), documents they open, and
+        // what they ask for. The loop that re-checks everything runs only
+        // where the person has started it.
+        if (pref("reindex-loop") === "on") currentEngine.reindexLoop.start();
         setReindexLoopRunning(currentEngine.reindexLoop.isRunning());
-        // Nothing is indexed just because the sidebar started: only folders
-        // a person opens (folder.tsx), and what they ask for.
       });
 
     onCleanup(() => {
@@ -575,7 +578,7 @@ export function Searchboard(props: PatchworkToolProps<SearchboardDoc>) {
                 setPref("reindex-loop", running ? "on" : "off");
               }}
               disabled={!engineReady()}
-              title="Slowly re-checks every indexed doc in the background"
+              title="Re-checks every indexed document, which loads each one into this tab and keeps it there: on a large tree the tab can run out of memory"
             >
               {reindexLoopRunning()
                 ? "Stop background reindexing"
