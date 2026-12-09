@@ -528,80 +528,126 @@
 }
 
 /* ── the titlebar badge ────────────────────────────────────────────────── */
+/* Small squares, as the frame's other tray items are (patchwork-pkg-base's
+   LLM picker): the chrome's own fill, border and radius, a 14px line icon,
+   and words only in the tooltip and for screen readers. A queue's square
+   grows to show how many tasks it lists. */
 
 .task-titlebar-list {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: var(--studio-space-2xs, 0.25rem);
   height: 100%;
 }
 
 .task-titlebar {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 0.375rem;
-  padding: 0.125rem 0.5rem;
-  border: 1px solid color-mix(in oklch, currentColor 25%, transparent);
-  border-radius: 999px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 0.8125rem;
-  line-height: 1.4;
+  justify-content: center;
+  gap: var(--studio-space-2xs, 0.25rem);
+  box-sizing: border-box;
+  min-width: 1.75rem;
+  height: 1.75rem;
+  padding: 0 var(--studio-space-xs, 0.375rem);
+  border: var(--studio-border-width, 1px) var(--studio-border-style, solid)
+    var(--studio-chrome-offset-20, var(--studio-fill-offset-20, #d4d4d4));
+  border-radius: var(--studio-radius-sm, 4px);
+  background: var(--studio-chrome, var(--studio-fill, white));
+  color: var(--studio-chrome-line, var(--studio-line, black));
+  font: 500 0.75rem/1 var(--studio-family-sans, system-ui, sans-serif);
   white-space: nowrap;
+  cursor: default;
+}
+
+button.task-titlebar {
   cursor: var(--studio-cursor-pointer, pointer);
 }
 
-.task-titlebar:hover {
-  background: color-mix(in oklch, currentColor 8%, transparent);
+button.task-titlebar:hover {
+  background: var(--studio-chrome-offset-10, var(--studio-fill-offset-10, #f2f2f2));
 }
 
-.task-titlebar--none {
-  border-style: dashed;
-  cursor: default;
-  opacity: 0.7;
+button.task-titlebar:focus-visible {
+  outline: 2px solid var(--studio-focus, var(--tq-busy));
+  outline-offset: 1px;
 }
 
-/* the offer to make, or open, the person's own queue */
-
-.task-titlebar--offer {
-  border-style: dashed;
-  opacity: 0.85;
-}
-
-.task-titlebar--problem {
-  border-color: var(--tq-bad);
-  color: var(--tq-bad);
-  cursor: default;
-  white-space: normal;
-}
-
-.task-titlebar-dot {
-  width: 0.4375rem;
-  height: 0.4375rem;
-  border-radius: 50%;
-  background: color-mix(in oklch, currentColor 35%, transparent);
-}
-
-.task-titlebar--busy .task-titlebar-dot {
-  background: var(--tq-busy);
-  animation: tq-pulse 1.2s ease-in-out infinite;
-}
-
-.task-titlebar-name {
-  max-width: 10ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.task-titlebar-icon {
+  display: block;
+  flex: none;
 }
 
 .task-titlebar-count {
   font-variant-numeric: tabular-nums;
-  opacity: 0.7;
+}
+
+/* the words: the square's name for a screen reader, not shown */
+.task-titlebar-words {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* finding or making the queues: there, but not yet anything to open */
+.task-titlebar--waiting {
+  border-style: dashed;
+}
+
+.task-titlebar--waiting .task-titlebar-icon {
+  animation: tq-breathe 1.6s var(--studio-ease-in-out, ease-in-out) infinite;
+}
+
+/* the person's own queue, left: theirs to open and join again */
+.task-titlebar--offer {
+  border-style: dashed;
+}
+
+.task-titlebar--problem {
+  border-color: var(--tq-bad);
+  background: color-mix(in oklch, var(--tq-bad) 8%, var(--studio-chrome, var(--studio-fill, white)));
+  color: var(--tq-bad);
+}
+
+/* the corner mark: this tab running tasks, or a pool that cannot take them.
+   It sits on the corner, cut out of the border by a ring of the square's
+   fill, so that it never covers the count. */
+.task-titlebar-mark {
+  position: absolute;
+  top: -0.1875rem;
+  right: -0.1875rem;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--studio-chrome, var(--studio-fill, white));
+}
+
+.task-titlebar-mark[data-mark='running'] {
+  background: var(--tq-busy);
+  animation: tq-pulse 1.2s ease-in-out infinite;
+}
+
+.task-titlebar-mark[data-mark='attention'] {
+  background: var(--tq-warn);
+}
+
+@keyframes tq-breathe {
+  50% {
+    opacity: 0.35;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .task-titlebar--busy .task-titlebar-dot {
+  .task-titlebar--waiting .task-titlebar-icon,
+  .task-titlebar-mark[data-mark='running'] {
     animation: none;
+  }
+
+  .task-titlebar--waiting .task-titlebar-icon {
+    opacity: 0.5;
   }
 }
 
