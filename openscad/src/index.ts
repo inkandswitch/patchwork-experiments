@@ -44,6 +44,9 @@ export const plugins = [
 		// params; renders built by another version (or none) go stale once.
 		// The fingerprint stays content-only.
 		version: 4,
+		// These, for every model; and each model adds its own top-level
+		// variables (the loaded module's params(doc), src/parameters.ts), which
+		// a placement sets without changing the source.
 		params: [
 			{
 				key: "unit",

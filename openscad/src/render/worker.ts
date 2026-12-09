@@ -18,6 +18,8 @@ type RenderRequest = {
 	type: "render"
 	source: string
 	imports?: ImportInput[]
+	/** `name=value` definitions set over the source's own (render/args.ts) */
+	defines?: string[]
 	engine: EngineUrls
 }
 
@@ -37,11 +39,11 @@ onEngineProgress(progress => post({type: "progress", progress}))
 
 /**
  * Which source made which of `model`'s triangles: the same render again,
- * every file labelled (render/sourceMap.ts).
+ * every file labelled (render/sourceMap.ts), with the same definitions.
  */
-async function sourceMapFor(model: Model, source: string, imports: ImportInput[], urls: EngineUrls): Promise<SourceMap> {
+async function sourceMapFor(model: Model, source: string, imports: ImportInput[], urls: EngineUrls, defines: string[]): Promise<SourceMap> {
 	const labelled = labelAll(source, sourceFiles(imports))
-	const out = await run(labelled.source.text, imports, urls, labelled.files)
+	const out = await run(labelled.source.text, imports, urls, labelled.files, defines)
 	return buildSourceMap(
 		model.parts.map(p => p.positions),
 		parseOFF(out.off),
@@ -54,11 +56,11 @@ async function sourceMapFor(model: Model, source: string, imports: ImportInput[]
 let latest = 0
 
 self.addEventListener("message", async (e: MessageEvent<RenderRequest>) => {
-	const {id, source, imports = [], engine} = e.data
+	const {id, source, imports = [], defines = [], engine} = e.data
 	latest = Math.max(latest, id)
 	let model: Model
 	try {
-		const out = await run(source, imports, engine)
+		const out = await run(source, imports, engine, undefined, defines)
 		// parsed here, off the main thread; the editor and the scene both want the mesh
 		model = parseOFF(out.off)
 		// the buffers go to the page; the source map needs its own copy
@@ -78,7 +80,7 @@ self.addEventListener("message", async (e: MessageEvent<RenderRequest>) => {
 		return
 	}
 	try {
-		const map = await sourceMapFor(model, source, imports, engine)
+		const map = await sourceMapFor(model, source, imports, engine, defines)
 		post({type: "sourcemap", id, map}, map.faces.map(f => f.buffer))
 	} catch (err) {
 		post({type: "sourcemap", id, map: null, error: String((err as Error)?.message ?? err)})

@@ -63,6 +63,9 @@ interface Session {
 	stop(): void
 }
 
+/** How long the editor waits for the placement's render doc (its units and settings) before opening without them. */
+const PLACEMENT_WAIT_MS = 2000
+
 const unitOf = (v: unknown): Unit => (typeof v === "string" && v in UNIT_METERS ? (v as Unit) : "mm")
 
 export function create(api: ViewApi) {
@@ -86,12 +89,14 @@ export function create(api: ViewApi) {
 		let partMeshes: Three.Mesh[] = []
 		let model: Model | null = null
 		let map: SourceMap | null = null
-		let controls: {pick(record: number | null): void} | null = null
+		let controls: {pick(record: number | null): void; refresh(): void} | null = null
 		/** the piece of the picked part that was clicked (one cell of a loop's six) */
 		let piece: {record: number; positions: Float32Array; model: Model} | null = null
 		let lastHighlight: {selected: number | null; lit: ReadonlySet<number>} = {selected: null, lit: new Set()}
 		const show = stage.display(id, {hidden: true})
 		let unit: Unit = "mm"
+		/** the placement's params, as its render doc has them: the model's own parameters among them (parameters.ts) */
+		let params: Record<string, unknown> | undefined
 		let triangles = 0
 		const moved = () => {
 			const m = modelFrame(stage.worldOf(id), unit)
@@ -182,50 +187,59 @@ export function create(api: ViewApi) {
 			show()
 			stage.invalidate()
 		}
-		// the build's units are its render doc's (the scene:source's `unit` param)
-		if (object.renderUrl)
-			stage.repo.find(object.renderUrl).then(
-				h => {
-					if (stopped) return
-					const read = () => {
-						const next = unitOf((h.doc() as {params?: {unit?: unknown}} | undefined)?.params?.unit)
-						if (next !== unit) {
-							unit = next
-							moved()
+		// The build's units are its render doc's (the scene:source's `unit` param), and so
+		// are the model's parameters this placement sets (parameters.ts). The editor draws
+		// with them, so it opens once they are read: opened sooner it would first run the
+		// source as written, which this placement may never have asked for.
+		const placed: Promise<void> = object.renderUrl
+			? stage.repo.find(object.renderUrl).then(
+					h => {
+						if (stopped) return
+						const read = () => {
+							params = (h.doc() as {params?: Record<string, unknown>} | undefined)?.params
+							const next = unitOf(params?.unit)
+							if (next !== unit) {
+								unit = next
+								moved()
+							}
+							controls?.refresh()
 						}
-					}
-					h.on("change", read)
-					offRender = () => h.off("change", read)
-					read()
-				},
-				() => {},
-			)
-		stage.repo.find(object.sourceUrl).then(
-			handle => {
-				if (stopped) return
-				const hosted = hostedHandle(handle as DocHandle<OpenscadDoc>, () => (api.use("edits") as Edits | null) ?? null)
-				unmount = render(
-					() => (
-						<OpenscadEditor
-							handle={hosted}
-							element={{repo: stage.repo as never}}
-							hosted={{
-								onModel: draw,
-								onSourceMap: next => {
-									map = next
-								},
-								onHighlight: highlight,
-								connect: c => {
-									controls = c
-								},
-							}}
-						/>
-					),
-					element,
+						h.on("change", read)
+						offRender = () => h.off("change", read)
+						read()
+					},
+					() => {},
 				)
-			},
-			() => stop(),
-		)
+			: Promise.resolve()
+		Promise.race([placed, new Promise<void>(resolve => setTimeout(resolve, PLACEMENT_WAIT_MS))])
+			.then(() => stage.repo.find(object.sourceUrl!))
+			.then(
+				handle => {
+					if (stopped) return
+					const hosted = hostedHandle(handle as DocHandle<OpenscadDoc>, () => (api.use("edits") as Edits | null) ?? null)
+					unmount = render(
+						() => (
+							<OpenscadEditor
+								handle={hosted}
+								element={{repo: stage.repo as never}}
+								hosted={{
+									onModel: draw,
+									onSourceMap: next => {
+										map = next
+									},
+									onHighlight: highlight,
+									connect: c => {
+										controls = c
+									},
+									params: () => params,
+								}}
+							/>
+						),
+						element,
+					)
+				},
+				() => stop(),
+			)
 		putDown = api.hand({
 			kind: "openscad",
 			name: `Editing ${object.name ?? "model"}`,

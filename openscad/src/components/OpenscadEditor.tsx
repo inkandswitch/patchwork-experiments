@@ -13,6 +13,7 @@ import {hasPatchworkDrop, parsePatchworkDrop, type PatchworkDropItem} from "../d
 import {sanitizeIdentifier, uniqueIdentifier} from "../imports"
 import {createImportResolver} from "../importResolver"
 import {lastRunFrom, saveLastRun} from "../lastRun"
+import {definesFor} from "../parameters"
 import {exportInputFor, exportViaTask, taskClient} from "../export/client"
 import {exportName} from "../export/types"
 import type {ExportFormat} from "../export/types"
@@ -42,8 +43,19 @@ export function OpenscadEditor(props: {
 		onSourceMap?(map: SourceMap | null): void
 		/** the picked part and the parts the code's cursor is in, for the host to highlight */
 		onHighlight?(selected: number | null, lit: ReadonlySet<number>): void
-		/** how the host picks a part: a click in its own view */
-		connect?(controls: {pick(record: number | null): void}): void
+		/**
+		 * how the host picks a part (a click in its own view), and says its
+		 * `params` changed (`refresh`: renders again if that changes what's drawn)
+		 */
+		connect?(controls: {pick(record: number | null): void; refresh(): void}): void
+		/**
+		 * The params of the placement being edited (the scene:source's). The
+		 * parameters they change are set over the source in what is drawn
+		 * (parameters.ts definesFor), as in the placement's own build. Such a
+		 * render is the placement's, not the document's own run: it isn't kept
+		 * as the document's last.
+		 */
+		params?(): Record<string, unknown> | null | undefined
 	}
 }) {
 	const initialDoc = props.handle.doc()
@@ -53,6 +65,8 @@ export function OpenscadEditor(props: {
 	const [status, setStatus] = createSignal<"idle" | "rendering" | "ready" | "error">("idle")
 	const [elapsedMillis, setElapsedMillis] = createSignal<number | null>(null)
 	const [cached, setCached] = createSignal(false)
+	/** what the shown model was rendered with set over the source (hosted, a placement's own settings) */
+	const [setHere, setSetHere] = createSignal<readonly string[]>([])
 	const [waitingForImports, setWaitingForImports] = createSignal(false)
 	const [engineProgress, setEngineProgress] = createSignal<LoadProgress | null>(null)
 	const [imports, setImports] = createSignal<OpenscadImport[]>(initialDoc?.imports ?? [])
@@ -89,7 +103,8 @@ export function OpenscadEditor(props: {
 	// What the last render was asked to draw: a change to the document that
 	// leaves it alone (the run being saved, a rename) doesn't render again.
 	let renderedInput = ""
-	const inputOf = (doc: OpenscadDoc | undefined) => JSON.stringify([doc?.source ?? "", doc?.imports ?? []])
+	const definesOf = (doc: OpenscadDoc | undefined) => definesFor(doc?.source ?? "", props.hosted?.params?.())
+	const inputOf = (doc: OpenscadDoc | undefined) => JSON.stringify([doc?.source ?? "", doc?.imports ?? [], definesOf(doc)])
 	async function renderNow() {
 		const id = ++runId
 		setStatus("rendering")
@@ -105,11 +120,17 @@ export function OpenscadEditor(props: {
 		const doc = props.handle.doc()
 		const source = doc?.source ?? ""
 		const heads = [...((props.handle as any).heads?.() ?? [])] as string[]
+		const defines = definesOf(doc)
 		renderedInput = inputOf(doc)
+		// The document's own run is of the source as written: one with a
+		// placement's settings over it is drawn, not kept.
+		const keepRun = (run: Parameters<typeof saveLastRun>[1]) => {
+			if (!defines.length) saveLastRun(props.handle, run)
+		}
 		let importPayload: unknown = null
 		try {
 			importPayload = await resolver.payload(doc?.imports ?? [])
-			const result = await renderScad(source, importPayload as any)
+			const result = await renderScad(source, importPayload as any, defines)
 			if (id !== runId) return
 			const keep = selectionKey()
 			batch(() => {
@@ -120,6 +141,7 @@ export function OpenscadEditor(props: {
 				setLogs(result.logs)
 				setElapsedMillis(result.elapsedMillis)
 				setCached(!!result.cached)
+				setSetHere(defines)
 				setStatus("ready")
 			})
 			props.hosted?.onModel(result.model)
@@ -135,14 +157,11 @@ export function OpenscadEditor(props: {
 			props.hosted?.onSourceMap?.(map)
 			// The run goes in the document, so its console (echo() results above
 			// all) and its parts can be read by other tools without running OpenSCAD.
-			saveLastRun(
-				props.handle,
-				lastRunFrom({heads, source, imports: importPayload, ok: true, logs: result.logs, elapsedMillis: result.elapsedMillis, parts: map ? summarize(result.model, map) : null}),
-			)
+			keepRun(lastRunFrom({heads, source, imports: importPayload, ok: true, logs: result.logs, elapsedMillis: result.elapsedMillis, parts: map ? summarize(result.model, map) : null}))
 		} catch (err) {
 			if (id !== runId) return
 			const message = err instanceof RenderError ? err.message : String((err as Error)?.message ?? err)
-			saveLastRun(props.handle, lastRunFrom({heads, source, imports: importPayload, ok: false, logs: message.split("\n")}))
+			keepRun(lastRunFrom({heads, source, imports: importPayload, ok: false, logs: message.split("\n")}))
 			setLogs(message.split("\n"))
 			setStatus("error")
 			props.hosted?.onModel(null)
@@ -218,13 +237,18 @@ export function OpenscadEditor(props: {
 		scheduleRender()
 	}
 
+	/** The host's params changed: render again if that changes what is drawn. */
+	function refresh() {
+		if (inputOf(props.handle.doc()) !== renderedInput) scheduleRender()
+	}
+
 	onMount(() => {
 		const unsubProgress = onLoadProgress(setEngineProgress)
 		resolver.sync(props.handle.doc()?.imports ?? [])
 		props.handle.on("change", onDocChange)
 		// waits for the imports just requested before compiling (see renderNow)
 		void renderNow()
-		props.hosted?.connect?.({pick})
+		props.hosted?.connect?.({pick, refresh})
 		onCleanup(() => {
 			unsubProgress()
 			props.handle.off("change", onDocChange)
@@ -324,9 +348,9 @@ export function OpenscadEditor(props: {
 		if (status() === "rendering") return waitingForImports() ? "Loading imports…" : "Rendering…"
 		if (status() === "error") return "Render failed"
 		if (status() === "ready" && elapsedMillis() != null) {
-			return cached()
-				? `Rendered in ${Math.round(elapsedMillis()!)}ms (cached)`
-				: `Rendered in ${Math.round(elapsedMillis()!)}ms`
+			const took = cached() ? `Rendered in ${Math.round(elapsedMillis()!)}ms (cached)` : `Rendered in ${Math.round(elapsedMillis()!)}ms`
+			// (hosted: the placement's own settings are in what's drawn)
+			return setHere().length ? `${took}, with ${setHere().join(", ")} set here` : took
 		}
 		return "Idle"
 	}
@@ -429,7 +453,7 @@ export function OpenscadEditor(props: {
 							class="openscad-btn"
 							disabled={!model() || (!!exporting() && exporting() !== format)}
 							onClick={() => (exporting() === format ? exportAbort?.abort() : exportFile(format))}
-							title={exporting() === format ? "Stop this export" : title}
+							title={exporting() === format ? "Stop this export" : setHere().length ? `${title}. The document as written, without what is set here` : title}
 						>
 							{exporting() === format ? `Exporting ${format.toUpperCase()}… (stop)` : `Download ${format.toUpperCase()}`}
 						</button>

@@ -12,6 +12,21 @@ describe("openscadArgs", () => {
 		])
 	})
 
+	it("sets each definition with a -D of its own, after the rest, in the order given", () => {
+		expect(openscadArgs({input: "/input.scad", output: "/model.off", defines: ["width=25", 'label="a b"']})).toEqual([
+			"/input.scad",
+			"--backend=manifold",
+			"--export-format=off",
+			"-o",
+			"/model.off",
+			"-D",
+			"width=25",
+			"-D",
+			'label="a b"',
+		])
+		expect(openscadArgs({input: "/input.scad", output: "/model.off", defines: []})).toEqual(openscadArgs({input: "/input.scad", output: "/model.off"}))
+	})
+
 	it("enables no experimental features (JSON import() is standard in this OpenSCAD)", () => {
 		expect(openscadArgs({input: "/input.scad", output: "/model.off"}).some(a => a.startsWith("--enable"))).toBe(false)
 	})

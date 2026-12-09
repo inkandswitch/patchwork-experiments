@@ -26,6 +26,16 @@ describe("renderKey", () => {
 		expect(renderKey("cube(1);")).toBe(renderKey("cube(1);", []))
 	})
 
+	it("depends on the definitions, in order; none is the same as not saying", () => {
+		const key = renderKey("cube(w);", [], ["w=2", "h=3"])
+		expect(renderKey("cube(w);", [], ["w=2", "h=3"])).toBe(key)
+		expect(renderKey("cube(w);", [], ["w=2"])).not.toBe(key)
+		expect(renderKey("cube(w);", [], ["h=3", "w=2"])).not.toBe(key)
+		expect(renderKey("cube(w);", [], ["w=2,h=3"])).not.toBe(key)
+		expect(renderKey("cube(w);")).toBe(renderKey("cube(w);", [], []))
+		expect(renderKey("cube(w);")).not.toBe(key)
+	})
+
 	it("can't be confused by separators inside the strings", () => {
 		expect(renderKey("a", [{name: "b", json: "c"}])).not.toBe(renderKey('a",["b', [{name: "", json: "c"}]))
 	})
@@ -51,6 +61,18 @@ describe("createRenderCache", () => {
 		await cached("cube(d.w);", [{name: "d", json: '{"w":2}'}])
 		await cached("cube(d.w);", [{name: "d", json: '{"w":1}'}])
 		expect(render).toHaveBeenCalledTimes(2)
+	})
+
+	it("keys by the definitions, and hands them to the renderer", async () => {
+		const render = vi.fn(async (_s: string, _i: RenderImportInput[] = [], defines: readonly string[] = []) => result(defines.length))
+		const cached = createRenderCache(render)
+		const plain = await cached("cube(w);")
+		const set = await cached("cube(w);", [], ["w=2"])
+		expect(set.model).not.toBe(plain.model)
+		expect((await cached("cube(w);", [], ["w=2"])).cached).toBe(true)
+		expect((await cached("cube(w);", [])).cached).toBe(true)
+		expect(render).toHaveBeenCalledTimes(2)
+		expect(render.mock.calls[1]).toEqual(["cube(w);", [], ["w=2"]])
 	})
 
 	it("joins a render of the same key that is still running", async () => {

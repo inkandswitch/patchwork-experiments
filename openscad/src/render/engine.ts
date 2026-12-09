@@ -162,17 +162,21 @@ function getWorker(): Promise<Worker> {
 	return worker
 }
 
-export type Render = (source: string, imports?: RenderImportInput[]) => Promise<RenderResult>
+/**
+ * `defines`: `name=value` definitions set over the source's own top-level
+ * values (render/args.ts); a placement's parameters (src/parameters.ts).
+ */
+export type Render = (source: string, imports?: RenderImportInput[], defines?: readonly string[]) => Promise<RenderResult>
 
 /** Run one render in the worker, uncached. */
-function renderInWorker(source: string, imports: RenderImportInput[] = []): Promise<RenderResult> {
+function renderInWorker(source: string, imports: RenderImportInput[] = [], defines: readonly string[] = []): Promise<RenderResult> {
 	return new Promise((resolve, reject) => {
 		const id = nextId++
 		let map!: (m: SourceMap | null) => void
 		mapPromises.set(id, new Promise<SourceMap | null>(r => (map = r)))
 		pending.set(id, {resolve, reject, map})
 		getWorker().then(
-			w => w.postMessage({id, type: "render", source, imports, engine: ENGINE}),
+			w => w.postMessage({id, type: "render", source, imports, defines: [...defines], engine: ENGINE}),
 			err => {
 				pending.delete(id)
 				mapPromises.delete(id)
@@ -184,12 +188,13 @@ function renderInWorker(source: string, imports: RenderImportInput[] = []): Prom
 }
 
 /**
- * What a render's output depends on: the source text and the import bindings
- * (name, JSON, OpenSCAD source and file name, in binding order). Nothing else reaches the engine, so equal
- * keys give equal output.
+ * What a render's output depends on: the source text, the import bindings
+ * (name, JSON, OpenSCAD source and file name, in binding order) and the
+ * definitions, in order. Nothing else reaches the engine, so equal keys give
+ * equal output.
  */
-export function renderKey(source: string, imports: RenderImportInput[] = []): string {
-	return JSON.stringify([source, imports.map(imp => [imp.name, imp.json, imp.scad ?? null, imp.scadFile ?? null, imp.noScad ?? null])])
+export function renderKey(source: string, imports: RenderImportInput[] = [], defines: readonly string[] = []): string {
+	return JSON.stringify([source, imports.map(imp => [imp.name, imp.json, imp.scad ?? null, imp.scadFile ?? null, imp.noScad ?? null]), [...defines]])
 }
 
 /**
@@ -203,8 +208,8 @@ export function createRenderCache(render: Render, size = 8): Render {
 	const done = new Map<string, RenderResult>()
 	const inflight = new Map<string, Promise<RenderResult>>()
 
-	return (source, imports = []) => {
-		const key = renderKey(source, imports)
+	return (source, imports = [], defines = []) => {
+		const key = renderKey(source, imports, defines)
 		const hit = done.get(key)
 		if (hit) {
 			done.delete(key) // refresh its place in the LRU order
@@ -214,7 +219,7 @@ export function createRenderCache(render: Render, size = 8): Render {
 		const running = inflight.get(key)
 		if (running) return running
 
-		const promise = render(source, imports).then(
+		const promise = render(source, imports, defines).then(
 			result => {
 				inflight.delete(key)
 				done.set(key, result)

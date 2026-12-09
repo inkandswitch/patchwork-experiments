@@ -8,6 +8,11 @@
 // Renders go through the engine's shared cache (render/engine.ts), the same
 // one the editor uses: with the editor and a scene both open on a doc, the
 // source compiles once, and a unit change only re-encodes the cached model.
+//
+// A model's top-level variables are settings of each placement
+// (src/parameters.ts): the provider's params(doc) lists them, and the ones a
+// placement changes are set over the source's own for that placement's
+// render. The source doesn't change, and nor does any other placement.
 
 import type {AutomergeUrl} from "@automerge/automerge-repo"
 import type {OpenscadDoc} from "../types"
@@ -21,10 +26,12 @@ import {computeBounds, computeNormals, encodeGLB} from "./glb.js"
 import {zUpToYUpMeters, UNIT_METERS, type Unit} from "./axes"
 import {hash53} from "../hash"
 import {cleanError} from "../render/run"
+import {definesFor, parameterSpecs} from "../parameters"
 
 export {hash53, cleanError}
 
-export type BuildParams = {unit?: Unit}
+/** `unit`, and the model's own parameters under `var.<name>` (src/parameters.ts). */
+export type BuildParams = {unit?: Unit; [key: string]: unknown}
 
 export type BuildResult = {
 	kind: "glb"
@@ -173,16 +180,29 @@ export function createOpenscadSource(render: () => Promise<Render>, loadDatatype
 		fingerprint,
 		dependencies,
 
+		/**
+		 * The model's own parameters (src/parameters.ts), after the metadata's
+		 * `unit`: what its source sets at the top, each a setting of the
+		 * placement. Reads the source, which the fingerprint covers.
+		 */
+		params(doc: OpenscadDoc | undefined) {
+			return parameterSpecs(String(doc?.source ?? ""))
+		},
+
 		async build({doc, params, repo, url, handle, signal}: BuildArgs): Promise<BuildResult> {
 			if (!doc) throw new Error("OpenSCAD document is not available")
 			signal?.throwIfAborted()
 			const unit: Unit = params?.unit && params.unit in UNIT_METERS ? params.unit : "mm"
 			const source = String(doc.source ?? "")
 			const {imports, missing} = await resolveImports(doc, repo, loadDatatype, url ?? (handle as {url?: string} | undefined)?.url)
+			// the parameters this placement sets to something else than the source does; with none,
+			// the render is the source's own, the one the editor asks for
+			const defines = definesFor(source, params)
 
 			let result
 			try {
-				result = await (await render())(source, imports)
+				const run = await render()
+				result = await (defines.length ? run(source, imports, defines) : run(source, imports))
 			} catch (err) {
 				throw cleanError(err)
 			}
@@ -196,6 +216,7 @@ export function createOpenscadSource(render: () => Promise<Render>, loadDatatype
 			const map = (await result.sourceMap) ?? null
 			const {triangles, ...out} = modelToGLB(result.model, unit, "OpenSCAD", map)
 			const notes = [`${triangles} triangles`]
+			if (defines.length) notes.push(`set here: ${defines.join("; ")}`)
 			if (!result.cached) notes.push(`rendered in ${(result.elapsedMillis / 1000).toFixed(1)} s`)
 			const warnings = countWarnings(result.logs)
 			if (warnings) notes.push(`${warnings} warning${warnings === 1 ? "" : "s"}`)

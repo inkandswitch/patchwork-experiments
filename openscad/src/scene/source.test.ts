@@ -293,6 +293,59 @@ describe("the SourceImpl", () => {
 	})
 })
 
+describe("a model's parameters, per placement", () => {
+	const source = 'width = 20; // [5:50]\nstyle = "plain"; // [plain, fancy]\ncube(width);'
+	function setup() {
+		const render = vi.fn(async (_source: string, _imports?: unknown[], _defines?: readonly string[]) => rendered(boxModel([20, 20, 20]), 1200))
+		return {render, impl: createOpenscadSource(async () => render)}
+	}
+
+	it("are the provider's params(doc): the source's top-level values, under keys of their own", () => {
+		const {impl} = setup()
+		expect(impl.params({source})).toEqual([
+			{key: "var.width", label: "width", kind: "number", default: 20, min: 5, max: 50, step: 1},
+			{key: "var.style", label: "style", kind: "enum", default: "plain", options: [{value: "plain"}, {value: "fancy"}]},
+		])
+		expect(impl.params({source: "cube(1);"})).toEqual([])
+		expect(impl.params(undefined)).toEqual([])
+		// (what they read is in the fingerprint: a parameter added or changed is a new source)
+		expect(fingerprint({source})).not.toBe(fingerprint({source: source.replace("20", "21")}))
+	})
+
+	it("a placement that changes none renders the source as it is, exactly as the editor asks for it", async () => {
+		const {render, impl} = setup()
+		const built = await impl.build({doc: {source}, params: {unit: "mm", "var.width": 20, "var.style": "plain"}})
+		expect(render.mock.calls).toEqual([[source, []]])
+		expect(built.meta?.notes).not.toContain("set here")
+	})
+
+	it("one that changes some has only those set over the source, and says so", async () => {
+		const {render, impl} = setup()
+		const built = await impl.build({doc: {source}, params: {unit: "mm", "var.width": 35, "var.style": "plain"}})
+		expect(render.mock.calls).toEqual([[source, [], ["width=35"]]])
+		expect(built.meta?.notes).toContain("set here: width=35")
+		await impl.build({doc: {source}, params: {"var.width": 35, "var.style": "fancy"}})
+		expect(render.mock.calls[1]).toEqual([source, [], ["width=35", 'style="fancy"']])
+	})
+
+	it("through the shared cache, placements that set the same values share a render, and others don't", async () => {
+		const {render} = setup()
+		const shared = createRenderCache(render)
+		const impl = createOpenscadSource(async () => shared)
+		await impl.build({doc: {source}, params: {}})
+		await impl.build({doc: {source}, params: {"var.width": 35}})
+		await impl.build({doc: {source}, params: {"var.width": 35, unit: "cm"}})
+		await impl.build({doc: {source}, params: {"var.width": 20}})
+		expect(render).toHaveBeenCalledTimes(2)
+	})
+
+	it("a parameter the source no longer has says nothing to the engine", async () => {
+		const {render, impl} = setup()
+		await impl.build({doc: {source: "cube(1);"}, params: {"var.width": 35}})
+		expect(render.mock.calls).toEqual([["cube(1);", []]])
+	})
+})
+
 describe("cleanError", () => {
 	it("drops the engine's localization banner", async () => {
 		const {cleanError} = await import("./source")

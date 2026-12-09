@@ -8,8 +8,9 @@ component and no CDN.
 Ported from the spirit of [openscad-playground](https://github.com/openscad/openscad-playground),
 scoped down to the essentials for a first version: a plain-text editor, a
 render button (+ debounced auto-render), a 3D viewer, and an error/log
-console. No customizer panel and no bundled community libraries (BOSL2 etc.)
-yet — see "Possible follow-ups" below.
+console. No bundled community libraries (BOSL2 etc.) yet, and a model's
+parameters are set per placement in a scene, not in a panel beside the
+editor — see "Possible follow-ups" below.
 
 ## How it works
 
@@ -269,7 +270,8 @@ agents and other tools.
 It is written only when what was rendered, whether it worked, what it
 printed or its parts changed, so several open editors rendering the same thing write once,
 and saving it doesn't trigger another render. Scenes render without writing;
-open the editor (or a scene's Edit) to run it.
+open the editor (or a scene's Edit, on a placement that sets none of the
+model's parameters) to run it.
 
 ## In a 3D scene
 
@@ -295,6 +297,7 @@ lives in `src/scene/`:
   editor already did is reused.
 - `cost: "expensive"` (a source edit re-runs OpenSCAD), while the `unit` param
   is `cheap`. The host clamps params to their spec before `build()`.
+- `params(doc)` adds the model's own parameters to `unit` (see below).
 - `fingerprint()` hashes the source and the import bindings (name, doc url),
   not the title, so renaming never rebuilds. It describes the inputs only.
 - `version` (4) is bumped whenever `build()` would make different output
@@ -312,6 +315,54 @@ the page, so it works when the scene loads this provider. If the bundle is on
 a different origin from the page (a dev server), the engine fetches the
 worker and starts it from a blob URL, since `new Worker()` refuses
 cross-origin scripts.
+
+### A model's parameters, per placement
+
+A model's top-level variables are settings of each placement of it, the way
+OpenSCAD's Customizer reads them (`src/parameters.ts`). The scene's inspector
+shows them under the model's own names, and two placements of one document
+can be two sizes of the same part without the source changing.
+
+```scad
+width = 40;        // [10:100]
+wall = 1.6;        // [0.8:0.4:4]
+style = "plain";   // [plain, fancy:With a rim]
+lid = true;
+label = "Lid";
+
+/* [Hidden] */
+eps = 0.01;
+
+module box() { … }   // nothing after the first { is a parameter
+```
+
+- A parameter is a top-level `name = value;` whose value is a number, `true`
+  or `false`, or a string without escapes, before the first `{`. A computed
+  value isn't one, nor is a name the source sets twice.
+- A comment after it on its line says what it takes: `// [min:max]` or
+  `// [min:step:max]` (a slider's range), or choices, `// [a, b, c]`, each
+  optionally `value:Label`. One the value itself doesn't fit is ignored.
+  Without one a number is free, stepped by the precision it is written to.
+- `/* [Hidden] */` hides what follows it, until the next `/* [Section] */`.
+- Vectors, descriptions and section names are not read.
+
+They are the provider's `params(doc)`, under the keys `var.<name>` (so a
+variable called `unit` is not the provider's `unit`), with the source's values
+as their defaults. `build()` hands the engine a `-D name=value` for each one a
+placement sets to something else (`definesFor`), and none otherwise: an
+unchanged placement is exactly the editor's render, and shares its cache.
+Every definition is of one of the source's own parameters and is written out
+from a value of that parameter's kind, so no text from a placement's params
+reaches the engine as source. The build's notes say what was set
+(`set here: width=62`).
+
+The source stays the default: change `width = 40` to `50` and every placement
+that hadn't set it follows; one that had keeps its own. Remove a variable and
+what placements stored for it does nothing.
+
+Editing in place (below) draws the placement being edited, with its settings.
+A render so set is the placement's, not the document's own run, so it isn't
+kept as the document's last run; and Download is of the document as written.
 
 ### Editing it in place
 
@@ -342,7 +393,10 @@ in a last node named `OpenSCAD`. Without a source map it is one mesh.
 
 ## Possible follow-ups
 
-- Customizer panel for OpenSCAD `/* [group] */` parameters.
+- A parameters panel beside the editor, and exports with a placement's
+  settings (parameters are read, and set per placement in a scene; see "A
+  model's parameters, per placement"). Vector parameters, descriptions and
+  `/* [Section] */` names as groups.
 - Basic `.scad` syntax highlighting in the editor.
 - Bundled community libraries (BOSL2, MCAD, ...).
 - Fonts, so `text()` works: the engine bundles none ("Can't get font").

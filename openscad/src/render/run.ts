@@ -100,9 +100,10 @@ export type Run = {off: string; logs: string[]; elapsedMillis: number}
  * One run of the engine: `source` as /input.scad, the imports' JSON under
  * /imports, and the linked docs' OpenSCAD source where include/use find it
  * (`files`, by default the imports' own: render/includes.ts sourceFiles).
+ * `defines` set top-level variables over the source's own (render/args.ts).
  * Resolves to the model as OFF (a colour per face) and the engine's console.
  */
-export async function runOpenscad(source: string, imports: ImportInput[], urls: EngineUrls, files = sourceFiles(imports)): Promise<Run> {
+export async function runOpenscad(source: string, imports: ImportInput[], urls: EngineUrls, files = sourceFiles(imports), defines: readonly string[] = []): Promise<Run> {
 	const {factory, wasm} = await loadEngine(urls)
 	const logs: string[] = []
 	const start = performance.now()
@@ -130,7 +131,7 @@ export async function runOpenscad(source: string, imports: ImportInput[], urls: 
 
 	let exitCode: number
 	try {
-		exitCode = instance.callMain(openscadArgs({input: "/input.scad", output: "/model.off"}))
+		exitCode = instance.callMain(openscadArgs({input: "/input.scad", output: "/model.off", defines}))
 	} catch (e) {
 		throw new Error([explainMissingIncludes(logs, imports), `${(e as Error)?.message ?? e}`, ...logs].filter(Boolean).join("\n"))
 	}
