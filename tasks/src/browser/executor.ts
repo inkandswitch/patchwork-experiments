@@ -21,21 +21,14 @@
 // Each run worker is told the pool's registry (../registry-snapshot.ts) in
 // its settings, and again, in its turn, whenever the page sends a newer one.
 
-import type { Executor, Job, RunWorker, StopReason, WorkerEvents } from '../pool';
-import type { FromRunWorker, PluginsHere, RunWorkerSettings, ToRunWorker } from '../run-worker';
+import type { Executor, Job, RunWorker, WorkerEvents } from '../pool';
+import { hearRunWorker, tellRunWorker, type FromRunWorker, type PluginsHere, type RunWorkerLink, type RunWorkerSettings } from '../run-worker';
 import { Latest } from '../registry-snapshot';
 
-/** A run worker's pipe to the page's Repo, as the pool's worker makes it (pool-worker.ts). */
-export interface RunWorkerLink {
-  /** The run worker's end. */
-  port: MessagePort;
-  end(): void;
-}
-
-export interface BrowserExecutorOptions {
+interface BrowserExecutorOptions {
   /** What every run worker is told before its first job, but for its pipe: the page's import map. */
   settings: Omit<RunWorkerSettings, 'link' | 'plugins'>;
-  /** A new pipe to the page's Repo for a run worker that is starting. */
+  /** A new pipe to the page's Repo for a run worker that is starting, as the pool's worker makes it (pool-worker.ts). */
   link(): RunWorkerLink;
   /** The task's document as the pool has it, saved, handed to the run worker with its job; undefined when the pool cannot export it. */
   taskBytes(taskUrl: Job['taskUrl']): Promise<Uint8Array | undefined>;
@@ -66,38 +59,10 @@ export class BrowserExecutor implements Executor {
       link.end();
       queueMicrotask(() => events.exit());
     };
-    const tell = (message: ToRunWorker) => {
-      if (!over) {
-        worker.postMessage(message);
-      }
-    };
-    // A job goes with the task's document, which takes a moment to read. What
-    // is said after it waits its turn, so that neither an abort nor a settle overtakes its job.
-    let said = Promise.resolve();
-    const inTurn = (message: () => Promise<ToRunWorker> | ToRunWorker) => {
-      said = said.then(async () => tell(await message())).catch((error) => console.error('tasks: telling a run worker something failed', error));
-    };
 
     worker.onmessage = ({ data }: MessageEvent<FromRunWorker>) => {
-      if (over) {
-        return;
-      }
-      switch (data?.type) {
-        case 'log':
-          events.log(data.message);
-          break;
-        case 'progress':
-          events.progress(data.value);
-          break;
-        case 'done':
-          events.done(data.result);
-          break;
-        case 'threw':
-          events.threw(data.message);
-          break;
-        case 'declined':
-          events.declined(data.message);
-          break;
+      if (!over) {
+        hearRunWorker(data, events);
       }
     };
     // An error that escapes the task's code, or a script that will not load.
@@ -117,17 +82,22 @@ export class BrowserExecutor implements Executor {
         events.log('something its worker said could not be read');
       }
     };
-    worker.postMessage(
-      { type: 'settings', settings: { ...settings, plugins: this.plugins.value, link: link.port } } satisfies ToRunWorker,
-      [link.port],
+    const { run, abort, settle, unfollow } = tellRunWorker(
+      (message, transfer) => {
+        if (!over) {
+          worker.postMessage(message, transfer ?? []);
+        }
+      },
+      settings,
+      this.plugins,
+      link,
+      taskBytes,
     );
 
-    const unfollow = this.plugins.follow((plugins) => inTurn(() => ({ type: 'plugins', plugins })));
-
     return {
-      run: (job: Job) => inTurn(async () => ({ type: 'job', job, task: (await taskBytes(job.taskUrl).catch(() => undefined)) ?? null })),
-      abort: (reason: StopReason) => inTurn(() => ({ type: 'abort', reason })),
-      settle: (runId: string) => inTurn(() => ({ type: 'settled', run: runId })),
+      run,
+      abort,
+      settle,
       terminate: () => {
         worker.terminate();
         exit();

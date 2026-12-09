@@ -81,7 +81,8 @@ export function readBrowserPoolId(): string | null {
  * queue: the browser and its system, and the start of the pool's id to tell
  * two such browsers apart.
  */
-export function browserPoolName(id: string, userAgent = navigator.userAgent): string {
+export function browserPoolName(id: string): string {
+  const { userAgent } = navigator;
   const browser = /Edg\//.test(userAgent)
     ? 'Edge'
     : /Firefox\//.test(userAgent)

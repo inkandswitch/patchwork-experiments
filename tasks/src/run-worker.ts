@@ -27,9 +27,9 @@ import { getRepo, importModule, pluginMirror, setUpImportMap, type PlaceSettings
 import { findWhenThere } from './task-client.js';
 import { cannotLoadHere } from './import-url';
 import { TASKS_LIBRARY, WORKER_PEER } from './ids';
-import type { Job, StopReason } from './pool';
+import type { Job, StopReason, WorkerEvents } from './pool';
 import type { TaskContext } from './job-context';
-import type { Snapshot } from './registry-snapshot';
+import type { Latest, Snapshot } from './registry-snapshot';
 
 /** The pool's registry, as a run worker is told it: the snapshot, and on a Node host where each package it names is on disk (by its url at heads). */
 export interface PluginsHere {
@@ -76,6 +76,63 @@ export type FromRunWorker =
   /** Its code cannot be loaded on this machine (a CannotLoadHere, see import-url.ts), and was not called. */
   | { type: 'declined'; message: string };
 
+/** A run worker's pipe to its host's Repo, as its host makes it (browser/pool-worker.ts, node/host.ts). */
+export interface RunWorkerLink {
+  /** The run worker's end, which is transferred to it in its settings. */
+  port: MessagePort;
+  end(): void;
+}
+
+/**
+ * The host's side of talking to one run worker (browser/executor.ts,
+ * node/executor.ts), whatever the platform: tells it, by `post`, its
+ * `settings` at once, with the registry as `plugins` has it now and its end
+ * of `link`, and then each newer registry, until `unfollow` is called. A job
+ * goes with the task's document (`taskBytes`), which takes a moment to read.
+ * What is said after it waits its turn, so that neither an abort nor a settle
+ * overtakes its job.
+ */
+export function tellRunWorker(
+  post: (message: ToRunWorker, transfer?: MessagePort[]) => void,
+  settings: Omit<RunWorkerSettings, 'link' | 'plugins'>,
+  plugins: Latest<PluginsHere>,
+  link: RunWorkerLink,
+  taskBytes: (taskUrl: Job['taskUrl']) => Promise<Uint8Array | undefined>,
+) {
+  post({ type: 'settings', settings: { ...settings, plugins: plugins.value, link: link.port } }, [link.port]);
+  let said = Promise.resolve();
+  const inTurn = (message: () => Promise<ToRunWorker> | ToRunWorker) => {
+    said = said.then(async () => post(await message())).catch((error) => console.error('tasks: telling a run worker something failed', error));
+  };
+  return {
+    run: (job: Job) => inTurn(async () => ({ type: 'job', job, task: (await taskBytes(job.taskUrl).catch(() => undefined)) ?? null })),
+    abort: (reason: StopReason) => inTurn(() => ({ type: 'abort', reason })),
+    settle: (runId: string) => inTurn(() => ({ type: 'settled', run: runId })),
+    unfollow: plugins.follow((next) => inTurn(() => ({ type: 'plugins', plugins: next }))),
+  };
+}
+
+/** Hands what a run worker says on to the pool's `events`. Its `exit` each platform says itself. */
+export function hearRunWorker(message: FromRunWorker, events: WorkerEvents) {
+  switch (message?.type) {
+    case 'log':
+      events.log(message.message);
+      break;
+    case 'progress':
+      events.progress(message.value);
+      break;
+    case 'done':
+      events.done(message.result);
+      break;
+    case 'threw':
+      events.threw(message.message);
+      break;
+    case 'declined':
+      events.declined(message.message);
+      break;
+  }
+}
+
 /** The two ends of a run worker's one channel, whatever the platform calls them. */
 export interface RunWorkerPort {
   post(message: FromRunWorker): void;
@@ -106,11 +163,11 @@ export function serve(port: RunWorkerPort) {
       case 'settings': {
         // Made at once: a run worker is started only when there is a job for it.
         const { settings } = message;
-        repo = setUpImportMap(settings.importMap ?? {}, settings.baseURI ?? '')
-          .then(() => getRepo(`${WORKER_PEER}run-${crypto.randomUUID()}`, settings.link, settings.place));
+        const importMap = setUpImportMap(settings.importMap ?? {}, settings.baseURI ?? '');
+        repo = importMap.then(() => getRepo(`${WORKER_PEER}run-${crypto.randomUUID()}`, settings.link, settings.place));
         repo.catch(() => {}); // said by each job that needs it
         plugins = settings.plugins ?? plugins;
-        registry = setUpImportMap(settings.importMap ?? {}, settings.baseURI ?? '')
+        registry = importMap
           .then(() => pluginMirror([TASKS_LIBRARY]))
           .then((agree) => (agree(plugins), agree));
         registry.catch((error) => console.warn(`tasks: this run worker has no plugin registry: ${messageOf(error)}`));
@@ -255,7 +312,7 @@ const FIND_EACH_MS = 10_000;
  * not arrived yet; everything else is the Repo's own, bound to the Repo
  * (its methods read private fields, which a Proxy as `this` does not have).
  */
-export function patient(repo: Repo): Repo {
+function patient(repo: Repo): Repo {
   const bound = new Map<PropertyKey, unknown>();
   const find = (id: Parameters<Repo['find']>[0], options?: Parameters<Repo['find']>[1]) => {
     const signal = options?.signal;
