@@ -11,6 +11,11 @@
 // expensive stage's output is kept in a small LRU here, so changing a cheap
 // param only refinishes the cached surface.
 //
+// A source's plain numbers are settings of each placement (parameters.js):
+// the provider's params(doc) lists them, and a placement's values are written
+// over the source's own for its build. The source doesn't change, and nor
+// does any other placement.
+//
 // The expensive stage runs in a module worker (one per job, terminated after)
 // so a big build never blocks the page. If a worker can't be started (no
 // Worker, a CSP, a bundle served somewhere workers can't load from), it falls
@@ -25,6 +30,7 @@
 // inside `new Worker(...)`, which the cross-origin fallback below can't be).
 import workerUrl from "./mesh/worker.js?worker&url";
 import { fingerprintDoc } from "./doc.js";
+import { parameterSpecs, withParameters } from "./parameters.js";
 import { clampResolution, DEFAULT_RESOLUTION, finishMesh, meshSurface, surfaceBytes } from "./mesh/job.js";
 
 let nextId = 1;
@@ -32,7 +38,7 @@ let nextId = 1;
 /** How long a worker may take to load, and to go quiet mid-job (it reports progress about once a second). */
 export const workerTimeouts = { readyMs: 15_000, stallMs: 30_000 };
 
-/** A small LRU of meshed surfaces, by `${fingerprint}|r${resolution}`. */
+/** A small LRU of meshed surfaces, by `${fingerprint}|r${resolution}`, and what a placement sets when it sets something (surfaceKey). */
 export function createMeshCache({ entries = 3, bytes = 128_000_000 } = {}) {
   const map = new Map(); // insertion order = least recently used first
   let total = 0;
@@ -78,14 +84,25 @@ export const meshCache = createMeshCache();
 const inflight = new Map();
 
 function jobFor(doc, params = {}) {
+  // the source as this placement has it: its own values for the source's parameters
+  const { source, set } = withParameters(doc?.source, params);
   return {
-    source: String(doc?.source ?? ""),
+    source,
+    set,
     bounds: doc?.bounds ? { min: [...doc.bounds.min], max: [...doc.bounds.max] } : null,
     resolution: clampResolution(params.resolution ?? DEFAULT_RESOLUTION),
     smoothNormals: params.smoothNormals ?? true,
     finish: params.finish ?? "matte",
   };
 }
+
+/**
+ * What a surface depends on: the doc (its fingerprint), the resolution, and
+ * what the placement sets over the source. A placement that sets nothing has
+ * the key it always had. (A name is an identifier and a value a number with a
+ * unit, so the parts can't run into each other.)
+ */
+const surfaceKey = (fingerprint, job) => `${fingerprint}|r${job.resolution}${job.set.length ? `|${job.set.join(";")}` : ""}`;
 
 const finishKey = (job) => `${job.smoothNormals !== false}|${job.finish ?? "matte"}|${job.name ?? ""}`;
 
@@ -329,11 +346,21 @@ export default {
   fingerprint(doc) {
     return fingerprintDoc(doc);
   },
+  /**
+   * The source's own parameters (parameters.js), after the metadata's: the
+   * names it gives plain numbers, each a setting of the placement. Reads the
+   * source, which the fingerprint covers.
+   */
+  params(doc) {
+    return parameterSpecs(doc?.source);
+  },
   async build({ doc, params, url, signal }) {
     signal?.throwIfAborted();
     const job = jobFor(doc, params ?? {});
+    // (the doc's own: placements of one doc that set different values build side by side,
+    // as ones at different resolutions do, and only an edit supersedes them)
     const fingerprint = fingerprintDoc(doc);
-    const key = `${fingerprint}|r${job.resolution}`;
+    const key = surfaceKey(fingerprint, job);
     if (url) supersede(url, fingerprint);
     let result;
     const cached = meshCache.get(key);
@@ -343,6 +370,7 @@ export default {
       const out = await surfaceFor(key, fingerprint, url ?? null, job, signal);
       result = out.finishKey === finishKey(job) ? out.result : await drainYielding(finishMesh(out.surface, { ...job, cached: true }));
     }
-    return { kind: "glb", glb: result.glb, meta: { bounds: result.bounds, notes: result.notes } };
+    const notes = job.set.length ? `${result.notes} · set here: ${job.set.join("; ")}` : result.notes;
+    return { kind: "glb", glb: result.glb, meta: { bounds: result.bounds, notes } };
   },
 };

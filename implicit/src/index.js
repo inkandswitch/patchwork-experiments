@@ -35,6 +35,9 @@ export const plugins = [
     // (not the "v1:" fingerprint prefix in doc.js, which stays put).
     // 2: the mesh has a fixed name instead of the doc's title.
     version: 2,
+    // These, for every surface; and each source adds the names it gives plain
+    // numbers (the loaded module's params(doc), src/parameters.js), which a
+    // placement sets without changing the source.
     params: [
       {
         // the host clamps to min/max; mesh/job.js repeats them (index.test.js checks)

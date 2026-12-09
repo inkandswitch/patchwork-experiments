@@ -138,6 +138,35 @@ or unmount.
   the resolution range: the scene host clamps to it before `build()`, and
   `mesh/job.js` repeats the same numbers as a defensive clamp for direct
   callers (`index.test.js` checks that they agree).
+- **A surface's parameters, per placement.** The names a source gives plain
+  numbers are settings of each placement of it (`src/parameters.js`): the
+  scene's inspector shows them under the source's own names, and two
+  placements of one document can be two sizes of the same shape without the
+  source changing.
+
+  ```
+  let radius = 30mm    // [10:60]
+  let height = 0.12
+  let tilt = -15deg    // [-45:5:45]
+  let gap = radius * 2                  // computed: not a parameter
+  let post(dx) = translate(dx, 0, 0, capsule(radius, height))
+  rotateZ(tilt, union(post(-gap), post(gap)))
+  ```
+
+  A parameter is a `let name = number`, with or without a unit and a sign;
+  a computed value or a function isn't one. It is set in the unit it is
+  written in (`radius (mm)`: 30). A comment after it on its line gives it a
+  range, `// [min:max]` or `// [min:step:max]` in that unit, which makes it a
+  slider; without one the number is free, stepped by the precision it is
+  written to. They are the provider's `params(doc)`, under the keys
+  `var.<name>`, with the source's values as their defaults. `build()` writes
+  each value a placement sets to something else in the place of the source's
+  own, as a number literal in the same unit, and compiles that; nothing else
+  in the text moves, and a placement that sets none compiles the source as it
+  is. The notes say what was set (`set here: radius=45mm`). The source stays
+  the default: edit `30mm` to `35mm` and every placement that hadn't set it
+  follows. The bounds are the document's, so a placement that grows the shape
+  past them is cut off there.
 - Provider metadata: `cost: "expensive"` (a source edit remeshes from scratch)
   and `version: 2`. Bump `version` whenever `build()` would make different
   output for the same doc and params; the host then marks renders from older
@@ -175,7 +204,8 @@ or unmount.
   normals and the unweld, the finish's material, GLB encode, notes) depends on
   `smoothNormals` and `finish`. The provider keeps the last three surfaces
   (up to 128 MB; the newest is always kept) in an LRU keyed by
-  `fingerprint|resolution`. So changing the finish or the normals, renaming
+  `fingerprint|resolution`, and by what the placement sets when it sets
+  something. So changing the finish or the normals, renaming
   the doc, or flipping back to a recent resolution only refinishes, and gives
   byte-identical GLBs. Two builds that need the same surface at once share one
   job.
@@ -201,7 +231,7 @@ or unmount.
     supersedes a running one: its worker (or main-thread job) is stopped and
     its promise rejects with a `superseded` error named `AbortError`, which the
     scene host treats as cancelled rather than failed (no error, no retry wait). Builds of the same doc at
-    another resolution, or of other docs, run side by side.
+    another resolution or with other values set, or of other docs, run side by side.
 
   Refinishing a cached surface runs on the main thread with the same yielding.
   Only `encodeGLB` runs in one piece: about 20 ms for the gyroid at 160 in
@@ -227,6 +257,7 @@ or unmount.
 | `src/preview/` | shader, WebGL2 host, orbit camera, theme colours |
 | `src/mesh/` | surface nets, the two-stage mesh job, the worker, `glb.js`, `quality.js` (manifold and normal checks for tests) |
 | `src/scene-source.js` | the `implicit-mesh` provider: surface cache, worker lifecycle, supersession |
+| `src/parameters.js` | a source's plain numbers as per-placement settings: reading them, and writing a placement's values over the source's |
 | `probes/` | headless-Chrome probe of the built bundle |
 
 ### Browser probe

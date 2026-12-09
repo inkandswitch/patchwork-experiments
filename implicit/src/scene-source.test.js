@@ -97,6 +97,50 @@ describe("implicit-mesh provider", () => {
   });
 });
 
+describe("a surface's parameters, per placement", () => {
+  const ball = { ...doc, source: "let r = 0.2 // [0.05:0.25]\nsphere(r)" };
+  const params = { resolution: 24 };
+
+  it("are the provider's params(doc): the source's plain numbers", () => {
+    expect(source.params(ball)).toEqual([{ key: "var.r", label: "r", kind: "number", default: 0.2, min: 0.05, max: 0.25, step: 0.1 }]);
+    expect(source.params(doc)).toEqual([]);
+    expect(source.params({})).toEqual([]);
+    expect(source.params(undefined)).toEqual([]);
+    // (what they read is in the fingerprint)
+    expect(source.fingerprint(ball)).not.toBe(source.fingerprint({ ...ball, source: ball.source.replace("0.2 ", "0.21 ") }));
+  });
+
+  it("a placement that sets one is built with it, and says so; the source and its other placements stay as they are", async () => {
+    const own = await source.build({ doc: ball, params });
+    expect(own.meta.bounds.max[1]).toBeCloseTo(0.2, 1);
+    expect(own.meta.notes).not.toMatch(/set here/);
+    const small = await source.build({ doc: ball, params: { ...params, "var.r": 0.1 } });
+    expect(small.meta.bounds.max[1]).toBeCloseTo(0.1, 1);
+    expect(small.meta.notes).toMatch(/set here: r=0\.1$/);
+    expect(small.meta.notes).not.toMatch(/mesh reused/);
+    expect(ball.source).toBe("let r = 0.2 // [0.05:0.25]\nsphere(r)");
+    // exactly the mesh of a source with that number typed in
+    const typed = drain(meshJob({ source: "let r = 0.1 // [0.05:0.25]\nsphere(r)", bounds: ball.bounds, resolution: 24 }));
+    expect(parseGLB(small.glb).bin).toEqual(parseGLB(typed.glb).bin);
+  });
+
+  it("keeps a surface per set of values: one that sets none, or the source's own, shares the doc's", async () => {
+    await source.build({ doc: ball, params });
+    expect((await source.build({ doc: ball, params: { ...params, "var.r": 0.2 } })).meta.notes).toMatch(/mesh reused/);
+    await source.build({ doc: ball, params: { ...params, "var.r": 0.1 } });
+    expect((await source.build({ doc: ball, params: { ...params, "var.r": 0.1, finish: "metal" } })).meta.notes).toMatch(/mesh reused/);
+    const fp = source.fingerprint(ball);
+    expect(meshCache.keys()).toEqual([`${fp}|r24`, `${fp}|r24|r=0.1`]);
+  });
+
+  it("placements of one doc that set different values build side by side: only an edit supersedes", async () => {
+    const url = "automerge:placements-of-one-doc";
+    const [a, b] = await Promise.all([source.build({ doc: ball, params: { ...params, "var.r": 0.1 }, url }), source.build({ doc: ball, params: { ...params, "var.r": 0.15 }, url })]);
+    expect(a.meta.bounds.max[1]).toBeCloseTo(0.1, 1);
+    expect(b.meta.bounds.max[1]).toBeCloseTo(0.15, 1);
+  });
+});
+
 describe("mesh cache", () => {
   const params = { resolution: 24 };
 
