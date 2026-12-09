@@ -20,6 +20,11 @@
   }
 }
 
+.ambsheet-frame {
+  height: 100%;
+  container: ambsheet / inline-size;
+}
+
 .ambsheet {
   position: relative;
   display: grid;
@@ -1176,23 +1181,32 @@
 
 /* ---------- status bar ---------- */
 
+/* One line: the story of the evaluation on the left (it gives up its least important
+   parts first when there isn't room: the reason, then the credit), and the controls on
+   the right, which stay put. */
 .ambsheet .status {
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  gap: var(--studio-space-sm, 0.5rem);
+  gap: var(--studio-space-md, 0.75rem);
   padding: 4px var(--studio-space-sm, 0.5rem);
   border-top: 1px solid var(--ambsheet-border);
   background: var(--ambsheet-panel);
   font-size: 12px;
   white-space: nowrap;
-  /* What doesn't fit goes on a second line, rather than off the edge: with filters on
-     there is a lot to say, and the buttons come after it. */
-  flex-wrap: wrap;
-  row-gap: 4px;
+}
+
+.ambsheet .status .story {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--studio-space-sm, 0.5rem);
+  overflow: hidden;
 }
 
 .ambsheet .status .mode {
+  flex: none;
   padding: 0 8px;
   border-radius: var(--studio-radius-round, 9999px);
   background: var(--ambsheet-hover);
@@ -1203,29 +1217,99 @@
   background: var(--ambsheet-accent-soft);
 }
 
+/* (when there isn't room, what gives way first is the reason, then who helped, then
+   the sample's size, and last of all the verdict, which always keeps its main text) */
 .ambsheet .status .summary {
+  flex: 0 4 auto;
+  min-width: 10.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
 }
 
-.ambsheet .status .matching {
-  color: var(--ambsheet-accent);
-  font-variant-numeric: tabular-nums;
-}
-
-.ambsheet .status .exactly {
+/* What is known about the scenarios that match the filters. */
+.ambsheet .status .verdict {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   padding-left: var(--studio-space-sm, 0.5rem);
   border-left: 1px solid var(--ambsheet-border);
   font-variant-numeric: tabular-nums;
 }
 
-.ambsheet .status .matching[data-searching] {
-  animation: ambsheet-pulse 1.2s ease-in-out infinite;
+.ambsheet .status .verdict-text {
+  flex: none;
+  color: var(--ambsheet-accent);
+  font-weight: 500;
+}
+
+.ambsheet .status .verdict .aside {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ambsheet-muted);
+}
+
+/* The true number, once every scenario has been checked: the answer, said as one. */
+.ambsheet .status .verdict[data-kind='exact'] .verdict-text {
+  padding: 0 8px;
+  border-radius: var(--studio-radius-round, 9999px);
+  background: var(--ambsheet-accent-soft);
+  color: var(--ambsheet-fg);
+  font-weight: 600;
+}
+
+.ambsheet .status .verdict[data-kind='searching'] .verdict-text {
+  color: var(--ambsheet-muted);
+}
+
+.ambsheet .status .verdict[data-kind='none'] .verdict-text {
+  color: var(--ambsheet-fg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ambsheet .status .verdict[data-kind='searching'] .verdict-text {
+    animation: ambsheet-pulse 1.6s ease-in-out infinite;
+  }
 }
 
 @keyframes ambsheet-pulse {
   50% {
-    opacity: 0.45;
+    opacity: 0.4;
   }
+}
+
+/* Who helped. */
+.ambsheet .status .credit {
+  flex: 0 40 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ambsheet-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ambsheet .status .share .credit {
+  flex: none;
+  color: var(--ambsheet-fg);
+}
+
+.ambsheet .status .icon {
+  flex: none;
+  vertical-align: -2px;
+  margin-right: 4px;
+}
+
+.ambsheet .visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .ambsheet .scenario-bar .stepper {
@@ -1252,7 +1336,7 @@
 }
 
 .ambsheet .status .reason {
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1273,12 +1357,87 @@
   background: var(--ambsheet-accent);
 }
 
+.ambsheet .status .progress {
+  flex: none;
+}
+
 .ambsheet .status .controls {
+  flex: none;
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-space-md, 0.75rem);
+}
+
+.ambsheet .status .group {
+  display: flex;
   align-items: center;
   gap: 6px;
-  margin-left: auto;
+}
+
+/* ---------- sharing the work ---------- */
+
+.ambsheet .status .share {
+  position: relative;
+  padding-right: var(--studio-space-md, 0.75rem);
+  border-right: 1px solid var(--ambsheet-border);
+}
+
+.ambsheet .status button.sharing {
+  display: inline-flex;
+  align-items: center;
+}
+
+.ambsheet .status button.sharing[data-others]:not([data-on]) {
+  border-color: var(--ambsheet-accent);
+  color: var(--ambsheet-accent);
+}
+
+.ambsheet .share-note {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 20;
+  width: 330px;
+  padding: 12px 14px;
+  border: 1px solid var(--ambsheet-border);
+  border-radius: var(--studio-radius-md, 6px);
+  background: var(--ambsheet-bg);
+  box-shadow: 0 6px 20px color-mix(in oklch, var(--ambsheet-fg), transparent 84%);
+  white-space: normal;
+  font-size: 13px;
+}
+
+.ambsheet .share-problem {
+  border-color: color-mix(in oklch, var(--ambsheet-danger), var(--ambsheet-bg) 55%);
+}
+
+.ambsheet .share-problem b {
+  color: var(--ambsheet-danger);
+}
+
+.ambsheet .share-note p {
+  margin: 0 0 8px;
+}
+
+.ambsheet .share-note .small {
+  font-size: 12px;
+  color: var(--ambsheet-muted);
+}
+
+.ambsheet .share-note .buttons {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.ambsheet .status .share-note button {
+  padding: 3px 10px;
+}
+
+.ambsheet .status .share-note button.primary {
+  border-color: var(--ambsheet-accent);
+  background: var(--ambsheet-accent);
+  color: var(--ambsheet-bg);
 }
 
 .ambsheet .scenario-bar button,
@@ -1332,12 +1491,27 @@
   position: relative;
 }
 
+/* ---------- in a pane of middling width ---------- */
+
+/* Between a phone and a wide window (a Patchwork pane beside another, a laptop) the
+   panels give the grid more of the room, and the status bar keeps to what matters. */
+@container ambsheet (max-width: 1150px) {
+  .ambsheet {
+    --ambsheet-filters-width: 180px;
+    --ambsheet-details-width: 280px;
+  }
+
+  .ambsheet .status .reason {
+    display: none;
+  }
+}
+
 /* ---------- on a narrow screen ---------- */
 
 /* There is no room for three columns side by side on a phone, so they are stacked: the
    sheet, then the selected cell's details, then the filters, each scrolling by itself.
    The status bar takes as many lines as it needs. */
-@media (max-width: 700px) {
+@container ambsheet (max-width: 700px) {
   .ambsheet {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows:
@@ -1391,7 +1565,17 @@
   }
 
   /* (what is said about the matching scenarios is longer than the screen is wide) */
-  .ambsheet .status .matching {
+  .ambsheet .status,
+  .ambsheet .status .story {
+    flex-wrap: wrap;
+  }
+
+  .ambsheet .status .controls {
+    flex-wrap: wrap;
+    margin-left: auto;
+  }
+
+  .ambsheet .status .verdict {
     white-space: normal;
   }
 

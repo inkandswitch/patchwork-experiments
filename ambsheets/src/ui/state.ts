@@ -19,6 +19,7 @@ import {
 import { keepCount, keptCount, sheetName, worthKeeping } from '../model/answers';
 import { BLOCK, blocksOf, canCountExactly, type ExactCount } from '../model/exact';
 import type { Focus } from '../model/focus';
+import type { Found } from '../model/remote';
 import { decodeFilters, encodeFilters, filtersSignature } from '../model/savedFilters';
 import { createAssist } from './assistState';
 import { createBackend } from './backend';
@@ -150,23 +151,45 @@ export function createSheetState(handle: AmbsheetHandle, host: Host) {
   // asked for when there is a lot left to do; what comes back is added to it. Where
   // there is nobody to share with, nothing is ever asked for.
   const sharing = host.sharing(handle, doc);
-  const sharedRun = new SharedWork(sharing.env, (found) => backend.addToRun(found));
-  const sharedFocus = new SharedWork(sharing.env, (found) => backend.addToFocus(found));
+  // Who helped with each kind of work: of the scenarios that came from pieces (each
+  // work's `helped`), how many were done by other people rather than by this machine's
+  // other cores. Counted as the pieces arrive, so that turning sharing on or off later
+  // doesn't change who is credited with what was already done. (Back to nothing when
+  // the work starts over, which is when its `helped` is back to nothing.)
+  const [byOthers, setByOthers] = createSignal({ run: 0, focus: 0, exact: 0 });
+  const tally = (work: keyof ReturnType<typeof byOthers>, found: Found) => {
+    if (found.by === 'others') setByOthers((was) => ({ ...was, [work]: was[work] + found.n }));
+  };
+  const restart = (work: keyof ReturnType<typeof byOthers>, helped: number) => {
+    if (helped === 0 && untrack(byOthers)[work] !== 0) setByOthers((was) => ({ ...was, [work]: 0 }));
+  };
+  const sharedRun = new SharedWork(sharing.env, (found) => {
+    tally('run', found);
+    backend.addToRun(found);
+  });
+  const sharedFocus = new SharedWork(sharing.env, (found) => {
+    tally('focus', found);
+    backend.addToFocus(found);
+  });
   /** How many blocks the count that is going on is of. Its k-th piece is the k-th block from the last. */
   let blocks = 0;
-  const sharedExact = new SharedWork(sharing.env, (found, k) =>
-    backend.addToExact(blocks - 1 - k, { checked: found.n, matching: found.matching ?? 0 }),
-  );
+  const sharedExact = new SharedWork(sharing.env, (found, k) => {
+    tally('exact', found);
+    backend.addToExact(blocks - 1 - k, { checked: found.n, matching: found.matching ?? 0 });
+  });
   const backend = createBackend({
     onRun(run) {
+      restart('run', run.helped);
       setRun(run);
       if (run.mode === 'montecarlo') sharedRun.seen(run);
     },
     onFocus(focus) {
+      restart('focus', focus.helped);
       setFocus(focus);
       sharedFocus.seen(focus);
     },
     onExact(count) {
+      restart('exact', count.helped);
       setExact(count);
       sharedExact.seen({ n: count.checked, helped: count.helped, target: count.cardinality, done: count.done });
       // (a long count is kept in the document, for next time and for everyone: model/answers.ts)
@@ -305,7 +328,7 @@ export function createSheetState(handle: AmbsheetHandle, host: Host) {
    * machine is begun when help turns up, and given up when the help it needed goes.)
    */
   const countable = createMemo(() => {
-    sharing.on(), sharing.machines();
+    sharing.on(), sharing.others();
     return canCountExactly(compiled(), 1 + sharing.env.slots());
   });
 
@@ -600,6 +623,14 @@ export function createSheetState(handle: AmbsheetHandle, host: Host) {
     mode,
     samples,
     sharing,
+    /**
+     * Who helped with some work, of the `helped` scenarios that came from pieces: this
+     * machine's other cores, and other people (see byOthers).
+     */
+    helpers: (work: 'run' | 'focus' | 'exact', helped: number) => {
+      const others = Math.min(helped, byOthers()[work]);
+      return { cores: helped - others, others };
+    },
     setEvaluation,
     resample: () => setSeed(Math.random()),
     sampleMore: () => backend.sampleMore(samples()),

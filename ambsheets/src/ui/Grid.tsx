@@ -15,7 +15,7 @@ import {
   onCleanup,
 } from 'solid-js';
 import { moveRefs } from '../lang/rewrite';
-import { addrOf, isError, posOf, printNumber, printValue, type Pos, type RawValue } from '../lang/values';
+import { addrOf, isError, isRange, posOf, printNumber, printRangeShape, printValue, type Pos, type RawValue } from '../lang/values';
 import { isRangeValued } from '../model/analysis';
 import type { CellInfo } from '../model/compile';
 import { useSheet } from './state';
@@ -332,16 +332,17 @@ export function Grid() {
         const corner = container.querySelector<HTMLElement>('th');
         if (!td || !corner || container.clientHeight === 0) return;
         const [headHeight, headWidth] = [corner.offsetHeight, corner.offsetWidth];
-        if (td.offsetTop - headHeight < container.scrollTop) {
-          container.scrollTop = td.offsetTop - headHeight;
-        } else if (td.offsetTop + td.offsetHeight > container.scrollTop + container.clientHeight) {
-          container.scrollTop = td.offsetTop + td.offsetHeight - container.clientHeight;
-        }
-        if (td.offsetLeft - headWidth < container.scrollLeft) {
-          container.scrollLeft = td.offsetLeft - headWidth;
-        } else if (td.offsetLeft + td.offsetWidth > container.scrollLeft + container.clientWidth) {
-          container.scrollLeft = td.offsetLeft + td.offsetWidth - container.clientWidth;
-        }
+        // Where the cell is in the grid's scrolled content. (Not offsetTop and offsetLeft:
+        // those are from the cell's offsetParent, which is not the grid but something
+        // around it, so they were off by whatever is to the left of the grid and above it.)
+        const [box, cell] = [container.getBoundingClientRect(), td.getBoundingClientRect()];
+        const top = cell.top - box.top + container.scrollTop;
+        const left = cell.left - box.left + container.scrollLeft;
+        // A cell that can't be seen whole is shown from its top left corner.
+        const fit = (start: number, size: number, head: number, scroll: number, room: number) =>
+          start - head < scroll ? start - head : start + size > scroll + room ? Math.min(start - head, start + size - room) : scroll;
+        container.scrollTop = fit(top, cell.height, headHeight, container.scrollTop, container.clientHeight);
+        container.scrollLeft = fit(left, cell.width, headWidth, container.scrollLeft, container.clientWidth);
       },
       { defer: true },
     ),
@@ -516,7 +517,8 @@ function VaryingCell(props: { info: CellInfo }) {
         </Match>
         <Match when={isRangeValued(s.run(), addr())}>
           <div class="cell-spread" title="Select this cell to see its values as a line chart">
-            {printValue(s.run().columns[addr()][0])}
+            {/* (the shape, not the values: those are different in every scenario) */}
+            {isRange(s.run().columns[addr()][0]) ? `a range of ${printRangeShape(s.run().columns[addr()][0] as RawValue[][])}` : printValue(s.run().columns[addr()][0])}
           </div>
         </Match>
         <Match when={values()}>
@@ -528,7 +530,7 @@ function VaryingCell(props: { info: CellInfo }) {
                   data-type={typeOf(v().value)}
                   data-out={v().passing === 0 ? '' : undefined}
                   data-on={s.isValueSelected(addr(), v().key) ? '' : undefined}
-                  title="Click to filter on this value"
+                  title={isError(v().value) ? `${printValue(v().value)}: ${(v().value as any).msg}` : 'Click to filter on this value'}
                   onClick={() => s.toggleValue(addr(), v().value)}
                 >
                   {printValue(v().value)}

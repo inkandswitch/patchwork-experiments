@@ -68,6 +68,11 @@ export function Details() {
         <Show when={isEmptySheet()}>
           <Welcome />
         </Show>
+        <Show when={!info() && !isEmptySheet()}>
+          <p class="hint">
+            An empty cell. Type a value, an amb like <code>{'{1, 2}'}</code>, or a formula starting with <code>=</code>.
+          </p>
+        </Show>
         <Show when={info()}>
           {(info) => (
             <>
@@ -83,6 +88,7 @@ export function Details() {
                 </div>
               </Show>
               <Show when={info().kind !== 'const' && summary()}>
+                <Errors summary={summary()!} />
                 <Viewers info={info()} summary={summary()!} />
               </Show>
             </>
@@ -90,6 +96,30 @@ export function Details() {
         </Show>
       </div>
     </aside>
+  );
+}
+
+/**
+ * For a cell that is an error in some scenarios: what the errors are, and in how many
+ * scenarios. (The grid can only show "#REF!"; this is where it says what that means.)
+ */
+function Errors(props: { summary: Summary }) {
+  const s = useSheet();
+  const errors = () => (props.summary.values ?? []).filter((v) => isError(v.value));
+  const share = (count: number) =>
+    count === props.summary.n
+      ? 'In every scenario'
+      : s.run().mode === 'montecarlo'
+        ? `In ${printPercent(count, props.summary.n)} of the scenarios`
+        : `In ${printNumber(count)} of ${printNumber(props.summary.n)} scenarios`;
+  return (
+    <For each={errors()}>
+      {(error) => (
+        <div class="error">
+          {share(error.count)}: <b>{printValue(error.value)}</b> {(error.value as any).msg}
+        </div>
+      )}
+    </For>
   );
 }
 
@@ -155,6 +185,7 @@ function Viewers(props: { info: CellInfo; summary: Summary }) {
       .filter((id) => id !== props.info.addr)
       .map((id) => s.run().compiled.ambsById.get(id))
       .filter((amb): amb is AmbInfo => amb !== undefined);
+  const [allDeps, setAllDeps] = createSignal(false);
   const dimensions = createMemo(() => tableDimensions(s.run(), props.info));
   const ranges = () => isRangeValued(s.run(), props.info.addr);
   const showTable = () => dimensions().length > 0 && props.info.kind === 'formula' && !ranges();
@@ -171,26 +202,6 @@ function Viewers(props: { info: CellInfo; summary: Summary }) {
 
   return (
     <>
-      <Show when={dependencies().length > 0}>
-        <Section title="Choice dependencies">
-          <div class="hint">This result depends on choices made in:</div>
-          <ul class="dependencies">
-            <For each={dependencies()}>
-              {(amb) => (
-                <li>
-                  <button class="link" onClick={() => s.select(posOf(amb.addr))}>
-                    {amb.addr === props.info.addr ? `${amb.source} (in this cell)` : ambLabel(amb, s.run().compiled)}
-                  </button>
-                  <Show when={s.scenarioRow() !== null}>
-                    {' '}
-                    = <b>{printValue(s.scenarioValue(amb.id))}</b>
-                  </Show>
-                </li>
-              )}
-            </For>
-          </ul>
-        </Section>
-      </Show>
       <Show when={ranges()}>
         <Section title="Line chart">
           <LineChartViewer info={props.info} />
@@ -216,9 +227,37 @@ function Viewers(props: { info: CellInfo; summary: Summary }) {
           <Shades info={props.info} summary={props.summary} />
         </Section>
       </Show>
+      <Show when={dependencies().length > 0}>
+        <Section title="Depends on">
+          <div class="hint">The choices this cell's value depends on:</div>
+          <ul class="dependencies">
+            <For each={allDeps() ? dependencies() : dependencies().slice(0, DEPS_SHOWN)}>
+              {(amb) => (
+                <li>
+                  <button class="link" onClick={() => s.select(posOf(amb.addr))}>
+                    {amb.addr === props.info.addr ? `${amb.source} (in this cell)` : ambLabel(amb, s.run().compiled)}
+                  </button>
+                  <Show when={s.scenarioRow() !== null}>
+                    {' '}
+                    = <b>{printValue(s.scenarioValue(amb.id))}</b>
+                  </Show>
+                </li>
+              )}
+            </For>
+          </ul>
+          <Show when={dependencies().length > DEPS_SHOWN}>
+            <button class="link" onClick={() => setAllDeps(!allDeps())}>
+              {allDeps() ? 'Show fewer' : `+ ${dependencies().length - DEPS_SHOWN} more`}
+            </button>
+          </Show>
+        </Section>
+      </Show>
     </>
   );
 }
+
+/** How many of a cell's dependencies are listed before a "+ N more". */
+const DEPS_SHOWN = 8;
 
 /** How much of the whole a count is: exact when enumerating, a percentage when sampling. */
 function useShare() {
@@ -377,7 +416,9 @@ function StatsTable(props: { all: NumberSummary; passing: NumberSummary | null; 
         <tr>
           <th />
           <th>All</th>
-          <th class="passing">Filtered</th>
+          <Show when={s.filtering()}>
+            <th class="passing">Filtered</th>
+          </Show>
         </tr>
       </thead>
       <tbody>
@@ -386,7 +427,9 @@ function StatsTable(props: { all: NumberSummary; passing: NumberSummary | null; 
             <tr>
               <th>{label}</th>
               <td>{printNumber(get(props.all))}</td>
-              <td class="passing">{props.passing ? printNumber(get(props.passing)) : '–'}</td>
+              <Show when={s.filtering()}>
+                <td class="passing">{props.passing ? printNumber(get(props.passing)) : '–'}</td>
+              </Show>
             </tr>
           )}
         </For>

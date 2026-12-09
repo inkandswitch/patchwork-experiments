@@ -16,10 +16,15 @@ const COLLAPSED_VALUES = 5;
 
 export function FiltersPanel() {
   const s = useSheet();
-  const inputs = () => s.run().compiled.subjects.filter((subject) => subject.isAmb);
+  // The filters that are on come first, under a heading of their own: on a sheet with
+  // dozens of cells that vary, the one the sheet is filtered on could otherwise be a long
+  // scroll down, out of sight of the "1 active" that says it is there.
+  const filtered = (subject: Subject) => s.filters().has(subject.id);
+  const active = () => s.run().compiled.subjects.filter(filtered);
+  const inputs = () => s.run().compiled.subjects.filter((subject) => subject.isAmb && !filtered(subject));
   const outputs = createMemo(() =>
     s.run().compiled.subjects.filter((subject) => {
-      if (subject.isAmb || isRangeValued(s.run(), subject.id)) return false;
+      if (subject.isAmb || filtered(subject) || isRangeValued(s.run(), subject.id)) return false;
       const summary = s.summaries().get(subject.id);
       return summary !== undefined && (summary.values === null || summary.values.length > 1);
     }),
@@ -49,15 +54,21 @@ export function FiltersPanel() {
       </div>
       <div class="panel-body">
         <Show
-          when={inputs().length > 0}
+          when={s.run().compiled.subjects.some((subject) => subject.isAmb)}
           fallback={
             <p class="hint">
               No cell has more than one value yet. Type an amb like <code>{'{500, 1200}'}</code> into a cell.
             </p>
           }
         >
-          <h3>Inputs</h3>
-          <For each={inputs()}>{(subject) => <SubjectFilter subject={subject} />}</For>
+          <Show when={active().length > 0}>
+            <h3>Filtering on</h3>
+            <For each={active()}>{(subject) => <SubjectFilter subject={subject} />}</For>
+          </Show>
+          <Show when={inputs().length > 0}>
+            <h3>Inputs</h3>
+            <For each={inputs()}>{(subject) => <SubjectFilter subject={subject} />}</For>
+          </Show>
           <Show when={outputs().length > 0}>
             <h3>Outputs</h3>
             <For each={outputs()}>{(subject) => <SubjectFilter subject={subject} />}</For>
@@ -74,7 +85,9 @@ function SubjectFilter(props: { subject: Subject }) {
   const summary = () => s.summaries().get(addr());
   const [expanded, setExpanded] = createSignal(false);
   const values = () => summary()?.values ?? null;
-  const shown = () => (expanded() ? values()! : values()!.slice(0, COLLAPSED_VALUES));
+  // (a "show 1 more" would take as much room as the one value it hides)
+  const folds = () => values()!.length > COLLAPSED_VALUES + 1;
+  const shown = () => (expanded() || !folds() ? values()! : values()!.slice(0, COLLAPSED_VALUES));
 
   return (
     <div class="cell-filter" data-filtered={s.filters().has(addr()) ? '' : undefined}>
@@ -86,7 +99,7 @@ function SubjectFilter(props: { subject: Subject }) {
           <Show when={values()} fallback={<RangeFilter addr={addr()} summary={summary()} />}>
             {/* by index, so the checkboxes stay put while new samples keep changing the counts */}
             <Index each={shown()}>{(v) => <ValueCheckbox addr={addr()} value={v()} n={summary().n} />}</Index>
-            <Show when={values()!.length > COLLAPSED_VALUES}>
+            <Show when={folds()}>
               <button class="link" onClick={() => setExpanded(!expanded())}>
                 {expanded() ? 'Show less' : `+ Show ${values()!.length - COLLAPSED_VALUES} more`}
               </button>

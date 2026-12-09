@@ -108,6 +108,12 @@ export interface CellInfo {
   addr: string;
   pos: Pos;
   name: string | null;
+  /**
+   * For a varying cell without a name: the text that labels it on the sheet, if any (the
+   * nearest text to its left, as in "Can afford?  =total <= 4200"). What it is called
+   * where its address alone would mean nothing to anyone: the filters, the details.
+   */
+  caption?: string;
   kind: 'const' | 'amb' | 'formula';
   /** The value of a constant cell (null for the other kinds). */
   value: RawValue;
@@ -242,8 +248,25 @@ export function choiceLabel(spec: AmbSpec, index: number): string {
   }
 }
 
-export function displayName(info: { addr: string; name: string | null }): string {
-  return info.name ? `${info.name} (${info.addr})` : info.addr;
+export function displayName(info: { addr: string; name: string | null; caption?: string }): string {
+  const called = info.name ?? info.caption;
+  return called ? `${called} (${info.addr})` : info.addr;
+}
+
+/** Captions longer than this are cut short (with an ellipsis). */
+const CAPTION_MAX = 32;
+
+/** The caption of a varying cell (see CellInfo): the nearest text to its left in its row. */
+function captionOf(info: CellInfo, cells: ReadonlyMap<string, CellInfo>): string | undefined {
+  for (let col = info.pos.col - 1; col >= 0; col--) {
+    const left = cells.get(addrOf({ row: info.pos.row, col }));
+    if (left?.kind !== 'const') continue;
+    if (typeof left.value !== 'string') return undefined;
+    const text = left.value.trim();
+    if (!text) continue;
+    return text.length > CAPTION_MAX ? text.slice(0, CAPTION_MAX - 1).trimEnd() + '…' : text;
+  }
+  return undefined;
 }
 
 /** What to call a choice: its cell, or (for an amb inside a formula) its text and its cell. */
@@ -746,6 +769,7 @@ export function compileSheet(data: unknown): CompiledSheet {
     if (info) cells.set(addr, info);
   }
   const varying = [...cells.values()].filter((info) => info.kind !== 'const');
+  for (const info of varying) if (!info.name) info.caption = captionOf(info, cells);
   const ambs = varying.flatMap((info) => info.ambs);
   const cardinality = ambs.reduce((n, amb) => n * ambSize(amb.spec), 1);
   const subjects = varying.flatMap((info): Subject[] => [

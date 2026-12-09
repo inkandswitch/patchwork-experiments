@@ -108,17 +108,24 @@ export function createSharing(handle: AmbsheetHandle, repo: unknown, doc: Access
   /** True while this page shares the sheet's work: asks for pieces, and does pieces. */
   const on = createMemo(() => tasks() !== null && wanted() && queue() !== null);
 
+  // Who is doing work for the queue is listened to whenever there is a queue, so that
+  // someone who hasn't joined sees that others are at it. Lending this browser to it is
+  // only while sharing is on.
   createEffect(() => {
     const [client, url] = [tasks(), queue()];
     setPools([]);
+    if (!client || !url) return;
+    try {
+      onCleanup(client.served(repo, url, setPools));
+    } catch {
+      // (a queue that can't be listened to is found out about when it is joined)
+    }
+  });
+  createEffect(() => {
+    const [client, url] = [tasks(), queue()];
     if (!client || !url || !on()) return;
     try {
-      const stopLending = client.lend(url);
-      const stopHearing = client.served(repo, url, setPools);
-      onCleanup(() => {
-        stopLending();
-        stopHearing();
-      });
+      onCleanup(client.lend(url));
     } catch (error) {
       // (a document that names something that is no queue, say)
       setProblem(error instanceof Error ? error.message : String(error));
@@ -158,7 +165,8 @@ export function createSharing(handle: AmbsheetHandle, repo: unknown, doc: Access
     slots: () => untrack(pools).reduce((sum, pool) => sum + pool.slots, 0),
     ask: (piece) => {
       const client = untrack(tasks)!;
-      return asker(client, repo, untrack(queue)!, pieceCode(client))(piece);
+      const asked = asker(client, repo, untrack(queue)!, pieceCode(client))(piece);
+      return { ...asked, found: asked.found.then((found) => found && { ...found, by: 'others' as const }) };
     },
   };
   const cores = pagePool();
@@ -173,11 +181,10 @@ export function createSharing(handle: AmbsheetHandle, repo: unknown, doc: Access
     on,
     turnOn,
     turnOff,
-    /** How many machines are doing work for this sheet right now (this one included). */
-    machines: () => pools().length,
+    /** How many other machines are doing work for this sheet right now (this one not counted). */
+    others: () => Math.max(0, pools().length - (on() ? 1 : 0)),
     /** Why sharing could not be turned on, in words (or null). */
     problem,
     env,
-    credit: () => (on() ? 'by others' : 'on other cores'),
   };
 }

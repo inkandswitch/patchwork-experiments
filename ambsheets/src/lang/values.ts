@@ -74,12 +74,23 @@ export function printNumber(num: number): string {
   return numberFormat.format(Number.isInteger(num) ? num : roundToSignificantFigures(num, 4));
 }
 
+/** Ranges of up to this many cells are printed value by value. */
+const RANGE_SPELLED_OUT = 6;
+
+/** What shape a range is, in words: "5 values", "2 × 36 values". */
+export function printRangeShape(range: RawValue[][]): string {
+  const height = range.length;
+  const width = height === 0 ? 0 : range[0].length;
+  return width === 1 || height === 1 ? `${printNumber(width * height)} values` : `${width} × ${height} values`;
+}
+
 export function printValue(value: RawValue | undefined): string {
   if (value === null || value === undefined) return '';
   if (isRange(value)) {
-    const height = value.length;
-    const width = height === 0 ? 0 : value[0].length;
-    return `[${width}x${height} range]`;
+    // A few values are spelled out (a hand of cards, in one scenario); more are described.
+    const cells = value.flat();
+    if (cells.length <= RANGE_SPELLED_OUT) return `[${cells.map((cell) => printValue(cell)).join(', ')}]`;
+    return `[${printRangeShape(value)}]`;
   }
   if (typeof value === 'number') return printNumber(value);
   return value.toString();
