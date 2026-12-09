@@ -129,10 +129,14 @@ SourceImpl = {
   parts, or defaults it keeps. Merged by key with the metadata's `params`
   (same key: in its place; new keys after), so the metadata keeps what every
   doc has. Synchronous and pure; read only what `fingerprint` covers. A value
-  the doc's specs no longer take falls back to their default. An option's
-  `group` puts it under an `<optgroup>`. Specs that don't depend on the doc
-  belong in the metadata: before the source loads, and for a hidden object
-  (which doesn't load), the metadata's are all there is.
+  the doc's specs no longer take falls back to their default (a number is
+  held to their range). An option's `group` puts it under an `<optgroup>`; a
+  handle (`handles`) takes its range from them. Specs that don't depend on
+  the doc belong in the metadata: before the source loads, and for a hidden
+  object (which doesn't load), the metadata's are all there is. A new
+  placement's render doc is given the metadata's defaults, so where the doc's
+  spec takes the metadata's default, that is what a placement starts with,
+  whatever default the doc's spec says.
 - `"file"`: the source doc already is a GLB file. No render doc, no `load()`.
   `file-glb` is this package's: a package adding a GLB file doc to a scene
   writes `providerId: "file-glb"`.

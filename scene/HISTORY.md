@@ -1410,3 +1410,14 @@ doc's cheap param rebuilds fast. An enum option's `group` makes an
 known kind, plain options; an enum needs one); one that throws is the
 metadata's. Staleness still compares stored values: a change to a doc's
 specs comes with a change to the doc.
+
+### 2026-12-09 — Handles read a source's own specs
+
+Params per document left the knobs on the metadata: a provider's handle
+took its range from the metadata's spec, so a range a doc narrowed held the
+build and the form but not the drag, and a stored value outside it drew the
+knob where the build no longer put it. `handleSpecs` takes the specs that
+hold for the object's source (the content's `render.specs`; the metadata's
+until the stage has resolved them), and a handle's value is the one build()
+gets, through the same `effectiveParams`. The stage already flushes when
+those specs change, so the knobs follow a source as the form does.

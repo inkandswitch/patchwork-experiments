@@ -9,23 +9,30 @@
 // the object's geometry along that axis, at `value` units from where that
 // line crosses the origin's plane — so a value of 0.5 on +Y is half a unit up.
 
+import { effectiveParams } from "../shared/params.js";
+
 const finite3 = (v) => Array.isArray(v) && v.length >= 3 && v.slice(0, 3).every((x) => Number.isFinite(Number(x)));
 
 /**
- * The handles a provider declares, for the params it has, with their ranges.
+ * The handles a provider declares, for the params it has, with their ranges
+ * and each one's value as build() gets it (held to its range, the default
+ * where there is none).
  * @param {{ handles?: any[], params?: any[] }} provider  plugin metadata
  * @param {object} params  the render doc's params
+ * @param {object[] | null} [specs]  the ParamSpecs that hold for the object's source (its content's
+ *        `render.specs`: a provider's params(doc) follows the doc); the metadata's without them
  * @returns {{ key, label, axis: number[], value: number, min: number | null, max: number | null, step: number | null, integer: boolean }[]}
  */
-export function handleSpecs(provider, params = {}) {
+export function handleSpecs(provider, params = {}, specs = null) {
+  const all = Array.isArray(specs) ? specs : Array.isArray(provider?.params) ? provider.params : [];
   const out = [];
   for (const h of Array.isArray(provider?.handles) ? provider.handles : []) {
-    const spec = (provider.params ?? []).find((p) => p?.key === h?.param);
+    const spec = all.find((p) => p?.key === h?.param);
     if (!spec || (spec.kind !== "number" && spec.kind !== "integer") || !finite3(h.axis)) continue;
     const axis = h.axis.slice(0, 3).map(Number);
     const len = Math.hypot(...axis);
     if (!(len > 0)) continue;
-    const v = Number(params?.[spec.key] ?? spec.default);
+    const v = Number(effectiveParams([spec], params)[spec.key]);
     out.push({
       key: spec.key,
       label: h.label ?? spec.label ?? spec.key,

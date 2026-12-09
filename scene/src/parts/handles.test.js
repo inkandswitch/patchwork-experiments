@@ -8,6 +8,7 @@ import { FakeRepo } from "../test/fake-repo.js";
 import { getRegistry } from "../test/plugins-mock.js";
 import handles, { handleLine, handlePlacement, dragValue, GRAB_PX } from "./handles.js";
 import { handleSpecs } from "./param-handles.js";
+import { encodeGLB } from "../glb.js";
 
 const SLICE = {
   type: "scene:source",
@@ -96,6 +97,19 @@ describe("scene.handles: pure helpers", () => {
     expect(handleSpecs(provider, { height: 1.5 })).toEqual([{ key: "height", label: "Slice height", axis: [0, 1, 0], value: 1.5, min: -10, max: 10, step: 0.05, integer: false }]);
     expect(handleSpecs(provider, {})[0].value).toBe(0); // the default
     expect(handleSpecs({ params: provider.params }, {})).toEqual([]);
+  });
+  it("takes the specs that hold for the object's source over the metadata's, and shows the value build() gets", () => {
+    const provider = { params: [{ key: "height", kind: "number", default: 0, min: -10, max: 10, step: 0.05 }], handles: [{ param: "height", axis: [0, 1, 0] }] };
+    const forDoc = [{ key: "height", kind: "number", default: 2, min: 2, max: 4, step: 0.05 }];
+    expect(handleSpecs(provider, { height: 3 }, forDoc)[0]).toMatchObject({ value: 3, min: 2, max: 4 });
+    // a value outside the source's range sits where build() holds it; none, at the source's default
+    expect(handleSpecs(provider, { height: 9 }, forDoc)[0].value).toBe(4);
+    expect(handleSpecs(provider, {}, forDoc)[0].value).toBe(2);
+    // not resolved yet: the metadata's, and the same holding
+    expect(handleSpecs(provider, { height: 9 }, null)[0]).toMatchObject({ value: 9, min: -10, max: 10 });
+    expect(handleSpecs(provider, { height: 99 })[0].value).toBe(10);
+    // a param the source's specs don't have has no handle
+    expect(handleSpecs(provider, {}, [])).toEqual([]);
   });
   it("puts the line through the middle of the geometry, in the world, scaled", () => {
     const spec = { axis: [0, 1, 0], min: -1, max: 1 };
@@ -291,5 +305,39 @@ describe("scene.handles on the stage", () => {
     s.change((d) => (d.objects.a.name = "renamed"));
     await settle();
     expect(labelTexts(s)).toEqual(["Height: 0.2"]);
+  });
+
+  it("a knob's range is its source's own (the provider's params(doc), through the content state) and follows the source", async () => {
+    const repo = new FakeRepo();
+    const src = repo.add({ "@patchwork": { type: "slicey" }, top: 0.6 });
+    const render = repo.add({ "@patchwork": { type: "scene-render" }, title: "x", parent: src.url, providerId: "slice-doc", params: { height: 0.2 }, pinned: false });
+    const s = await mountStage({
+      editor: true,
+      repo,
+      extensions: [fakeSelect, { meta: { id: "scene.handles" }, module: handles }, ...MOVE_TOOL],
+      doc: { objects: { a: object({ name: "Slice", providerId: "slice-doc", sourceUrl: src.url, renderUrl: render.url }) } },
+    });
+    await pickUpMove(s);
+    current = s;
+    // the slice can go as high as its source says
+    const forDoc = (doc) => [{ ...SLICE.params[0], max: doc.top }];
+    getRegistry("scene:source").register({ ...SLICE, id: "slice-doc", load: async () => ({ params: forDoc, build: async () => ({ kind: "glb", glb: encodeGLB({ meshes: [{ positions: [0, 0, 0, 1, 0, 0, 0, 1, 0] }] }) }) }) });
+    stubViewport(s);
+    await select(s, "a");
+    await settle();
+    const inst = s.instance("scene.handles");
+    expect(inst.handles()[0]).toMatchObject({ value: 0.2, min: -1, max: 0.6 });
+    // dragged past the source's top, it stops there: (100, 80) is 2 up, the metadata's range would stop it at 1
+    s.pointer("pointerdown", 100, 98);
+    s.pointer("pointermove", 100, 80);
+    s.pointer("pointerup", 100, 80);
+    await settle();
+    expect(render.doc().params.height).toBe(0.6);
+    // the source lowers its top: the knob's range follows, and the knob sits where build() now holds the value
+    src.change((d) => (d.top = 0.4));
+    await settle();
+    expect(inst.handles()[0]).toMatchObject({ value: 0.4, max: 0.4 });
+    expect(render.doc().params.height).toBe(0.6); // what was chosen stays as chosen
+    expect(labelTexts(s)).toEqual(["Height: 0.4"]);
   });
 });

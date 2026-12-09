@@ -187,7 +187,11 @@ function handlesAt(api, view, { layer, labels }) {
       });
   }
 
-  /** Specs from the provider and the render doc's params; pending values the doc has moved on from go. */
+  /**
+   * Specs from the provider and the render doc's params; pending values the doc has moved on from go.
+   * The ranges are the ones that hold for the object's source (a provider's params(doc) follows the
+   * doc: the content's `render.specs`), the metadata's until the stage has resolved them.
+   */
   function push() {
     const t = target();
     if (!sub || !t || t.id !== sub.id) {
@@ -195,7 +199,7 @@ function handlesAt(api, view, { layer, labels }) {
       return;
     }
     const params = sub.handle.doc?.()?.params ?? {};
-    specs = handleSpecs(t.provider, params);
+    specs = handleSpecs(t.provider, params, api.content(sub.id)?.render?.specs);
     for (const [key, p] of [...pending]) {
       const spec = specs.find((s) => s.key === key);
       if (!spec || spec.value !== p.was) pending.delete(key);
