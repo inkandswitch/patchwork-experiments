@@ -1,7 +1,8 @@
 // scene:source "doom-map": a part of a map in a .wad file doc, as a GLB.
 // Params { map, door, line } (index.js): which map, and which part of it: a
 // door (its sector), an exit switch (its line), or with neither, the static
-// part (parts.js). Every part is built
+// part (parts.js). Which maps there are to choose from is the WAD's own to
+// say (mapSpecs, the scene's params(doc)). Every part is built
 // at the same scale (UNITS_PER_METRE), so a map's parts fit together whatever
 // else is done to them. Every object made from a map reads the same file doc;
 // what it shows is a function of that doc and its params alone.
@@ -156,7 +157,37 @@ export function notesOf(model, door, missing, line = null, whole = false) {
   return out.join(" ");
 }
 
+/** A map's episode, to group a long list by ("E2M3" is in "Episode 2"); a "MAP07" has none. */
+const episodeOf = (map) => {
+  const m = /^E(\d)M\d$/.exec(map);
+  return m ? `Episode ${m[1]}` : null;
+};
+
+/**
+ * `map` as a choice of the WAD's own maps, the first until one is named
+ * (the scene's `params(doc)`; the metadata's `map` is a name, all that can
+ * be said before the WAD is read). Nothing for a file that can't be read as
+ * a WAD, or one with no maps: build() says why.
+ * @param {object} doc  the file doc
+ * @returns {object[]}  ParamSpecs
+ */
+export function mapSpecs(doc) {
+  let maps;
+  try {
+    maps = wadOf(doc).maps;
+  } catch {
+    return [];
+  }
+  if (!maps.length) return [];
+  const options = maps.map((value) => {
+    const group = episodeOf(value);
+    return group ? { value, group } : { value };
+  });
+  return [{ key: "map", label: "Map", kind: "enum", default: maps[0], options }];
+}
+
 export default {
+  params: mapSpecs,
   async build({ doc, params }) {
     const wad = wadOf(doc);
     const map = mapIn(wad, params.map);

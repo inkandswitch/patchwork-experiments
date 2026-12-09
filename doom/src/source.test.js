@@ -1,6 +1,6 @@
 // The provider: a part of a map as a GLB, from a file doc's bytes and params.
 import { describe, expect, it } from "vitest";
-import source, { buildPart } from "./source.js";
+import source, { buildPart, mapSpecs } from "./source.js";
 import { FREEDOOM_NOTICE, noticeOf } from "./freedoom.js";
 import { anchorOf, mapModel, placeIn } from "./parts.js";
 import { parseGLB, SAMPLER } from "./glb.js";
@@ -157,12 +157,59 @@ describe("the scene:source", () => {
     for (const o of [null, {}, { notice: "  " }, { notice: 3 }]) expect(noticeOf(o)).toBe(null);
   });
 
-  it("a part that isn't there fails with why; there is no default map", async () => {
+  it("a part that isn't there fails with why; build() itself has no default map", async () => {
     const doc = { content: fixtureBytes() };
     await expect(source.build({ doc, params: { map: "E1M1", door: 98 } })).rejects.toThrow(/isn't a door that works here/);
     await expect(source.build({ doc, params: { map: "E1M1", line: 406 } })).rejects.toThrow(/line 406 of E1M1 isn't an exit switch/);
     await expect(source.build({ doc, params: { map: "MAP01", door: null } })).rejects.toThrow(/no map MAP01 in this WAD: it has E1M1/);
     await expect(source.build({ doc, params })).rejects.toThrow(/which map\?: it has E1M1/);
     await expect(source.build({ doc: { content: "text" }, params })).rejects.toThrow(/no bytes/);
+  });
+});
+
+describe("the map to show: a choice of the WAD's own (params(doc))", () => {
+  // a WAD that is only a directory: each name a map's marker with its THINGS after it
+  const wadOfMaps = (names) => {
+    const lumps = names.flatMap((n) => [n, "THINGS"]);
+    const bytes = new Uint8Array(12 + lumps.length * 16);
+    const v = new DataView(bytes.buffer);
+    bytes.set([..."PWAD"].map((c) => c.charCodeAt(0)));
+    v.setInt32(4, lumps.length, true);
+    v.setInt32(8, 12, true);
+    lumps.forEach((name, i) => bytes.set([...name].map((c) => c.charCodeAt(0)), 12 + i * 16 + 8));
+    return bytes;
+  };
+
+  it("is the provider's params(doc): `map` in the metadata's place, an enum of the WAD's maps in its order, the first the default", () => {
+    expect(source.params).toBe(mapSpecs);
+    const specs = mapSpecs({ content: wadOfMaps(["E1M2", "E1M1", "E2M1", "MAP07"]) });
+    expect(specs).toEqual([
+      {
+        key: "map",
+        label: "Map",
+        kind: "enum",
+        default: "E1M2",
+        options: [{ value: "E1M2", group: "Episode 1" }, { value: "E1M1", group: "Episode 1" }, { value: "E2M1", group: "Episode 2" }, { value: "MAP07" }],
+      },
+    ]);
+    // the one key it gives is one the metadata has, so it takes that one's place in the form
+    const meta = plugins.find((p) => p.type === "scene:source");
+    expect(meta.params.map((p) => p.key)).toContain(specs[0].key);
+    expect(structuredClone(specs)).toEqual(specs);
+  });
+
+  it("the fixture's one map is the choice, and what build() is then given builds", async () => {
+    const doc = { content: fixtureBytes() };
+    const [spec] = mapSpecs(doc);
+    expect(spec.options).toEqual([{ value: "E1M1", group: "Episode 1" }]);
+    const r = await source.build({ doc, params: { map: spec.default, door: null, line: null, whole: false } });
+    expect(r.meta.notes).toMatch(/^E1M1: /);
+  });
+
+  it("says nothing of a file that isn't a WAD or has no maps: the metadata's stand, and build() says why", () => {
+    expect(mapSpecs({ content: "text" })).toEqual([]);
+    expect(mapSpecs({ content: new Uint8Array(4) })).toEqual([]);
+    expect(mapSpecs({ content: wadOfMaps([]) })).toEqual([]);
+    expect(mapSpecs(undefined)).toEqual([]);
   });
 });

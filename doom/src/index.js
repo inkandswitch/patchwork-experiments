@@ -22,7 +22,8 @@ export const plugins = [
     supportedDatatypes: ["file"],
     extensions: ["wad"],
     params: [
-      // the map's name ("E1M1", "MAP01"): there is no default map, so a render doc names one
+      // the map's name ("E1M1", "MAP01"). A name with no default is all there is to say before the WAD
+      // is read; read, it is a choice of that WAD's maps, the first until one is named (source.js mapSpecs)
       { key: "map", label: "Map", kind: "string", default: "" },
       // which part: a door, by its sector; an exit switch, by its line; neither, the static part (parts.js)
       { key: "door", label: "Door (sector)", kind: "integer", default: null, min: 0 },

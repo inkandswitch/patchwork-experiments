@@ -33,7 +33,7 @@ id in the registry; it imports none of their code.
 
 | param | | |
 |---|---|---|
-| `map` | string | the map's name (`"E1M1"`, `"MAP01"`). There is no default map: a render doc names one, and one that doesn't is an error listing the WAD's maps |
+| `map` | string | the map's name (`"E1M1"`, `"MAP01"`). In a scene it is a choice of the WAD's own maps (the provider's `params(doc)`, an episode's maps grouped), and a name the WAD doesn't have, or none, shows its first map. `build()` called with no map, or one that isn't there, is an error listing the WAD's maps |
 | `door` | integer or null | a door, by its sector |
 | `line` | integer or null | an exit switch, by its line. With neither, the static part (below); with both, an error |
 | `whole` | boolean | the whole map as one part, for something that moves the doors itself (below); with a door or a line, an error |
