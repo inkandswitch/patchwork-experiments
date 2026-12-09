@@ -12,6 +12,7 @@
 
 import type { AutomergeUrl } from '@automerge/automerge-repo/slim';
 import type { DatatypeImplementation } from '@inkandswitch/patchwork-plugins';
+import { AUTOMERGE_URL } from './ids';
 
 export interface PoolSettings {
   title?: string;
@@ -33,11 +34,9 @@ export interface PoolSelf {
   version?: string;
 }
 
-const DOCUMENT_URL = /^automerge:[1-9A-HJ-NP-Za-km-z]{16,64}$/;
-
 /** Whether `text` is a document's url, as a served queue must be. */
 export function isQueueUrl(text: unknown): text is AutomergeUrl {
-  return typeof text === 'string' && DOCUMENT_URL.test(text);
+  return typeof text === 'string' && AUTOMERGE_URL.test(text);
 }
 
 /** The queues a settings document says to serve, in the order they were added. */

@@ -24,6 +24,7 @@ import {
   endingRun,
   entryAt,
   Hearing,
+  holder,
   isFinished,
   isWanted,
   listTask,
@@ -124,7 +125,7 @@ export function inSamePackage(fromUrl, path) {
  * @property {unknown} [input]  What to hand it. Anything JSON can carry.
  * @property {string} [key]  What makes this the same task as another: asking twice under one key, while the first has not ended, is asking once. Left out, the task gets a key of its own.
  * @property {string[]} [needs]  What a machine must have to run it: plain labels (`unix`, `node`, `browser`, `pool:<id>` for one machine in particular). Only a pool that has every one takes it; until one serves the queue, it waits.
- * @property {string} [near]  The id of the pool the asker is next to: that pool takes it at once whenever it may, and the others hold back for it (see `preferred` in task-advice.js).
+ * @property {string} [near]  The id of the pool the asker is next to: that pool takes it at once whenever it may, and the others hold back for it (see `ranked` and `inTurn` in task-advice.js).
  * @property {number} [atOnce]  How many runs of this code one machine may have going on at once: 1 for code that holds something heavy, such as a model, that a machine should load once. The rest wait for one to end, or go to another machine. Left out, as many as a machine has slots for.
  */
 
@@ -195,7 +196,7 @@ export async function ask(repo, queueUrl, { importUrl, input, key, needs, near, 
     importUrl,
     input: copy(input),
     key: jobKey,
-    ...(needs && needs.length > 0 ? { needs: [...needs] } : {}),
+    ...(needs.length > 0 ? { needs: [...needs] } : {}),
     ...(typeof atOnce === 'number' ? { atOnce } : {}),
     runs: [],
   });
@@ -205,7 +206,7 @@ export async function ask(repo, queueUrl, { importUrl, input, key, needs, near, 
     listTask(
       doc,
       jobKey,
-      { taskUrl: task.url, askedAt: Date.now(), needs: needs ?? [], near: near ?? undefined },
+      { taskUrl: task.url, askedAt: Date.now(), needs, near: near ?? undefined },
       over,
     ),
   );
@@ -298,7 +299,7 @@ export function watch(repo, queueUrl, key, onChange, options = {}) {
   /** @type {string | null} */ let following = null;
   /** @type {string | null} */ let last = options.from ?? null;
   /** @type {(() => void) | undefined} */ let unlisten;
-  /** @type {ReturnType<typeof setTimeout> | undefined} */ let retry;
+  /** How to stop looking for the task followed. */ let unfind = () => {};
   /** @type {ReturnType<typeof setTimeout> | undefined} */ let lapse;
   /** @type {number | null} */ let noneSince = null;
   // What has been heard of the runs of the task followed. Each task has its
@@ -349,7 +350,7 @@ export function watch(repo, queueUrl, key, onChange, options = {}) {
     }
     reported = state;
     const by = endingRun(doc);
-    const has = recordsOf(doc).find((run) => run.status == null && hearing.heard(run.id));
+    const has = holder(doc, hearing.heard);
     const live = has ? said.get(has.id) : undefined;
     onChange({
       key,
@@ -368,6 +369,7 @@ export function watch(repo, queueUrl, key, onChange, options = {}) {
   const changed = () => report(false);
 
   const unfollow = () => {
+    unfind();
     task?.off('change', changed);
     unlisten?.();
     unlisten = undefined;
@@ -384,69 +386,41 @@ export function watch(repo, queueUrl, key, onChange, options = {}) {
     if (last !== following) {
       unfollow();
       following = last;
-      clearTimeout(retry);
       const wanted = following;
-      const load = () => {
-        repo.find(wanted).then(
-          (/** @type {any} */ found) => {
-            if (stopped || following !== wanted) {
+      if (wanted) {
+        unfind = findWhileWanted(repo, wanted, () => !stopped && following === wanted, (found) => {
+          task = found;
+          found.on('change', changed);
+          unlisten = listen(found, (message) => {
+            if (message?.type !== 'task progress' || typeof message.run !== 'string') {
               return;
             }
-            task = found;
-            found.on('change', changed);
-            unlisten = listen(found, (message) => {
-              if (message?.type !== 'task progress' || typeof message.run !== 'string') {
-                return;
-              }
-              hearing.heardFrom(message.run);
-              const was = said.get(message.run);
-              // anyone who can read the task can send on its channel, so lines that are not a list are not lines
-              const logs = Array.isArray(message.logs) ? message.logs : [];
-              said.set(message.run, {
-                progress: 'progress' in message ? message.progress : was ? was.progress : null,
-                logs: [...(was?.logs ?? []), ...logs].slice(-MAX_LOG_LINES),
-              });
-              report(false);
+            hearing.heardFrom(message.run);
+            const was = said.get(message.run);
+            // anyone who can read the task can send on its channel, so lines that are not a list are not lines
+            const logs = Array.isArray(message.logs) ? message.logs : [];
+            said.set(message.run, {
+              progress: 'progress' in message ? message.progress : was ? was.progress : null,
+              logs: [...(was?.logs ?? []), ...logs].slice(-MAX_LOG_LINES),
             });
             report(false);
-          },
-          () => {
-            // named before it has got here: not an error so much as "not yet"
-            if (!stopped && following === wanted) {
-              retry = setTimeout(load, 2_000);
-            }
-          },
-        );
-      };
-      if (wanted) {
-        load();
+          });
+          report(false);
+        });
       }
     }
     report(false);
   };
 
-  const loadQueue = () => {
-    repo.find(queueUrl).then(
-      (/** @type {any} */ found) => {
-        if (stopped) {
-          return;
-        }
-        queue = found;
-        found.on('change', follow);
-        follow();
-      },
-      () => {
-        if (!stopped) {
-          retry = setTimeout(loadQueue, 2_000);
-        }
-      },
-    );
-  };
-  loadQueue();
+  const unfindQueue = findWhileWanted(repo, queueUrl, () => !stopped, (found) => {
+    queue = found;
+    found.on('change', follow);
+    follow();
+  });
 
   return () => {
     stopped = true;
-    clearTimeout(retry);
+    unfindQueue();
     clearTimeout(lapse);
     queue?.off('change', follow);
     unfollow();
@@ -507,17 +481,23 @@ export async function run(repo, queueUrl, request, onProgress, signal, until) {
       },
       { keep: true, from: taskUrl },
     );
-    if (signal?.aborted) {
-      stopIt();
-    } else {
-      signal?.addEventListener('abort', stopIt, { once: true });
-    }
-    if (until?.aborted) {
-      leave();
-    } else {
-      until?.addEventListener('abort', leave, { once: true });
-    }
+    onAbort(signal, stopIt);
+    onAbort(until, leave);
   });
+}
+
+/**
+ * Calls `fn` when `signal` aborts, once: at once if it has already. No
+ * signal, no call.
+ * @param {AbortSignal | undefined} signal
+ * @param {() => void} fn
+ */
+export function onAbort(signal, fn) {
+  if (signal?.aborted) {
+    fn();
+  } else {
+    signal?.addEventListener('abort', fn, { once: true });
+  }
 }
 
 /**
@@ -574,51 +554,39 @@ export function served(repo, queueUrl, onChange, options = {}) {
     }
   };
 
-  const load = () => {
-    repo.find(queueUrl).then(
-      (/** @type {any} */ queue) => {
-        if (stopped) {
-          return;
-        }
-        unlisten = listen(
-          queue,
-          (message) => {
-            if (message?.type !== 'serving' || typeof message.pool !== 'string') {
-              return;
-            }
-            if (!(Number(message.slots) > 0)) {
-              pools.delete(message.pool);
-              report();
-              return;
-            }
-            pools.set(message.pool, {
-              pool: message.pool,
-              name: String(message.name ?? ''),
-              slots: Number(message.slots) || 0,
-              busy: Number(message.busy) || 0,
-              has: Array.isArray(message.has) ? message.has.filter((/** @type {unknown} */ label) => typeof label === 'string' && label !== '') : [],
-              ...(typeof message.contact === 'string' && message.contact.startsWith('automerge:') ? { contact: message.contact } : {}),
-              at: Date.now(),
-            });
-            report();
-          },
-          options,
-        );
-      },
-      () => {
-        if (!stopped) {
-          timer = setTimeout(load, 2_000);
-        }
-      },
-    );
-  };
   onChange([]);
   reported = '[]';
-  load();
+  const unfind = findWhileWanted(repo, queueUrl, () => !stopped, (queue) => {
+    unlisten = listen(
+      queue,
+      (message) => {
+        if (message?.type !== 'serving' || typeof message.pool !== 'string') {
+          return;
+        }
+        if (!(Number(message.slots) > 0)) {
+          pools.delete(message.pool);
+          report();
+          return;
+        }
+        pools.set(message.pool, {
+          pool: message.pool,
+          name: String(message.name ?? ''),
+          slots: Number(message.slots) || 0,
+          busy: Number(message.busy) || 0,
+          has: Array.isArray(message.has) ? message.has.filter((/** @type {unknown} */ label) => typeof label === 'string' && label !== '') : [],
+          ...(typeof message.contact === 'string' && message.contact.startsWith('automerge:') ? { contact: message.contact } : {}),
+          at: Date.now(),
+        });
+        report();
+      },
+      options,
+    );
+  });
 
   return () => {
     stopped = true;
     clearTimeout(timer);
+    unfind();
     unlisten?.();
   };
 }
@@ -673,10 +641,11 @@ export const PROVIDER_WAIT_MS = 5_000;
  * @typedef {{ own?: string, [key: string]: unknown }} TasksStorage
  */
 
-const DOCUMENT_URL = /^automerge:[1-9A-HJ-NP-Za-km-z]{16,64}$/;
+/** A document's automerge url, with nothing after it: what a queue is named by, wherever one is kept. */
+export const AUTOMERGE_URL = /^automerge:[1-9A-HJ-NP-Za-km-z]{16,64}$/;
 
 /** Whether a key of the storage document names a queue: only a document's automerge url does. */
-const isQueueKey = (/** @type {unknown} */ key) => typeof key === 'string' && DOCUMENT_URL.test(key);
+const isQueueKey = (/** @type {unknown} */ key) => typeof key === 'string' && AUTOMERGE_URL.test(key);
 
 /**
  * The url of the task system's storage document an account names, or null
@@ -694,18 +663,22 @@ export function storageUrlOf(account) {
 }
 
 /**
- * The queues a storage document says to serve, each under the value it is
- * written with (any truthy one serves it); none for a document that is not
- * there. Only the document's own keys that are queue
- * urls count.
+ * The queues a storage document says to serve, each under `true`: those
+ * written with any truthy value (an old `{ packages }` one included); none
+ * for a document that is not there. Only the document's own keys that are
+ * queue urls count.
  * @param {unknown} storage
- * @returns {{ [queueUrl: string]: unknown }}
+ * @returns {{ [queueUrl: string]: true }}
  */
 export function servedOf(storage) {
   if (!storage || typeof storage !== 'object') {
     return {};
   }
-  return Object.fromEntries(Object.entries(storage).filter(([key]) => isQueueKey(key)));
+  return Object.fromEntries(
+    Object.entries(storage)
+      .filter(([key, setting]) => isQueueKey(key) && setting)
+      .map(([key]) => [key, /** @type {const} */ (true)]),
+  );
 }
 
 /**
@@ -719,8 +692,10 @@ export function ownQueueOf(storage) {
 }
 
 /**
- * Serves a queue (`true`), or, given null, stops serving it: one write of the
- * queue's own root key. Call it inside a change to the storage document.
+ * Serves a queue (`true`) unless it is served already, or, given null, stops
+ * serving it: at most one write, of the queue's own root key. Call it inside
+ * a change to the storage document. A queue served already is left as it
+ * is: a join then writes nothing, so a leave made at the same moment stands.
  * Throws on a url that is no queue's, so that nothing but a queue is ever
  * written as one.
  * @param {TasksStorage} storage
@@ -735,9 +710,9 @@ export function setServed(storage, queueUrl, setting) {
     if (Object.hasOwn(storage, queueUrl)) {
       delete storage[queueUrl];
     }
-    return;
+  } else if (!servedOf(storage)[queueUrl]) {
+    storage[queueUrl] = true;
   }
-  storage[queueUrl] = true;
 }
 
 /**
@@ -841,31 +816,6 @@ export async function tasksStorage(repo, element) {
  * a document that has to come over the network.
  */
 export const HERE_MS = 1_000;
-
-/**
- * The handle on a document if `repo` has it, or produces it within HERE_MS;
- * otherwise null. The find goes on after that, and a later asking may have it.
- * @param {any} repo
- * @param {string} url
- * @returns {Promise<any | null>}
- */
-function findHere(repo, url) {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(null), HERE_MS);
-    Promise.resolve()
-      .then(() => repo.find(url))
-      .then(
-        (/** @type {any} */ handle) => {
-          clearTimeout(timer);
-          resolve(handle?.doc?.() ? handle : null);
-        },
-        () => {
-          clearTimeout(timer);
-          resolve(null);
-        },
-      );
-  });
-}
 
 /**
  * How long a new queue is given to be saved in this Repo's storage before it
@@ -1008,6 +958,38 @@ export async function findWhenThere(
   throw last;
 }
 
+/**
+ * Finds a document for whoever follows it, for as long as `wanted()` says it
+ * is still wanted: hands its handle to `found`, and while the Repo says it is
+ * not here (named before it has got here: not an error so much as "not
+ * yet", or not reachable now) asks again every two seconds. Returns how to
+ * stop asking.
+ * @param {any} repo
+ * @param {string} url
+ * @param {() => boolean} wanted
+ * @param {(handle: any) => void} found
+ * @returns {() => void}
+ */
+function findWhileWanted(repo, url, wanted, found) {
+  /** @type {ReturnType<typeof setTimeout> | undefined} */ let retry;
+  const load = () => {
+    repo.find(url).then(
+      (/** @type {any} */ handle) => {
+        if (wanted()) {
+          found(handle);
+        }
+      },
+      () => {
+        if (wanted()) {
+          retry = setTimeout(load, 2_000);
+        }
+      },
+    );
+  };
+  load();
+  return () => clearTimeout(retry);
+}
+
 // Having work done, from a page
 //
 // A tool in a page that wants work done asks the person's own queue for it,
@@ -1084,20 +1066,20 @@ function poolIdsKeptHere() {
 }
 
 /**
- * The person's own queue, if this Repo holds its document now (as `findHere`
- * has it): none with no account open, no storage, no own, or a document not
+ * The url of the person's own queue, if this Repo has its document, and the
+ * storage document that names it, or produces each within HERE_MS (one try
+ * of `findWhenThere`, which goes on finding after that, so a later asking may
+ * have it); null with no account open, no storage, no own, or a document not
  * had. Only reads.
  * @param {any} repo
- * @returns {Promise<string[]>}
+ * @returns {Promise<string | null>}
  */
-async function queuesHere(repo) {
+async function ownQueueHere(repo) {
+  const here = (/** @type {string} */ url) => findWhenThere(repo, url, { tries: 1, each: HERE_MS }).catch(() => null);
   const storageUrl = storageUrlOf(/** @type {any} */ (globalThis).accountDocHandle?.doc?.());
-  const storage = storageUrl ? await findHere(repo, storageUrl) : null;
-  if (!storage) {
-    return [];
-  }
-  const own = ownQueueOf(storage.doc());
-  return own && (await findHere(repo, own)) ? [own] : [];
+  const storage = storageUrl ? await here(storageUrl) : null;
+  const own = storage ? ownQueueOf(storage.doc()) : null;
+  return own && (await here(own)) ? own : null;
 }
 
 /** The id of the tasks package's background component, which puts a page in its browser's pool. */
@@ -1124,7 +1106,7 @@ export function joinPool() {
   const view = page.createElement('patchwork-view');
   view.setAttribute('component', POOL_COMPONENT_ID);
   view.style.display = 'contents';
-  const parent = page.querySelector('patchwork-view[component="patchwork-tool-storage-provider"]') ?? page.querySelector('repo-provider') ?? page.body;
+  const parent = firstProvider() ?? page.querySelector('repo-provider') ?? page.body;
   parent.append(view);
   return true;
 }
@@ -1175,11 +1157,7 @@ export function poolHere() {
  */
 export async function joinQueue(repo, queueUrl, element) {
   const storage = await tasksStorage(repo, element);
-  storage.change((/** @type {TasksStorage} */ doc) => {
-    if (!servedOf(doc)[queueUrl]) {
-      setServed(doc, queueUrl, true);
-    }
-  });
+  storage.change((/** @type {TasksStorage} */ doc) => setServed(doc, queueUrl, true));
 }
 
 /**
@@ -1345,8 +1323,8 @@ function unlessStopped(promise, signal) {
 
 /**
  * Calls `onChange` with the work under `key` as this page can know it, now
- * and whenever that changes: the task under the key on the person's queues,
- * as `watch` gives it. It follows own: the account's pointer to the task
+ * and whenever that changes: the task under the key on the person's own
+ * queue, as `watch` gives it. It follows own: the account's pointer to the task
  * system's storage, that document and its `own` are followed as they change.
  * Watching makes nothing.
  *
@@ -1379,21 +1357,16 @@ export function watchWork(repo, key, onChange, { queue } = {}) {
   const account = /** @type {any} */ (globalThis).accountDocHandle;
   /** @type {string | null} */ let storageUrl = null;
   /** @type {any} */ let storage;
-  /** @type {string | null} */ let own = null;
-  /** @type {string[]} */ let order = [];
   /**
-   * The queues followed, by url: how to stop following each, and the last
-   * view its watch gave (null before the first).
-   * @type {Map<string, { unwatch: () => void, view: TaskView | null }>}
+   * The queue followed, own, while there is one: its url, how to stop
+   * following it, and the last view its watch gave (null before the first).
+   * @type {{ url: string, unwatch: () => void, view: TaskView | null } | null}
    */
-  const followed = new Map();
-  /** @type {ReturnType<typeof setTimeout> | undefined} */ let retry;
+  let followed = null;
+  /** How to stop looking for the storage document. */ let unfind = () => {};
   /** @type {ReturnType<typeof setTimeout> | undefined} */ let lapse;
-  // Where the last report came from: null before any report, NONE when it
-  // was a `missing` made here, else the followed entry whose view it was.
-  const NONE = {};
-  /** @type {object | null} */ let said = null;
-  let lastMissing = false;
+  /** The view last reported: null before any report. @type {TaskView | null} */
+  let shown = null;
 
   // Every `missing` view is the same, whoever made it, so one is reported
   // until something else is.
@@ -1401,10 +1374,10 @@ export function watchWork(repo, key, onChange, { queue } = {}) {
   const report = (view) => {
     clearTimeout(lapse);
     lapse = undefined;
-    if (view.state === 'missing' && lastMissing) {
+    if (view.state === 'missing' && shown?.state === 'missing') {
       return;
     }
-    lastMissing = view.state === 'missing';
+    shown = view;
     onChange(view);
   };
 
@@ -1412,38 +1385,23 @@ export function watchWork(repo, key, onChange, { queue } = {}) {
     if (stopped) {
       return;
     }
-    said = NONE;
     report({ key, state: 'missing', taskUrl: null, importUrl: null, input: undefined, progress: null, logs: [], result: undefined, error: null, runs: [] });
   };
 
-  /** @type {TaskView | null} */ let lastView = null;
-
-  /** Reports what the queues followed say now, as the comment above says. */
+  /** Reports what the queue followed says now, as the comment above says. */
   const decide = () => {
     if (stopped) {
       return;
     }
-    for (const url of order) {
-      const entry = followed.get(url);
-      if (entry?.view && entry.view.state !== 'missing') {
-        if (said !== entry || lastView !== entry.view) {
-          said = entry;
-          lastView = entry.view;
-          report(entry.view);
-        }
-        return;
+    const view = followed?.view;
+    if (view && view.state !== 'missing') {
+      if (view !== shown) {
+        report(view);
       }
-    }
-    lastView = null;
-    if (!storageUrl || (storage && !own)) {
-      missing();
-    } else if (said !== null && said !== NONE && ![...followed.values()].includes(/** @type {any} */ (said))) {
-      // What was reported came from a queue no longer followed: withdrawn now.
-      missing();
-    } else if (own && followed.get(own)?.view) {
-      // Own names nothing under the key.
-      missing();
-    } else if (said !== null) {
+    } else if (shown || view || !storageUrl || (storage && !followed)) {
+      // At once where there is no storage or no own, where own names
+      // nothing under the key, and once anything has been reported: what it
+      // said came from a queue no longer followed, and is withdrawn now.
       missing();
     } else {
       // Before anything has been reported, own is waited for up to the lapse.
@@ -1459,54 +1417,36 @@ export function watchWork(repo, key, onChange, { queue } = {}) {
     if (nextStorage !== storageUrl) {
       storage?.off('change', look);
       storage = undefined;
-      clearTimeout(retry);
+      unfind();
       storageUrl = nextStorage;
-      if (storageUrl) {
-        loadStorage(storageUrl);
-      }
-    }
-    own = storage ? ownQueueOf(storage.doc()) : null;
-    order = own ? [own] : [];
-    for (const [url, entry] of followed) {
-      if (!order.includes(url)) {
-        entry.unwatch();
-        followed.delete(url);
-      }
-    }
-    for (const url of order) {
-      if (!followed.has(url)) {
-        /** @type {{ unwatch: () => void, view: TaskView | null }} */
-        const entry = { unwatch: () => {}, view: null };
-        followed.set(url, entry);
-        entry.unwatch = watch(repo, url, key, (view) => {
-          if (!stopped && followed.get(url) === entry) {
-            entry.view = view;
-            decide();
+      const url = storageUrl;
+      if (url) {
+        unfind = findWhileWanted(repo, url, () => !stopped && storageUrl === url, (found) => {
+          if (!storage) {
+            storage = found;
+            found.on('change', look);
+            look();
           }
         });
       }
     }
+    const own = storage ? ownQueueOf(storage.doc()) : null;
+    if (followed && followed.url !== own) {
+      followed.unwatch();
+      followed = null;
+    }
+    if (own && !followed) {
+      /** @type {{ url: string, unwatch: () => void, view: TaskView | null }} */
+      const entry = { url: own, unwatch: () => {}, view: null };
+      followed = entry;
+      entry.unwatch = watch(repo, own, key, (view) => {
+        if (!stopped && followed === entry) {
+          entry.view = view;
+          decide();
+        }
+      });
+    }
     decide();
-  };
-
-  /** @param {string} url */
-  const loadStorage = (url) => {
-    repo.find(url).then(
-      (/** @type {any} */ found) => {
-        if (stopped || storageUrl !== url || storage) {
-          return;
-        }
-        storage = found;
-        found.on('change', look);
-        look();
-      },
-      () => {
-        // not here yet, or not reachable now: asked again, as `watch` asks for a queue
-        if (!stopped && storageUrl === url) {
-          retry = setTimeout(() => loadStorage(url), 2_000);
-        }
-      },
-    );
   };
 
   account?.on?.('change', look);
@@ -1514,22 +1454,20 @@ export function watchWork(repo, key, onChange, { queue } = {}) {
 
   return () => {
     stopped = true;
-    clearTimeout(retry);
+    unfind();
     clearTimeout(lapse);
     account?.off?.('change', look);
     storage?.off('change', look);
-    for (const entry of followed.values()) {
-      entry.unwatch();
-    }
-    followed.clear();
+    followed?.unwatch();
+    followed = null;
   };
 }
 
 /**
- * Stops the work under `key` on the person's queues, as `cancel` does: on
- * own, if this Repo holds its document (see `queuesHere`).
- * True if any task was stopped; false when there is none to stop: no queue
- * of theirs here, nothing under the key, or tasks that had ended already.
+ * Stops the work under `key` on the person's own queue, as `cancel` does, if
+ * this Repo holds its document (see `ownQueueHere`).
+ * True if a task was stopped; false when there is none to stop: no queue
+ * of theirs here, nothing under the key, or a task that had ended already.
  * With `queue`, the work under the key on that queue is stopped, as `cancel`
  * stops it.
  * @param {any} repo  the Repo the page's account is in
@@ -1541,7 +1479,6 @@ export async function stopWork(repo, key, { queue } = {}) {
   if (queue) {
     return cancel(repo, queue, key).catch(() => false);
   }
-  const queues = await queuesHere(repo);
-  const stopped = await Promise.all(queues.map((url) => cancel(repo, url, key).catch(() => false)));
-  return stopped.some(Boolean);
+  const own = await ownQueueHere(repo);
+  return own ? cancel(repo, own, key).catch(() => false) : false;
 }

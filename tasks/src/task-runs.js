@@ -55,7 +55,7 @@
  * `stopWait` of the abort, whatever its runner is still waiting on.
  */
 
-import { ask, cancel, findWhenThere, served } from './task-client.js';
+import { ask, cancel, findWhenThere, onAbort, served } from './task-client.js';
 import { BEAT_MS, GRACE_MS, allHeard, isOpen, isTask, recordsOf, taskError, taskState, waitingWork } from './task-rules.js';
 
 /** @typedef {import('./task-rules.js').Task} Task */
@@ -111,18 +111,7 @@ export const NOT_LISTED =
  * @param {number} now
  */
 export function markFailed(run, error, now) {
-  if (isRunEnded(run.status)) {
-    return;
-  }
-  run.status = 'failed';
-  run.error = error;
-  run.finishedAt = now;
-  for (const stage of run.stages ?? []) {
-    if (stage.status === 'running') {
-      stage.status = 'failed';
-      stage.endedAt = now;
-    }
-  }
+  markEnded(run, 'failed', error, null, now);
 }
 
 /**
@@ -135,18 +124,37 @@ export function markFailed(run, error, now) {
  * @param {number} now
  */
 export function markStopped(run, reason, now) {
-  if (reason === 'yielded' || isRunEnded(run.status)) {
+  if (reason === 'cancelled') {
+    markEnded(run, 'cancelled', null, 'cancelled', now);
+  } else if (reason !== 'yielded') {
+    markEnded(run, 'failed', MACHINE_STOPPED, 'stopped', now);
+  }
+}
+
+/**
+ * Ends the run that is going on with `status` and `error`, and marks its
+ * running stage, if it has stages, failed, with `note` if there is one. A
+ * run document that says how it ended keeps that.
+ * @param {RunDoc} run
+ * @param {string} status
+ * @param {string | null} error
+ * @param {string | null} note
+ * @param {number} now
+ */
+function markEnded(run, status, error, note, now) {
+  if (isRunEnded(run.status)) {
     return;
   }
-  const cancelled = reason === 'cancelled';
-  run.status = cancelled ? 'cancelled' : 'failed';
-  run.error = cancelled ? null : MACHINE_STOPPED;
+  run.status = status;
+  run.error = error;
   run.finishedAt = now;
   for (const stage of run.stages ?? []) {
     if (stage.status === 'running') {
       stage.status = 'failed';
       stage.endedAt = now;
-      stage.note = cancelled ? 'cancelled' : 'stopped';
+      if (note) {
+        stage.note = note;
+      }
     }
   }
 }
@@ -253,8 +261,6 @@ export async function lookAtTask(repo, run) {
  */
 export function hearServing(repo, queueUrl, ms = BEAT_MS + 500) {
   return new Promise((resolve) => {
-    /** @type {(() => void) | null} */
-    let stop = null;
     let done = false;
     /** @param {Serving[]} pools */
     const finish = (pools) => {
@@ -263,19 +269,16 @@ export function hearServing(repo, queueUrl, ms = BEAT_MS + 500) {
       }
       done = true;
       clearTimeout(timer);
-      stop?.();
+      stop();
       resolve(pools);
     };
     const timer = setTimeout(() => finish([]), ms);
-    stop = served(repo, queueUrl, (pools) => {
+    // `served` says only `[]` before it returns, so `stop` is known by the time anything is heard
+    const stop = served(repo, queueUrl, (pools) => {
       if (pools.length) {
         finish(pools);
       }
     });
-    // heard before `stop` was known: it is let go of now
-    if (done) {
-      stop();
-    }
   });
 }
 
@@ -534,11 +537,7 @@ export function makeRunTask({
         giveUp = setTimeout(() => resolve('stopped'), stopWait);
       };
     });
-    if (ctx.signal.aborted) {
-      onStop();
-    } else {
-      ctx.signal.addEventListener('abort', onStop, { once: true });
-    }
+    onAbort(ctx.signal, onStop);
     let status;
     try {
       status = await Promise.race([runJob({ repo: ctx.repo, handle, facts, signal: ctx.signal, say }), givenUp]);

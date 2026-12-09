@@ -10,8 +10,9 @@
 // is kept under on an account (`account.toolStorage[...]`), and the
 // background component that puts a page in its browser's pool. All three are
 // defined in the asker's client, which makes a person's own queue and joins
-// the pool from any page that asks for work, and are the same names here.
-export { POOL_COMPONENT_ID, QUEUE_DATATYPE_ID, TASKS_STORAGE_ID } from './task-client.js';
+// the pool from any page that asks for work, and are the same names here. So
+// is the shape of a document's url, which names every queue.
+export { AUTOMERGE_URL, POOL_COMPONENT_ID, QUEUE_DATATYPE_ID, TASKS_STORAGE_ID } from './task-client.js';
 import * as client from './client.js';
 
 /**
