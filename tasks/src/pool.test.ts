@@ -49,9 +49,17 @@ import {
 import {
   HOLD_MS,
   LISTEN_MS,
-  preferred,
   ranked,
 } from './task-advice.js';
+
+/**
+ * Which pool takes a task first when every pool is heard and none has ranked
+ * it yet: the first in `ranked` order that has a free slot, or null.
+ */
+function preferred(taskUrl: string, near: string | null | undefined, pools: { pool: string; slots: number; busy: number }[]) {
+  const free = new Set(pools.filter((it) => Number(it.slots) > 0 && Number(it.busy) < Number(it.slots)).map((it) => it.pool));
+  return ranked(taskUrl, near, pools).find((pool) => free.has(pool)) ?? null;
+}
 
 await initSubduction();
 

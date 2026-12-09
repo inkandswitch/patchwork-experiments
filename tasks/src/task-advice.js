@@ -85,9 +85,6 @@ export function preferenceHash(taskUrl, pool) {
  * @typedef {{ pool: string, has?: string[], slots: number, busy: number }} Candidate
  */
 
-/** Whether a pool, as it last said of itself, has a slot free. @param {Candidate} it */
-const hasFree = (it) => Number(it.busy) < Number(it.slots);
-
 /**
  * The order in which `pools` take turns at the task: every pool that is
  * taking (it says it has slots; one that says none is left out), `near`
@@ -137,17 +134,4 @@ export function inTurn(order, waited, free) {
     }
   }
   return null;
-}
-
-/**
- * Which of `pools` should take the task now: the first in `ranked` order
- * that has a free slot, or null where none has.
- * @param {string} taskUrl
- * @param {string | null | undefined} near
- * @param {Candidate[]} pools
- * @returns {string | null}
- */
-export function preferred(taskUrl, near, pools) {
-  const free = new Set(pools.filter((it) => typeof it?.pool === 'string' && Number(it.slots) > 0 && hasFree(it)).map((it) => it.pool));
-  return ranked(taskUrl, near, pools).find((pool) => free.has(pool)) ?? null;
 }

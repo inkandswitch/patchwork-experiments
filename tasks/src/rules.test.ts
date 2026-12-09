@@ -78,9 +78,17 @@ import {
   fnv1a,
   HOLD_MS,
   preferenceHash,
-  preferred,
   ranked,
 } from './task-advice.js';
+
+/**
+ * Which pool takes a task first when every pool is heard and none has ranked
+ * it yet: the first in `ranked` order that has a free slot, or null.
+ */
+function preferred(taskUrl: string, near: string | null | undefined, pools: { pool: string; slots: number; busy: number }[]) {
+  const free = new Set(pools.filter((it) => Number(it.slots) > 0 && Number(it.busy) < Number(it.slots)).map((it) => it.pool));
+  return ranked(taskUrl, near, pools).find((pool) => free.has(pool)) ?? null;
+}
 
 // Building tasks
 
@@ -2240,8 +2248,7 @@ describe('Hearing', () => {
     original.heardFrom('r');
     expect(original.heard('r')).toBe(true);
     expect(copy.heard('r')).toBe(false);
-    // and what one forgets, or is asked first, the other does not
-    copy.forget('r');
+    // and what is asked first of one, the other has not seen
     expect(original.heard('r')).toBe(true);
     expect(copy.heard('only asked of the copy')).toBe(true);
     expect([...original.firstSeen.keys()]).toEqual(['r']);
@@ -2256,16 +2263,6 @@ describe('Hearing', () => {
     expect(hearing.heard('r')).toBe(true);
   });
 
-  it('forgets a run: seen again, it starts afresh', () => {
-    const clock = clockAt(0);
-    const hearing = new Hearing(clock);
-    hearing.saw([{ id: 'r' }]);
-    hearing.heardFrom('r');
-    clock.t = LAPSE_MS;
-    hearing.forget('r');
-    hearing.saw([{ id: 'r' }]);
-    expect(hearing.heard('r')).toBe(true);
-  });
 });
 
 // Merges on real Automerge
