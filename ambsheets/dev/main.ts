@@ -6,7 +6,8 @@ import { Repo } from '@automerge/automerge-repo';
 import { AmbsheetDatatype, type AmbsheetDoc } from '../src/datatype';
 import { examples } from '../src/examples';
 import { posOf } from '../src/lang/values';
-import AmbsheetTool from '../src/tool';
+import { mount } from '../src/mount';
+import { createSharing } from '../src/ui/sharing';
 
 const repo = new Repo({ network: [] });
 const handle = repo.create<AmbsheetDoc>();
@@ -23,5 +24,11 @@ if (example) {
   });
 }
 
-const cleanup = AmbsheetTool(handle as any, document.getElementById('root')!);
+// (as the tool does, with the example's cell selected to begin with)
+const cleanup = mount(
+  handle as any,
+  document.getElementById('root')!,
+  { sharing: (handle, doc) => createSharing(handle, repo, doc) },
+  example?.opensAt,
+);
 Object.assign(window, { repo, handle, cleanup });

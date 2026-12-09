@@ -9,6 +9,8 @@ import { findMatching } from '../src/model/focus';
 import { evaluate } from '../src/model/run';
 import { sheet } from './sheet';
 
+const sheet_ = (cells: Record<string, string>) => sheet(cells, 4, 4);
+
 const compiled = (name: string) => compileSheet(sheet(examples.find((e) => e.name === name)!.cells, 60, 12));
 const sampled = (name: string, samples: number) =>
   evaluate(compiled(name), { mode: 'montecarlo', samples, seed: 0.5 });
@@ -67,10 +69,23 @@ describe('the examples', () => {
     expect(found.has('10♠ J♠ Q♠ K♠ A♠')).toBe(true);
   }, 60_000);
 
+  test.each(examples.map((example) => example.name))('%s opens on a cell that varies, and is labelled', (name) => {
+    const example = examples.find((e) => e.name === name)!;
+    const cell = compiled(name).cells.get(example.opensAt);
+    expect(cell?.kind).not.toBe('const');
+    expect(cell?.name ?? cell?.caption).toBeTruthy();
+  });
+
+  test('a label is borrowed across a row of cells, but not past a named one', () => {
+    const sheet = compileSheet(sheet_({ A1: 'Car', B1: 'car = {1, 2}', C1: '=car * 2', A2: 'Dice', B2: '{1 to 6}', C2: '{1 to 6}' }));
+    expect(sheet.cells.get('C1')?.caption).toBeUndefined();
+    expect(sheet.cells.get('C2')?.caption).toBe('Dice');
+  });
+
   test('the ones that ask about something rare open with the question asked', () => {
     const asked = examples.filter((e) => e.filters).map((e) => [e.name, ...Object.keys(e.filters!)]);
     expect(asked).toEqual([
-      ['Ten dice', 'C1'],
+      ['Ten dice', 'B6'],
       ['Poker hands', 'B19'],
       ['Will the money last?', 'B6'],
       ['Kitchen renovation', 'D24'],
@@ -85,7 +100,7 @@ describe('the examples', () => {
   });
 
   test.each([
-    ['Ten dice', 'C1'],
+    ['Ten dice', 'B6'],
     ['Poker hands', 'B17'],
     ['Poker hands', 'B19'],
     ['Will the money last?', 'B6'],

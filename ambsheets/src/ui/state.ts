@@ -4,7 +4,7 @@ import { createContext, createEffect, createMemo, createSignal, onCleanup, untra
 import type { AmbsheetDoc, AmbsheetHandle } from '../datatype';
 import type { Host } from '../host';
 import { moveRefs, shiftAddr, type StructuralEdit } from '../lang/rewrite';
-import { MAX_COLS, addrOf, valueKey, type Pos, type RawValue } from '../lang/values';
+import { MAX_COLS, addrOf, posOf, valueKey, type Pos, type RawValue } from '../lang/values';
 import { cellText, compileSheet, type AmbInfo, type CellInfo } from '../model/compile';
 import {
   countMatching,
@@ -80,7 +80,8 @@ const FOCUS_TARGET = 20_000;
 
 export type SheetState = ReturnType<typeof createSheetState>;
 
-export function createSheetState(handle: AmbsheetHandle, host: Host) {
+/** `opensAt`: the cell to select at first (an example's answer: see examples.ts). A1 otherwise. */
+export function createSheetState(handle: AmbsheetHandle, host: Host, opensAt?: string) {
   // --- the document ---
 
   const [doc, setDoc] = createSignal<AmbsheetDoc | undefined>(handle.doc(), { equals: false });
@@ -406,16 +407,58 @@ export function createSheetState(handle: AmbsheetHandle, host: Host) {
     const [k, n] = [scenarioIndex(), steps().length];
     if (k !== null && n > 0) setScenarioIndex((k + by + n) % n);
   };
+  /**
+   * How a value that none of the matching scenarios has is shown (data-out): ruled out
+   * (''), when every scenario was checked; only not seen yet ('unseen'), when they are a
+   * sample, and it may yet turn up (a card in a straight flush, mid-search). Undefined for
+   * a value some matching scenario has.
+   */
+  const outness = (passing: number): '' | 'unseen' | undefined =>
+    passing > 0 ? undefined : run().mode === 'montecarlo' ? 'unseen' : '';
   /** The filters that apply to cells that (still) vary. */
   const activeFilters = createMemo(() => [...filters().keys()].filter((addr) => addr in run().columns));
 
+  /** The order text values are listed in, by cell (see commonestFirst). */
+  const textOrders = new Map<string, string[]>();
   const summaries = createMemo(() => {
     const r = run();
     const v = view();
+    const f = focus();
+    // (the order is settled once the counts are: the sample is in, and so are the scenarios
+    // sought out, if they are being; and not while a value is pointed at, under the pointer)
+    const settled = r.done && (!f || f.phase !== 'sampling' || f.done) && !hover();
+    const filtered = filters().size > 0 && isFiltering(v);
     const result = new Map<string, Summary>();
-    for (const { id, spec, margin } of r.compiled.subjects) result.set(id, summarize({ addr: id, spec, margin }, v));
+    for (const { id, spec, margin } of r.compiled.subjects) {
+      const summary = summarize({ addr: id, spec, margin }, v);
+      result.set(id, spec?.kind === 'discrete' ? summary : commonestFirst(id, summary, settled, filtered));
+    }
     return result;
   });
+
+  /**
+   * Text values are listed most common first (High card, One pair, ...): what is likely is
+   * what is looked for first, and the bars behind them then read as a ranking. While
+   * filtering, what is most common among the matching scenarios comes first: what the
+   * filters leave is never behind a "Show more". (Numbers stay in order, and an amb's values
+   * in the order they were written.) While samples are still arriving the counts shift, so
+   * the order is kept as it was until they are settled: rows mustn't swap places under the
+   * pointer.
+   */
+  function commonestFirst(id: string, summary: Summary, settled: boolean, filtered: boolean): Summary {
+    const values = summary.values;
+    if (!values || values.length < 2 || !values.every((v) => typeof v.value === 'string')) return summary;
+    let order = textOrders.get(id);
+    const same = order !== undefined && order.length === values.length && values.every((v) => order!.includes(v.key));
+    if (settled || !same) {
+      order = [...values]
+        .sort((a, b) => (filtered ? b.passing - a.passing : 0) || b.count - a.count)
+        .map((v) => v.key);
+      textOrders.set(id, order);
+    }
+    const at = new Map(order!.map((key, i) => [key, i]));
+    return { ...summary, values: [...values].sort((a, b) => at.get(a.key)! - at.get(b.key)!) };
+  }
 
   function setFilter(addr: string, filter: Filter | null) {
     const next = new Map(filters());
@@ -456,7 +499,8 @@ export function createSheetState(handle: AmbsheetHandle, host: Host) {
 
   // --- selection and editing ---
 
-  const [selection, setSelection] = createSignal<Selection>({ row: 0, col: 0, row2: 0, col2: 0 });
+  const start = opensAt ? posOf(opensAt) : { row: 0, col: 0 };
+  const [selection, setSelection] = createSignal<Selection>({ ...start, row2: start.row, col2: start.col });
   const [edit, setEdit] = createSignal<Edit | null>(null);
   const activeAddr = createMemo(() => addrOf(selection()));
   const activeInfo = createMemo((): CellInfo | undefined => run().compiled.cells.get(activeAddr()));
@@ -656,6 +700,7 @@ export function createSheetState(handle: AmbsheetHandle, host: Host) {
     scenarioValue,
     setScenario,
     stepScenario,
+    outness,
     focus,
     exact,
     focusEnabled,

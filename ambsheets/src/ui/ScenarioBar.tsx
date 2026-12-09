@@ -5,12 +5,27 @@
 // match the filters, each once.)
 
 import { Show } from 'solid-js';
-import { printNumber } from '../lang/values';
+import { printNumber, printShort } from '../lang/values';
 import { useSheet } from './state';
 
 export function ScenarioBar() {
   const s = useSheet();
   const one = () => s.scenarioIndex() !== null;
+  /**
+   * How many match in all, when that is known and more than were found to step through
+   * (the 40 straight flushes, of which a search found 35): said here too, in the same
+   * words as the status bar, so that the two numbers are seen to be different things.
+   */
+  const missed = () => {
+    const count = s.exact();
+    return count?.done && count.matching > s.scenarioCount() ? count.matching : null;
+  };
+  const countTitle = () =>
+    missed() !== null
+      ? `Exactly ${printNumber(missed()!)} scenarios match the filters (every one was checked). ${printNumber(s.scenarioCount())} of them were found, and these are the ones stepped through.`
+      : s.filtering()
+        ? 'The scenarios that match the filters, each once.'
+        : 'Every scenario, each once.';
   return (
     <div class="scenario-bar">
       <span class="label">Scenarios</span>
@@ -48,9 +63,9 @@ export function ScenarioBar() {
             ›
           </button>
         </span>
-        <span class="count" title="Each cell shows its value in this scenario.">
+        <span class="count" title={countTitle()}>
           of {printNumber(s.scenarioCount())}
-          {s.filtering() ? ' that match the filters' : ''}
+          {missed() !== null ? ` found (${printShort(missed()!)} match)` : s.filtering() ? ' that match' : ''}
         </span>
       </Show>
     </div>

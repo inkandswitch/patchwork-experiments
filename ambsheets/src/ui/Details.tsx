@@ -3,26 +3,25 @@
 // on) those values.
 
 import { For, Index, Show, createMemo, createSignal } from 'solid-js';
-import { isError, posOf, printNumber, printPercent, printValue } from '../lang/values';
+import { isError, posOf, printApprox, printNumber, printPercent, printValue, type ASError } from '../lang/values';
 import { ambLabel, ambSize, displayName, options, type AmbInfo, type CellInfo } from '../model/compile';
 import {
   aggregate,
-  density,
   histogram,
+  isFocused,
   isRangeValued,
   lineChart,
   pivot,
   tableDimensions,
   type Aggregation,
-  type Bin,
-  type Filter,
   type Histogram,
   type NumberSummary,
   type Summary,
 } from '../model/analysis';
 import { ExampleList, ExamplesPanel, fill } from './Examples';
+import { ValueList } from './FiltersPanel';
 import { isOpen, setOpen } from './layout';
-import { RangeSlider } from './RangeSlider';
+import { RangeChart } from './RangeChart';
 import { Reference } from './Reference';
 import { useSheet } from './state';
 
@@ -47,7 +46,10 @@ export function Details() {
         <button class="fold" title="Put this panel away, to leave the grid the room" onClick={() => setOpen('details', false)}>
           <span class="chevron">›</span>
         </button>
-        <span class="name">{title()}</span>
+        {/* (a cell's own name is the author's words: kept as written, not set in capitals) */}
+        <span class="name" data-cell={s.panel() === 'cell' ? '' : undefined}>
+          {title()}
+        </span>
         <Show when={s.panel() !== 'cell'}>
           <button class="link" onClick={() => s.setPanel('cell')}>
             Back to the cell
@@ -70,13 +72,13 @@ export function Details() {
         </Show>
         <Show when={!info() && !isEmptySheet()}>
           <p class="hint">
-            An empty cell. Type a value, an amb like <code>{'{1, 2}'}</code>, or a formula starting with <code>=</code>.
+            An empty cell. Type a value, several at once like <code>{'{1, 2}'}</code>, or a formula starting with <code>=</code>.
           </p>
         </Show>
         <Show when={info()}>
           {(info) => (
             <>
-              <div class="cell-kind">{describe(info())}</div>
+              <div class="cell-kind">{describe(info(), summary())}</div>
               <Show when={info().kind !== 'const' && s.scenarioRow() !== null}>
                 <div class="in-scenario">
                   In the scenario on show: <b>{printValue(s.scenarioValue(info().addr)) || '(empty)'}</b>
@@ -84,7 +86,8 @@ export function Details() {
               </Show>
               <Show when={info().kind === 'const' && isError(info().value)}>
                 <div class="error">
-                  {printValue(info().value)}: {(info().value as any).msg}
+                  <b>{printValue(info().value)}</b> {(info().value as ASError).msg}
+                  <Show when={adviceFor(info().value as ASError)}>{(advice) => <p class="advice">{advice()}</p>}</Show>
                 </div>
               </Show>
               <Show when={info().kind !== 'const' && summary()}>
@@ -116,20 +119,51 @@ function Errors(props: { summary: Summary }) {
     <For each={errors()}>
       {(error) => (
         <div class="error">
-          {share(error.count)}: <b>{printValue(error.value)}</b> {(error.value as any).msg}
+          {share(error.count)}: <b>{printValue(error.value)}</b> {(error.value as ASError).msg}
+          <Show when={adviceFor(error.value as ASError)}>{(advice) => <p class="advice">{advice()}</p>}</Show>
         </div>
       )}
     </For>
   );
 }
 
-function describe(info: CellInfo): string {
+/**
+ * What can be done about an error, in words: the grid can only say "#REF!", and the error's
+ * own message says what went wrong, not what to do about it.
+ */
+export function adviceFor(error: ASError): string | null {
+  const name = /^undeclared cell name (.+)$/.exec(error.msg)?.[1];
+  if (name) return `No cell is called ${name}. To name one, start it with “${name} =”. Or check the spelling.`;
+  switch (error.shortMsg) {
+    case '#DIV/0!':
+      return 'Something is divided by 0 in these scenarios. To give them a value of their own, use IF: =IF(b = 0, 0, a / b). Or filter them out.';
+    case '#REF!':
+      return error.msg.includes('deleted')
+        ? 'Point the formula at a cell that is still there.'
+        : 'The formula refers to a cell outside the sheet.';
+    case '#NAME?':
+      return 'Reference (at the top) lists the functions there are.';
+    case '#VALUE!':
+      return 'A value is of the wrong kind here: text where a number is wanted, say.';
+    case '#CYCLE!':
+      return 'The formula uses its own value, through the cells it refers to. One of them has to get its value some other way.';
+    case '#SYNTAX!':
+      return 'Formulas start with “=” (or “name =”), and text inside one goes in quotes.';
+    case '#NUM!':
+      return 'The result is too large, or not a number at all (the square root of a negative number, say).';
+    case '#N/A':
+      return error.msg === 'key not found' ? 'VLOOKUP looks for the key in the first column of its range, and it isn’t there.' : null;
+  }
+  return null;
+}
+
+function describe(info: CellInfo, summary?: Summary): string {
   const spec = info.spec;
   if (spec) {
     switch (spec.kind) {
       case 'discrete':
       case 'pick':
-        return `Amb with ${printNumber(ambSize(spec))} choice${ambSize(spec) === 1 ? '' : 's'}`;
+        return `Any one of ${printNumber(ambSize(spec))} value${ambSize(spec) === 1 ? '' : 's'}`;
       case 'normal':
         return `Normal distribution (mean ${printNumber(spec.mean)}, standard deviation ${printNumber(spec.stdev)})`;
       case 'uniform':
@@ -142,8 +176,9 @@ function describe(info: CellInfo): string {
         return `${printNumber(spec.k)} of ${printNumber(spec.values.length)} values, in no particular order (${printNumber(ambSize(spec))} possible ways)`;
     }
   }
-  if (info.kind === 'formula') return 'Formula with several possible values';
-  return isError(info.value) ? 'Error' : 'A single value';
+  if (info.kind === 'formula')
+    return summary?.values?.length === 1 ? 'Formula with the same value in every scenario' : 'Formula with several possible values';
+  return isError(info.value) ? 'Error' : 'A single value, the same in every scenario';
 }
 
 function Welcome() {
@@ -188,16 +223,15 @@ function Viewers(props: { info: CellInfo; summary: Summary }) {
   const [allDeps, setAllDeps] = createSignal(false);
   const dimensions = createMemo(() => tableDimensions(s.run(), props.info));
   const ranges = () => isRangeValued(s.run(), props.info.addr);
-  const showTable = () => dimensions().length > 0 && props.info.kind === 'formula' && !ranges();
-  const showStacks = () => {
+  // (a cell that is the same in every scenario, an error say, has nothing to break down)
+  const showTable = () => dimensions().length > 0 && props.info.kind === 'formula' && !ranges() && values()?.length !== 1;
+  /**
+   * The values one by one, with how common each is (the same rows as in the Filters
+   * panel): for anything that isn't numbers to chart (the nine poker hands, true and false).
+   */
+  const showList = () => {
     const vs = values();
-    return (
-      !ranges() && vs !== null && vs.length > 1 && vs.length <= 5 && vs.every((v) => printValue(v.value).length <= 15)
-    );
-  };
-  const showShades = () => {
-    const vs = values();
-    return vs !== null && vs.length > 1 && vs.every((v) => typeof v.value === 'number');
+    return vs !== null && vs.length > 1 && !ranges() && !(numeric() && chart());
   };
 
   return (
@@ -207,12 +241,14 @@ function Viewers(props: { info: CellInfo; summary: Summary }) {
           <LineChartViewer info={props.info} />
         </Section>
       </Show>
-      <Show when={showStacks()}>
-        <Section title="Stacks">
-          <Stacks info={props.info} summary={props.summary} />
+      <Show when={showList()}>
+        <Section title="Values">
+          <div class="cell-filter">
+            <ValueList addr={props.info.addr} summary={props.summary} />
+          </div>
         </Section>
       </Show>
-      <Show when={numeric()}>
+      <Show when={numeric() && chart()}>
         <Section title="Histogram">
           <HistogramViewer info={props.info} data={chart()} />
         </Section>
@@ -220,11 +256,6 @@ function Viewers(props: { info: CellInfo; summary: Summary }) {
       <Show when={showTable()}>
         <Section title="Table">
           <TableViewer info={props.info} dimensions={dimensions()} />
-        </Section>
-      </Show>
-      <Show when={showShades()}>
-        <Section title="Shades">
-          <Shades info={props.info} summary={props.summary} />
         </Section>
       </Show>
       <Show when={dependencies().length > 0}>
@@ -259,142 +290,19 @@ function Viewers(props: { info: CellInfo; summary: Summary }) {
 /** How many of a cell's dependencies are listed before a "+ N more". */
 const DEPS_SHOWN = 8;
 
-/** How much of the whole a count is: exact when enumerating, a percentage when sampling. */
-function useShare() {
-  const s = useSheet();
-  return (count: number, n: number) =>
-    s.run().mode === 'montecarlo' ? printPercent(count, n) : `×${printNumber(count)}`;
-}
-
-/** One little pile of cards per distinct value. Hover to preview a filter, click to pin it. */
-function Stacks(props: { info: CellInfo; summary: Summary }) {
-  const s = useSheet();
-  const share = useShare();
-  const addr = () => props.info.addr;
-  return (
-    <div class="stacks" onMouseLeave={() => s.setHover(null)}>
-      <Index each={props.summary.values!}>
-        {(v) => (
-          <button
-            class="stack"
-            data-out={v().passing === 0 ? '' : undefined}
-            data-on={s.isValueSelected(addr(), v().key) ? '' : undefined}
-            onMouseEnter={() => s.hoverValues(addr(), [v().value])}
-            onClick={() => s.toggleValue(addr(), v().value)}
-          >
-            <span class="cards">
-              <Index each={Array.from({ length: Math.min(4, Math.max(1, v().count)) })}>
-                {(_, i) => (
-                  <span class="card" style={{ transform: `translate(${i * 2}px, ${-i * 2}px)` }}>
-                    {printValue(v().value) || '(empty)'}
-                  </span>
-                )}
-              </Index>
-            </span>
-            <span class="count">{share(v().count, props.summary.n)}</span>
-          </button>
-        )}
-      </Index>
-    </div>
-  );
-}
-
-const CHART_WIDTH = 300;
-const CHART_HEIGHT = 96;
-
 function HistogramViewer(props: { info: CellInfo; data: Histogram | null }) {
   const s = useSheet();
-  const addr = () => props.info.addr;
   const data = () => props.data!;
-
-  // Across: the bins side by side, each as wide as what it covers.
-  const left = () => data().bins[0].x0;
-  const right = () => data().bins[data().bins.length - 1].x1;
-  const x = (value: number) => ((value - left()) / (right() - left())) * CHART_WIDTH;
-  const percentAcross = (value: number) => (x(value) / CHART_WIDTH) * 100;
-  // Up: the densest bin's bar is as tall as the chart. When the matching scenarios are a
-  // sample of their own (see focus.ts), their counts say nothing about how common they
-  // are, so their bars get a scale of their own.
-  const height = (bin: Bin, count: number, peak: number) =>
-    peak > 0 ? (density(bin, count) / peak) * CHART_HEIGHT : 0;
-
-  const rangeFilter = () => {
-    const f = s.filters().get(addr());
-    return f?.kind === 'range' ? f : null;
-  };
-  const lo = () => Math.max(data().min, rangeFilter()?.min ?? -Infinity);
-  const hi = () => Math.min(data().max, rangeFilter()?.max ?? Infinity);
   /** How many scenarios the chart leaves out, because the cell isn't a number in them. */
   const leftOut = () => s.run().n - data().all.count;
-
-  const hoverBin = (i: number) => {
-    const bin = data().bins[i];
-    const last = i === data().bins.length - 1;
-    const filter: Filter = { kind: 'range', min: bin.x0, max: bin.x1, maxExclusive: !last };
-    s.setHover(new Map([[addr(), filter]]));
-  };
 
   return (
     <Show when={props.data} fallback={<div class="hint">No numbers to chart.</div>}>
       <div class="histogram">
-        <svg
-          viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-          preserveAspectRatio="none"
-          onMouseLeave={() => s.setHover(null)}
-        >
-          <Index each={data().bins}>
-            {(bin, i) => {
-              const width = () => x(bin().x1) - x(bin().x0);
-              const all = () => height(bin(), bin().count, data().peak.all);
-              const passing = () => height(bin(), bin().passing, data().peak.passing);
-              return (
-                <g onMouseEnter={() => hoverBin(i)}>
-                  {/* a full-height (invisible) target, so short bars are easy to point at */}
-                  <rect class="target" x={x(bin().x0)} y="0" width={width()} height={CHART_HEIGHT} />
-                  <rect
-                    class="bar"
-                    x={x(bin().x0) + 0.5}
-                    y={CHART_HEIGHT - all()}
-                    width={Math.max(0.5, width() - 1)}
-                    height={all()}
-                  />
-                  <rect
-                    class="bar passing"
-                    x={x(bin().x0) + 0.5}
-                    y={CHART_HEIGHT - passing()}
-                    width={Math.max(0.5, width() - 1)}
-                    height={passing()}
-                  />
-                </g>
-              );
-            }}
-          </Index>
-        </svg>
-        {/* The slider runs from the smallest number to the largest. Those are the ends of
-            the chart, unless the numbers are on a grid: then they are in the middle of the
-            first bar and of the last, and the slider is set in to be under them. */}
-        <div style={{ 'margin-left': percentAcross(data().min) + '%', 'margin-right': 100 - percentAcross(data().max) + '%' }}>
-          <RangeSlider
-            min={data().min}
-            max={data().max}
-            lo={lo()}
-            hi={hi()}
-            whole={data().whole}
-            onChange={(min, max) =>
-              s.setFilter(addr(), min <= data().min && max >= data().max ? null : { kind: 'range', min, max })
-            }
-          />
-          {/* The ends of the axis, whatever the filter: under a chart, numbers at the ends read as its extent. */}
-          <div class="range-labels">
-            <span>{printNumber(data().min)}</span>
-            <Show when={rangeFilter()}>
-              <span class="picked">
-                {printNumber(lo())} to {printNumber(hi())}
-              </span>
-            </Show>
-            <span>{printNumber(data().max)}</span>
-          </div>
-        </div>
+        <RangeChart addr={props.info.addr} data={data()} height={96} />
+        <Show when={!s.filters().has(props.info.addr)}>
+          <div class="hint chart-hint">Click a bar, or drag across several, to keep only those.</div>
+        </Show>
         <StatsTable all={data().all} passing={data().passing} focused={data().separate} leftOut={leftOut()} />
       </div>
     </Show>
@@ -403,13 +311,20 @@ function HistogramViewer(props: { info: CellInfo; data: Histogram | null }) {
 
 function StatsTable(props: { all: NumberSummary; passing: NumberSummary | null; focused: boolean; leftOut: number }) {
   const s = useSheet();
-  const rows: [string, (stats: NumberSummary) => number][] = [
-    ['Count', (stats) => stats.count],
-    ['Mean', (stats) => stats.avg],
-    ['Std dev', (stats) => stats.stdev],
-    ['Min', (stats) => stats.min],
-    ['Max', (stats) => stats.max],
+  const rows: [string, (stats: NumberSummary) => number, string?][] = [
+    ['Scenarios', (stats) => stats.count],
+    ['Average', (stats) => stats.avg],
+    ['Give or take', (stats) => stats.stdev, 'How far from the average the values typically are (the standard deviation)'],
+    ['Lowest', (stats) => stats.min],
+    ['Highest', (stats) => stats.max],
   ];
+  // (from a sample, to the figures a sample is worth: see printApprox. The count is a count.)
+  const print = (label: string, value: number) =>
+    s.run().mode === 'montecarlo' && label !== 'Scenarios' ? printApprox(value) : printNumber(value);
+  // Scenarios that were sought out are found again and again (there are 40 straight
+  // flushes, and the search draws 20,000): how many are different is what is said of them
+  // everywhere, once it is known, and nothing until then.
+  const matchingCount = () => (props.focused ? (s.focus()?.done ? printNumber(s.scenarioCount()) : '…') : null);
   return (
     <table class="stats">
       <thead>
@@ -417,18 +332,24 @@ function StatsTable(props: { all: NumberSummary; passing: NumberSummary | null; 
           <th />
           <th>All</th>
           <Show when={s.filtering()}>
-            <th class="passing">Filtered</th>
+            <th class="passing">{props.focused ? 'Found' : 'Matching'}</th>
           </Show>
         </tr>
       </thead>
       <tbody>
         <For each={rows}>
-          {([label, get]) => (
+          {([label, get, title]) => (
             <tr>
-              <th>{label}</th>
-              <td>{printNumber(get(props.all))}</td>
+              <th title={title}>{label}</th>
+              <td>{print(label, get(props.all))}</td>
               <Show when={s.filtering()}>
-                <td class="passing">{props.passing ? printNumber(get(props.passing)) : '–'}</td>
+                <td class="passing">
+                  {label === 'Scenarios' && matchingCount() !== null
+                    ? matchingCount()
+                    : props.passing
+                      ? print(label, get(props.passing))
+                      : '–'}
+                </td>
               </Show>
             </tr>
           )}
@@ -442,8 +363,8 @@ function StatsTable(props: { all: NumberSummary; passing: NumberSummary | null; 
             is not a number; those are left out here.{' '}
           </Show>
           <Show when={props.focused}>
-            The filtered ones were sought out, and the blue bars are drawn to their own scale: they show where
-            matching scenarios fall, not how common they are.
+            Too few of them match, so matching ones were searched for: the Found column is of those, and the blue
+            bars are drawn to their own scale, to show where matching scenarios fall, not how common they are.
           </Show>
         </caption>
       </Show>
@@ -456,7 +377,7 @@ const MAX_TABLE_CHOICES = 20;
 /** The cell's values broken down by the choices made in one or two of its dimensions. */
 function TableViewer(props: { info: CellInfo; dimensions: AmbInfo[] }) {
   const s = useSheet();
-  const [aggregation, setAggregation] = createSignal<Aggregation>('avg');
+  const [chosen, setAggregation] = createSignal<Aggregation | null>(null);
   const [xAddr, setXAddr] = createSignal<string | null>(null);
   const [yAddr, setYAddr] = createSignal<string | null | undefined>(undefined);
 
@@ -471,6 +392,37 @@ function TableViewer(props: { info: CellInfo; dimensions: AmbInfo[] }) {
   const tooBig = () => numOptions(x()) > MAX_TABLE_CHOICES || (y() !== null && numOptions(y()!) > MAX_TABLE_CHOICES);
   const table = createMemo(() => (tooBig() ? null : pivot(s.view(), props.info.addr, x(), y())));
   const filtering = s.filtering;
+  const sought = () => s.filtering() && isFocused(s.view());
+  // What a table of the cell's values can show: averages and so on of numbers; how often
+  // a true/false cell is true (an average of trues and falses would be nothing at all);
+  // and for anything else, only how many scenarios there are of each.
+  const kind = () => table()?.kind ?? 'number';
+  const choices = (): Aggregation[] =>
+    kind() === 'number' ? ['avg', 'sum', 'count', 'min', 'max'] : kind() === 'boolean' ? ['true', 'count'] : ['count'];
+  const aggregation = () => (choices().includes(chosen()!) ? chosen()! : choices()[0]);
+  /**
+   * How long a cell's bar is, as a share of its width: the largest number in the table
+   * fills its cell, so they compare at a glance without reading them. From 0 when they
+   * are all at least 0 (so twice as long is twice as much); from the smallest otherwise.
+   */
+  const bars = createMemo(() => {
+    const t = table();
+    if (!t) return null;
+    const values = t.cells.flat().flatMap((cell) => {
+      const value = cell.scenarios === 0 ? null : aggregate(cell, aggregation());
+      return value !== null && Number.isFinite(value) ? [value] : [];
+    });
+    if (values.length < 2) return null;
+    // (how often something is true is a share of all the scenarios: a full bar is always)
+    if (aggregation() === 'true') return (value: number) => value;
+    const max = Math.max(...values);
+    const min = Math.min(0, ...values);
+    return max > min ? (value: number) => (value - min) / (max - min) : null;
+  });
+  const barOf = (value: number | null) => {
+    const bar = bars();
+    return bar && value !== null && Number.isFinite(value) ? { '--share': bar(value).toFixed(3) } : undefined;
+  };
 
   const hoverChoice = s.hoverChoices;
 
@@ -497,9 +449,7 @@ function TableViewer(props: { info: CellInfo; dimensions: AmbInfo[] }) {
         <label>
           Show{' '}
           <select value={aggregation()} onChange={(e) => setAggregation(e.currentTarget.value as Aggregation)}>
-            <For each={['avg', 'sum', 'count', 'min', 'max'] as Aggregation[]}>
-              {(a) => <option value={a}>{a}</option>}
-            </For>
+            <For each={choices()}>{(a) => <option value={a}>{a === 'true' ? '% true' : a}</option>}</For>
           </select>
         </label>
       </div>
@@ -511,7 +461,17 @@ function TableViewer(props: { info: CellInfo; dimensions: AmbInfo[] }) {
                 <tr>
                   <th />
                   <Index each={table().xLabels}>
-                    {(label, i) => <th onMouseEnter={() => hoverChoice([[x(), table().xChoices[i]]])}>{label()}</th>}
+                    {(label, i) => (
+                      <th
+                        tabindex="0"
+                        title={`Point at this (or focus it) to see the sheet when ${ambLabel(x(), s.run().compiled)} is ${label()}`}
+                        onMouseEnter={() => hoverChoice([[x(), table().xChoices[i]]])}
+                        onFocus={() => hoverChoice([[x(), table().xChoices[i]]])}
+                        onBlur={() => s.setHover(null)}
+                      >
+                        {label()}
+                      </th>
+                    )}
                   </Index>
                 </tr>
               </thead>
@@ -519,12 +479,20 @@ function TableViewer(props: { info: CellInfo; dimensions: AmbInfo[] }) {
                 <Index each={table().cells}>
                   {(row, j) => (
                     <tr>
-                      <th onMouseEnter={() => y() && hoverChoice([[y()!, table().yChoices[j]]])}>{table().yLabels[j]}</th>
+                      <th
+                        tabindex={y() ? '0' : undefined}
+                        onMouseEnter={() => y() && hoverChoice([[y()!, table().yChoices[j]]])}
+                        onFocus={() => y() && hoverChoice([[y()!, table().yChoices[j]]])}
+                        onBlur={() => s.setHover(null)}
+                      >
+                        {table().yLabels[j]}
+                      </th>
                       <Index each={row()}>
                         {(cell, i) => (
                           <td
                             data-in={filtering() && cell().passing > 0 ? '' : undefined}
-                            data-out={cell().passing === 0 ? '' : undefined}
+                            data-out={cell().scenarios === 0 ? undefined : s.outness(cell().passing)}
+                            style={barOf(cell().scenarios === 0 ? null : aggregate(cell(), aggregation()))}
                             onMouseEnter={() =>
                               hoverChoice(
                                 y()
@@ -537,7 +505,15 @@ function TableViewer(props: { info: CellInfo; dimensions: AmbInfo[] }) {
                               ? ''
                               : (() => {
                                   const value = aggregate(cell(), aggregation());
-                                  return value === null ? '–' : printNumber(value);
+                                  if (value === null) return '–';
+                                  // (from a sample, an average or a sum is worth two or three figures)
+                                  return aggregation() === 'true'
+                                    ? printPercent(cell().trues, cell().booleans)
+                                    : aggregation() === 'count' && cell().matched && sought()
+                                      ? printPercent(cell().passing, s.passing())
+                                    : s.run().mode === 'montecarlo' && aggregation() !== 'count'
+                                      ? printApprox(value)
+                                      : printNumber(value);
                                 })()}
                           </td>
                         )}
@@ -549,6 +525,12 @@ function TableViewer(props: { info: CellInfo; dimensions: AmbInfo[] }) {
             </table>
           </div>
         )}
+      </Show>
+      <Show when={table() && filtering()}>
+        <div class="hint">
+          Tinted: there are matching scenarios here, and the figure is of those. Grey: there are none, and the figure is
+          of all of them.
+        </div>
       </Show>
     </div>
   );
@@ -592,7 +574,7 @@ function LineChartViewer(props: { info: CellInfo }) {
                 <polyline
                   class="line"
                   style={{ '--series': i }}
-                  data-out={series().passing ? undefined : ''}
+                  data-out={s.outness(series().passing ? 1 : 0)}
                   points={path(series().points)}
                 />
               </g>
@@ -620,9 +602,12 @@ function LineChartViewer(props: { info: CellInfo }) {
             <Index each={chart()!.series}>
               {(series, i) => (
                 <div
+                  tabindex="0"
                   style={{ '--series': i }}
-                  data-out={series().passing ? undefined : ''}
+                  data-out={s.outness(series().passing ? 1 : 0)}
                   onMouseEnter={() => hoverSeries(series().choices)}
+                  onFocus={() => hoverSeries(series().choices)}
+                  onBlur={() => s.setHover(null)}
                 >
                   <i />
                   {series().label || 'all scenarios'}
@@ -636,27 +621,3 @@ function LineChartViewer(props: { info: CellInfo }) {
   );
 }
 
-/** One square per distinct number, darker for larger ones. */
-function Shades(props: { info: CellInfo; summary: Summary }) {
-  const s = useSheet();
-  const stats = () => props.summary.stats!;
-  const strength = (value: number) => {
-    const { min, max } = stats();
-    return max === min ? 0.5 : (value - min) / (max - min);
-  };
-  return (
-    <div class="shades" onMouseLeave={() => s.setHover(null)}>
-      <Index each={props.summary.values!}>
-        {(v) => (
-          <span
-            class="shade"
-            data-out={v().passing === 0 ? '' : undefined}
-            style={{ '--strength': `${Math.round(10 + strength(v().value as number) * 90)}%` }}
-            title={printValue(v().value)}
-            onMouseEnter={() => s.hoverValues(props.info.addr, [v().value])}
-          />
-        )}
-      </Index>
-    </div>
-  );
-}

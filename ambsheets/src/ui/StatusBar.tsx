@@ -1,47 +1,22 @@
-// The status bar: how the sheet is being evaluated (and why), how far along that is,
-// what is known about the scenarios that match the filters, who helped, and the
-// controls for changing all that.
-//
-// What it says about the matching scenarios is one verdict, the best thing known about
-// them, with what else there is to say beside it in a quieter voice: once they have been
-// counted exactly, the count is the verdict and the estimate is retired. (Saying both
-// with the same weight left the person to work out which to believe.)
+// The status bar: how the sheet is being evaluated (and why), how far along that is, who
+// helped, and the controls for changing all that. (What is known about the scenarios
+// that match the filters, the answer, has a line of its own above the grid: Answer.tsx.)
 
 import { For, Show, createSignal, onCleanup } from 'solid-js';
-import { printCount, printNumber, printPercent, printShare } from '../lang/values';
+import { printCount, printNumber, printPercent, printShare, printShort } from '../lang/values';
 import { EXHAUSTIVE_MAX_FORCED, type EvalMode } from '../model/run';
+import { useVerdict } from './Answer';
 import { useSheet } from './state';
 
-const MODES: { mode: EvalMode; label: string; title: string }[] = [
+const MODES: { mode: EvalMode; label: string; doc: string }[] = [
   {
     mode: 'auto',
     label: 'Auto',
-    title: 'Check every scenario when there are few enough of them; otherwise sample.',
+    doc: 'Every scenario when there are few enough to check quickly, a random sample when there are not.',
   },
-  { mode: 'exhaustive', label: 'Exhaustive', title: 'Always check every scenario. Exact, but can be slow.' },
-  { mode: 'montecarlo', label: 'Monte Carlo', title: 'Always sample scenarios at random. Approximate, but fast.' },
+  { mode: 'exhaustive', label: 'Every scenario', doc: 'Exact. Can be slow.' },
+  { mode: 'montecarlo', label: 'A random sample', doc: 'Quick. The numbers are estimates.' },
 ];
-
-interface Verdict {
-  /** The best thing known about the scenarios that match the filters. */
-  text: string;
-  /** What else there is to say about them, said more quietly. */
-  aside?: string;
-  title?: string;
-  kind: 'exact' | 'estimate' | 'searching' | 'none';
-}
-
-/** A count in few characters: 100k, 2.6M. */
-const compact = (n: number) =>
-  !Number.isFinite(n)
-    ? '∞'
-    : n >= 1e9
-      ? printCount(n)
-      : n >= 1e6
-        ? `${+(n / 1e6).toFixed(1)}M`
-        : n >= 1e4
-          ? `${Math.round(n / 1e3)}k`
-          : printNumber(n);
 
 const percent = (part: number, whole: number) => Math.floor((part / Math.max(1, whole)) * 100);
 
@@ -51,28 +26,18 @@ export function StatusBar() {
   const sampling = () => run().mode === 'montecarlo';
   const progress = () => (run().target > 0 ? Math.min(1, run().n / run().target) : 1);
   const canEnumerate = () => !run().compiled.continuous && run().compiled.cardinality <= EXHAUSTIVE_MAX_FORCED;
-  /** The exact count, once it has got under way (before that it would only say 0%). */
-  const exact = () => {
-    const e = s.exact();
-    return e && (e.done || e.checked > 0) ? e : null;
-  };
-  /** What to add while the exact count is going on. */
-  const counting = () => {
-    const e = exact();
-    return e && !e.done ? `counting exactly… ${percent(e.checked, e.cardinality)}%` : null;
-  };
+  const { exact, verdict } = useVerdict();
 
   const summary = () => {
     const r = run();
     const total = r.compiled.cardinality;
-    // (shorter when there is a verdict beside it, which matters more: the numbers in full are in its tooltip)
-    if (sampling()) {
-      return s.filtering() || s.focus()
-        ? `${compact(r.n)} of ${compact(total)} sampled`
-        : `${printNumber(r.n)} of ${printCount(total)} scenarios sampled`;
-    }
-    if (!r.done) return `${printNumber(r.n)} of ${printCount(total)} scenarios`;
-    return total === 1 ? '1 scenario' : `all ${printCount(total)} scenarios`;
+    // (short, to leave the room to the verdict: the numbers in full are in its tooltip)
+    if (sampling())
+      return r.n > total && !r.compiled.continuous
+        ? `${printShort(r.n)} samples of ${printShort(total)} scenarios`
+        : `${printShort(r.n)} of ${printShort(total)} sampled`;
+    if (!r.done) return `${printShort(r.n)} of ${printShort(total)} checked`;
+    return total === 1 ? (r.compiled.ambs.length === 0 ? 'Nothing varies yet' : '1 scenario') : `all ${printShort(total)} scenarios`;
   };
 
   /** Why the sheet is evaluated the way it is. */
@@ -80,99 +45,6 @@ export function StatusBar() {
     exact()
       ? `There are ${printCount(run().compiled.cardinality)} scenarios: too many to show them all, but few enough to count the ones that match the filters, which is done in the background.`
       : run().reason;
-
-  /** What is known about the scenarios that match the filters (null: there are no filters). */
-  const verdict = (): Verdict | null => {
-    const count = exact();
-    if (count?.done) {
-      const of = printCount(count.cardinality);
-      const found = s.focus()?.phase === 'sampling' ? s.scenarioCount() : s.passing();
-      return {
-        kind: 'exact',
-        text:
-          count.matching === 0
-            ? `None of the ${of} scenarios match the filters`
-            : `Exactly ${printNumber(count.matching)} of ${of} scenarios match (${printShare(count.matching / count.cardinality)})`,
-        aside:
-          count.matching === 0 || found === 0
-            ? undefined
-            : found >= count.matching
-              ? 'all of them to step through'
-              : `${printNumber(found)} of them found to step through`,
-        title:
-          'Every scenario was checked against the filters, so this is the true number.' +
-          (found > 0 && found < count.matching
-            ? ` The ${printNumber(found)} that One at a time steps through are the different ones that sampling found.`
-            : ''),
-      };
-    }
-
-    const focus = s.focus();
-    if (focus?.phase === 'searching') {
-      return {
-        kind: 'searching',
-        text: 'Searching for scenarios that match the filters…',
-        aside: `step ${focus.levels + 1}, ${printNumber(focus.evaluations)} tried`,
-        title:
-          'Too few of the sampled scenarios match, so Ambsheets is homing in on ones that do, a step at a time: each step keeps the scenarios that come closest to matching and varies them.',
-      };
-    }
-    if (focus?.phase === 'failed') {
-      return {
-        kind: 'none',
-        text: 'No matching scenarios found',
-        aside: `${printNumber(focus.evaluations)} tried`,
-        title:
-          `Ambsheets went looking for scenarios that match the filters (${printNumber(focus.evaluations)} tries) without finding any. ` +
-          'They may not exist. Or the filters may give it nothing to home in on: a filter on text, or on a true/false cell that is not built from comparisons, is only met by chance.',
-      };
-    }
-    if (focus?.phase === 'sampling') {
-      const error = Math.round(focus.relativeError * 100);
-      // The search finds the same scenario again and again when only a few match (there are
-      // 40 straight flushes, and it finds 20,000). Once it is done, say how many it found that
-      // are different: that is the real measure of its variety. (Worked out only then, since
-      // it means comparing every scenario found with the others.)
-      const found = s.passing();
-      const different = focus.done ? s.scenarioCount() : found;
-      const repeats = different < found;
-      return {
-        kind: 'estimate',
-        text: `About ${printShare(focus.probability)} scenarios match`,
-        aside: [
-          (repeats ? `${printNumber(different)} different ones found` : `${printNumber(found)} found`) +
-            (!repeats && focus.acceptance < 0.02 ? ', little variety' : ''),
-          counting(),
-        ]
-          .filter(Boolean)
-          .join(' · '),
-        title:
-          `Too few of the sampled scenarios match, so these were sought out (${printNumber(focus.evaluations)} scenarios tried, in ${focus.levels} steps). ` +
-          `The estimate of how many match is rough: give or take ${Math.max(error, 5)}% or more. ` +
-          (repeats
-            ? `Of the ${printNumber(found)} scenarios found, ${printNumber(different)} are different: the rest are those same ones, found again. Step through the different ones with One at a time.`
-            : `Consecutive scenarios resemble each other; ${Math.round(focus.acceptance * 100)}% of the attempts to vary them succeeded.`),
-      };
-    }
-    if (!s.filtering()) return null;
-    if (s.passing() === 0 && sampling()) {
-      return s.focusEnabled() && s.filters().size > 0
-        ? {
-            kind: 'searching',
-            text: 'None in the sample so far',
-            aside: [run().done ? 'about to search for some' : 'they are searched for once it is drawn', counting()]
-              .filter(Boolean)
-              .join(' · '),
-            title: 'When too few of the sampled scenarios match the filters, Ambsheets searches for ones that do (Seek matches).',
-          }
-        : { kind: 'none', text: 'None of the sample match the filters', aside: counting() ?? undefined };
-    }
-    return {
-      kind: 'estimate',
-      text: `${printNumber(s.passing())} match the filters (${printPercent(s.passing(), run().n)})`,
-      aside: counting() ?? undefined,
-    };
-  };
 
   /** Who helped with the work the verdict is about, if anyone did. */
   const credit = () => {
@@ -193,8 +65,8 @@ export function StatusBar() {
       title:
         `Of the scenarios ${verb} for this, ${printNumber(helped)} were ${verb} elsewhere: ` +
         [
-          cores > 0 ? `${printNumber(cores)} by this machine's other cores` : null,
-          others > 0 ? `${printNumber(others)} through sharing, by the machines that share this sheet's work` : null,
+          cores > 0 ? `${printNumber(cores)} by this computer's other cores (that needs no sharing: nothing leaves this computer)` : null,
+          others > 0 ? `${printNumber(others)} by the people this sheet's work is shared with` : null,
         ]
           .filter(Boolean)
           .join(', and ') +
@@ -202,18 +74,9 @@ export function StatusBar() {
     };
   };
 
-  /** What a screen reader is told: only when an answer arrives, not as it is worked on. */
-  const announcement = () => {
-    const v = verdict();
-    return v && (v.kind === 'exact' || (v.kind === 'estimate' && s.focus()?.done)) ? v.text : '';
-  };
-
   return (
     <footer class="status">
       <div class="story">
-        <span class="mode" data-mode={run().mode} title={reason()}>
-          {sampling() ? 'Monte Carlo' : 'Exhaustive'}
-        </span>
         <span class="summary" title={`${printNumber(run().n)} of ${printCount(run().compiled.cardinality)} scenarios ${sampling() ? 'sampled' : 'checked'}. ${reason()}`}>
           {summary()}
         </span>
@@ -222,85 +85,144 @@ export function StatusBar() {
             <span style={{ width: progress() * 100 + '%' }} />
           </span>
         </Show>
-        <Show when={verdict()}>
-          {(v) => (
-            <span class="verdict" data-kind={v().kind} title={v().title}>
-              <span class="verdict-text">{v().text}</span>
-              <Show when={v().aside}>
-                <span class="aside">{v().aside}</span>
-              </Show>
-            </span>
-          )}
-        </Show>
         <Show when={credit()?.cores}>
           {/* (what other people did is said by the sharing switch, which always has room for it) */}
           <span class="credit" title={credit()!.title}>
-            {credit()!.verb} {printNumber(credit()!.cores)} on other cores
+            {printShort(credit()!.cores)} {credit()!.verb} by this computer’s other cores
           </span>
         </Show>
         <span class="reason" title={reason()}>
           {reason()}
         </span>
-        <span class="visually-hidden" aria-live="polite">
-          {announcement()}
-        </span>
       </div>
 
       <div class="controls">
         <ShareControl credit={credit()} />
-        <Show when={sampling()}>
-          <span class="group">
-            <Show when={s.filters().size > 0}>
-              <button
-                data-on={s.focusEnabled() ? '' : undefined}
-                aria-pressed={s.focusEnabled()}
-                title="When few of the sampled scenarios match the filters, search for ones that do."
-                onClick={() => s.setFocusEnabled(!s.focusEnabled())}
-              >
-                Seek matches
-              </button>
-            </Show>
-            <select
-              title="How many scenarios to sample"
-              value={s.samples()}
-              onChange={(e) => s.setEvaluation({ samples: Number(e.currentTarget.value) })}
-            >
-              <For each={[...new Set([...s.sampleSizes, s.samples()])].sort((a, b) => a - b)}>
-                {(size) => <option value={size}>{printNumber(size)} samples</option>}
-              </For>
-            </select>
-            <button disabled={!run().done} onClick={s.sampleMore} title="Draw more samples, adding to the ones so far">
-              More
-            </button>
-            <button onClick={s.resample} title="Start over with different random samples">
-              Resample
-            </button>
-          </span>
-        </Show>
-        <span class="segmented" role="group" aria-label="Evaluation">
-          <For each={MODES}>
-            {({ mode, label, title }) => (
-              <button
-                data-on={s.mode() === mode ? '' : undefined}
-                aria-pressed={s.mode() === mode}
-                disabled={mode === 'exhaustive' && !canEnumerate()}
-                title={
-                  mode === 'exhaustive' && !canEnumerate()
-                    ? run().compiled.continuous
-                      ? 'This model has continuous values, so its scenarios cannot be checked one by one.'
-                      : `This model has too many scenarios to check one by one (the limit is ${printCount(EXHAUSTIVE_MAX_FORCED)}).` +
-                        (exact() ? ' The ones that match the filters are still counted exactly.' : '')
-                    : title
-                }
-                onClick={() => s.setEvaluation({ mode })}
-              >
-                {label}
-              </button>
-            )}
-          </For>
-        </span>
+        <EvaluationControl reason={reason()} about={verdict()?.title} canEnumerate={canEnumerate()} counted={exact() !== null} />
       </div>
     </footer>
+  );
+}
+
+/**
+ * A popover's open state, shut on Escape or on a pointer going down anywhere outside
+ * `group()`.
+ */
+function usePopover(group: () => HTMLElement | undefined) {
+  const [open, setOpen] = createSignal(false);
+  const away = (e: Event) => {
+    const g = group();
+    if (!open() || !g) return;
+    if (e instanceof KeyboardEvent ? e.key === 'Escape' : !g.contains(e.target as Node)) setOpen(false);
+  };
+  document.addEventListener('pointerdown', away, true);
+  document.addEventListener('keydown', away, true);
+  onCleanup(() => {
+    document.removeEventListener('pointerdown', away, true);
+    document.removeEventListener('keydown', away, true);
+  });
+  return [open, setOpen] as const;
+}
+
+let popovers = 0;
+
+/**
+ * How the scenarios are worked out, said in words on one button ("Auto: a sample"), and
+ * everything to do with it behind it: why it is done that way, the other ways, and for a
+ * sample, its size and the buttons for more or different ones. (They used to be four
+ * controls and a segmented switch along the bar, crowding out the answer.)
+ */
+function EvaluationControl(props: { reason: string; about?: string; canEnumerate: boolean; counted: boolean }) {
+  const s = useSheet();
+  let group: HTMLSpanElement | undefined;
+  const [open, setOpen] = usePopover(() => group);
+  const name = `ambsheet-mode-${++popovers}`;
+  const sampling = () => s.run().mode === 'montecarlo';
+  const way = () => (sampling() ? 'a sample' : 'every scenario');
+  const label = () => (s.mode() === 'auto' ? `Auto: ${way()}` : sampling() ? 'A random sample' : 'Every scenario');
+  const compiled = () => s.run().compiled;
+  /** Why a way can't be picked, if it can't. */
+  const whyNot = (mode: EvalMode): string | null => {
+    if (mode === 'exhaustive' && !props.canEnumerate)
+      return compiled().continuous
+        ? 'Not here: some values are continuous, so there are infinitely many scenarios.'
+        : `Not here: there are more than ${printCount(EXHAUSTIVE_MAX_FORCED)} scenarios.` +
+            (props.counted ? ' The ones that match the filters are still counted exactly.' : '');
+    // (a sample of six scenarios is six scenarios drawn again and again: only less exact)
+    if (mode === 'montecarlo' && !compiled().continuous && compiled().cardinality <= s.samples())
+      return `Not here: with only ${printCount(compiled().cardinality)} scenarios, checking every one is exact and as quick.`;
+    return null;
+  };
+
+  return (
+    <span class="group evaluation" ref={group}>
+      <button
+        class="evaluation-button"
+        aria-haspopup="dialog"
+        aria-expanded={open()}
+        title="How the scenarios are worked out, and why"
+        onClick={() => setOpen(!open())}
+      >
+        {label()}
+        <svg class="caret" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+          <path d="M2 6.5l3-3 3 3" />
+        </svg>
+      </button>
+      <Show when={open()}>
+        <div class="share-note evaluation-note" role="dialog" aria-label="How the scenarios are worked out">
+          <p>{props.reason}</p>
+          <div class="modes" role="radiogroup" aria-label="How to work out the scenarios">
+            <For each={MODES}>
+              {({ mode, label, doc }) => (
+                <label class="mode" data-disabled={whyNot(mode) && s.mode() !== mode ? '' : undefined}>
+                  <input
+                    type="radio"
+                    name={name}
+                    checked={s.mode() === mode}
+                    disabled={whyNot(mode) !== null && s.mode() !== mode}
+                    onChange={() => s.setEvaluation({ mode })}
+                  />
+                  <span>
+                    <b>{label}</b>
+                    <Show when={mode === 'auto' && s.mode() === 'auto'}>
+                      <span class="picked"> (now: {way()})</span>
+                    </Show>
+                    <span class="doc">{whyNot(mode) ?? doc}</span>
+                  </span>
+                </label>
+              )}
+            </For>
+          </div>
+          <Show when={sampling()}>
+            <div class="sample-row">
+              <label>
+                Sample{' '}
+                <select value={s.samples()} onChange={(e) => s.setEvaluation({ samples: Number(e.currentTarget.value) })}>
+                  <For each={[...new Set([...s.sampleSizes, s.samples()])].sort((a, b) => a - b)}>
+                    {(size) => <option value={size}>{printShort(size)} scenarios</option>}
+                  </For>
+                </select>
+              </label>
+              <button disabled={!s.run().done} onClick={s.sampleMore} title="Draw more, adding to the ones so far">
+                More
+              </button>
+              <button onClick={s.resample} title="Start over with a different sample">
+                Resample
+              </button>
+            </div>
+            <Show when={s.filters().size > 0}>
+              <label class="check">
+                <input type="checkbox" checked={s.focusEnabled()} onChange={(e) => s.setFocusEnabled(e.currentTarget.checked)} />
+                <span>When too few of the sample match the filters, search for scenarios that do</span>
+              </label>
+            </Show>
+          </Show>
+          <Show when={props.about}>
+            <p class="small">{props.about}</p>
+          </Show>
+        </div>
+      </Show>
+    </span>
   );
 }
 
@@ -336,10 +258,10 @@ const people = (n: number) => (n === 1 ? '1 other' : `${n} others`);
  */
 function ShareControl(props: { credit: { others: number; verb: string; title: string } | null }) {
   const { sharing } = useSheet();
-  const [asking, setAsking] = createSignal(false);
+  let group: HTMLSpanElement | undefined;
+  const [asking, setAsking] = usePopover(() => group);
   /** The problem that was last put away (it is shown again if there is a new one). */
   const [dismissed, setDismissed] = createSignal<string | null>(null);
-  let group: HTMLSpanElement | undefined;
 
   const label = () => {
     const n = sharing.others();
@@ -359,18 +281,7 @@ function ShareControl(props: { credit: { others: number; verb: string; title: st
   };
   const onClick = () => (sharing.on() ? sharing.turnOff() : setAsking(!asking()));
 
-  // (the question goes away on Escape, or on a click anywhere else)
-  const away = (e: Event) => {
-    if (!asking() || !group) return;
-    if (e instanceof KeyboardEvent ? e.key === 'Escape' : !group.contains(e.target as Node)) setAsking(false);
-  };
-  document.addEventListener('pointerdown', away, true);
-  document.addEventListener('keydown', away, true);
-  onCleanup(() => {
-    document.removeEventListener('pointerdown', away, true);
-    document.removeEventListener('keydown', away, true);
-  });
-
+  // (the question goes away on Escape, or on a click anywhere else: see usePopover)
   return (
     <Show when={sharing.available()}>
       <span class="group share" ref={group}>
@@ -378,20 +289,22 @@ function ShareControl(props: { credit: { others: number; verb: string; title: st
           {(problem) => (
             <div class="share-note share-problem" role="alert">
               <p>
-                <b>Couldn’t share the work.</b> {problem()}
+                <b>The others sharing this sheet can’t be reached.</b> The sheet still works on this computer, only
+                without their help.
               </p>
+              <p class="small detail">{problem()}</p>
               <div class="buttons">
-                <button class="primary" onClick={join}>
-                  Try again
+                <button class="primary" onClick={() => setDismissed(problem())}>
+                  Keep working alone
                 </button>
-                <button onClick={() => setDismissed(problem())}>Dismiss</button>
+                <button onClick={join}>Try again</button>
               </div>
             </div>
           )}
         </Show>
         <Show when={props.credit?.others}>
           <span class="credit by-others" title={props.credit!.title}>
-            {printNumber(props.credit!.others)} {props.credit!.verb} by others
+            {printShort(props.credit!.others)} {props.credit!.verb} by others sharing
           </span>
         </Show>
         <button
@@ -408,13 +321,11 @@ function ShareControl(props: { credit: { others: number; verb: string; title: st
         </button>
         <Show when={asking()}>
           <div class="share-note" role="dialog" aria-label="Share the work">
-            <p>
-              Others who have this sheet open and share it will do pieces of its searches and counts for you. In
-              return, while the sheet is open here, this browser does pieces of theirs.
-            </p>
+            <p>Others with this sheet open will do pieces of its searches and counts for you, and this browser does pieces of theirs.</p>
             <p class="small">
-              Only the work is shared: the sheet itself, and pieces of its scenarios. It stops when you close the sheet,
-              and starts again when you open it, until you turn it off.
+              While the sheet is open here, it and pieces of its scenarios go to the others sharing it. (This computer’s
+              own cores help either way: that needs no sharing.) You can stop any time, and this sheet remembers what
+              you chose.
             </p>
             <div class="buttons">
               <button class="primary" onClick={join}>

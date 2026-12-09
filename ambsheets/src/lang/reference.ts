@@ -44,7 +44,7 @@ export const FUNCTIONS: FunctionDoc[] = [
       },
     ],
     summary:
-      'A normally distributed number (a bell curve). There are infinitely many possible values, so the sheet is sampled (Monte Carlo).',
+      'A normally distributed number (a bell curve). There are infinitely many possible values, so the scenarios of the sheet are sampled at random (the Monte Carlo method).',
     example: '=normal(100, 15)',
     keywords: ['distribution', 'random', 'gaussian', 'bell', 'probability', 'uncertain'],
   },

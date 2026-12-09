@@ -2,7 +2,8 @@
 // samples by hand: what is being checked is the picture, not the evaluation.
 
 import { describe, expect, test } from 'vitest';
-import { density, histogram, viewOf, type Filter, type Histogram, type View } from '../src/model/analysis';
+import { density, histogram, valueCounts, viewOf, type Filter, type Histogram, type View } from '../src/model/analysis';
+import { valueKey } from '../src/lang/values';
 import type { Run } from '../src/model/run';
 import { compileSheet } from '../src/model/compile';
 import { evaluate } from '../src/model/run';
@@ -69,6 +70,24 @@ describe('numbers on a grid', () => {
     const h = bars([500, 1200, 1200]);
     expect(h.bins.map((bin) => [bin.x0, bin.x1, bin.count])).toEqual([[150, 850, 1], [850, 1550, 2]]);
     expect(h.whole).toBe(true);
+  });
+
+  test('a few values far apart on a fine grid are a bar each, not slivers among empty bins', () => {
+    // (on their grid of 100s these would be 3 bars among 15 bins, 12 of them empty)
+    const h = bars([2800, 3700, 4200, 2800, 3700, 4200]);
+    expect(h.bins.map((bin) => [bin.x0, bin.x1, bin.count])).toEqual([
+      [2550, 3050, 2],
+      [3450, 3950, 2],
+      [3950, 4450, 2],
+    ]);
+    for (const height of heights(h)) expect(height).toBe(1);
+    // ...and pointing at one filters on just its value
+    expect(bars([2800, 3700, 4200], { kind: 'range', min: 3450, max: 3950, maxExclusive: true }).passing!.count).toBe(1);
+  });
+
+  test('a few values, two of them close together, share bins like any others', () => {
+    const h = bars([1, 2, 1000]);
+    expect(h.bins.length).toBe(20);
   });
 
   test('one value is one bar', () => {
@@ -166,5 +185,19 @@ describe('when the matching scenarios are a sample of their own', () => {
     const none = histogram(view(new Uint8Array(soughtOut.n)), 'A1')!;
     expect(none.bins.map((bin) => [bin.x0, bin.x1])).toEqual(plain.bins.map((bin) => [bin.x0, bin.x1]));
     expect(none.passing).toBeNull();
+  });
+});
+
+describe('cells with too many values to list', () => {
+  test('are counted from their column, most common first, with how many match the filters', () => {
+    const names = [...repeat(3, ['Ann']), ...repeat(5, ['Bo']), 'Cy', ...repeat(2, ['Di'])];
+    const filter: Filter = { kind: 'values', keys: new Set(['Bo', 'Cy'].map(valueKey)) };
+    const counted = valueCounts(viewOfValues(names, filter), 'A1');
+    expect(counted.map((v) => [v.value, v.count, v.passing])).toEqual([
+      ['Bo', 5, 5],
+      ['Ann', 3, 0],
+      ['Di', 2, 0],
+      ['Cy', 1, 1],
+    ]);
   });
 });

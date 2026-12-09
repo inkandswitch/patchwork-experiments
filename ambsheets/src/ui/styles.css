@@ -7,7 +7,8 @@
     --ambsheet-bg: var(--editor-fill, white);
     --ambsheet-fg: var(--editor-line, black);
     --ambsheet-muted: color-mix(in oklch, var(--editor-line, black), var(--editor-fill, white) 45%);
-    --ambsheet-faint: color-mix(in oklch, var(--editor-line, black), var(--editor-fill, white) 72%);
+    /* (at least 3:1 against the background: it is used for text that is out of play) */
+    --ambsheet-faint: color-mix(in oklch, var(--editor-line, black), var(--editor-fill, white) 64%);
     --ambsheet-border: color-mix(in oklch, var(--editor-fill, white), var(--editor-line, black) 14%);
     --ambsheet-panel: color-mix(in oklch, var(--editor-fill, white), var(--editor-line, black) 4%);
     --ambsheet-hover: color-mix(in oklch, var(--editor-fill, white), var(--editor-line, black) 8%);
@@ -15,6 +16,9 @@
     --ambsheet-accent-soft: color-mix(in oklch, var(--studio-secondary, #3b82f6), var(--editor-fill, white) 80%);
     --ambsheet-accent-softer: color-mix(in oklch, var(--studio-secondary, #3b82f6), var(--editor-fill, white) 91%);
     --ambsheet-danger: var(--studio-danger, #dc2626);
+    /* bars behind numbers, to compare them at a glance: of all the scenarios, and of the matching ones */
+    --ambsheet-bar: color-mix(in oklch, var(--ambsheet-fg), var(--ambsheet-bg) 93%);
+    --ambsheet-bar-matching: color-mix(in oklch, var(--studio-secondary, #3b82f6), var(--editor-fill, white) 72%);
     --ambsheet-family: var(--editor-family-sans, system-ui, sans-serif);
     --ambsheet-family-code: var(--editor-family-code, ui-monospace, monospace);
   }
@@ -145,7 +149,7 @@
   align-items: baseline;
   gap: var(--studio-space-sm, 0.5rem);
   padding: 6px var(--studio-space-sm, 0.5rem);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -159,6 +163,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ambsheet .panel-title .name[data-cell] {
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 13px;
+  color: var(--ambsheet-fg);
 }
 
 /* A panel is put away with the button at the grid's end of its title, and is then a
@@ -199,7 +210,7 @@
   gap: 8px;
   min-height: 0;
   padding: 6px 0;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -241,7 +252,7 @@
 
 .ambsheet .panel-body h3 {
   margin: var(--studio-space-sm, 0.5rem) 0 var(--studio-space-2xs, 0.25rem);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -254,33 +265,141 @@
 
 /* ---------- filters ---------- */
 
+/* Each cell's filter: a heading (what it is called, then where), then its values as rows
+   to keep, each with a bar behind it for how common it is. Hairlines between filters, not
+   boxes around them: the bars are the picture, and boxes would compete with them. */
 .ambsheet .cell-filter {
-  margin-bottom: var(--studio-space-sm, 0.5rem);
+  padding: 8px 0 10px;
+}
+
+.ambsheet .cell-filter + .cell-filter {
+  border-top: 1px solid var(--ambsheet-border);
 }
 
 .ambsheet .cell-filter-name {
-  display: block;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   width: 100%;
-  margin-bottom: 3px;
-  padding: 2px 6px;
+  margin: 0 0 4px;
+  padding: 0 2px;
   border: none;
-  border-radius: var(--studio-radius-sm, 4px);
-  background: var(--ambsheet-hover);
+  background: none;
+  color: var(--ambsheet-fg);
+  font-size: 13px;
   font-weight: 600;
   text-align: left;
   cursor: pointer;
 }
 
-.ambsheet .cell-filter[data-filtered] .cell-filter-name {
-  background: var(--ambsheet-accent-soft);
+.ambsheet .cell-filter-name .title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ambsheet .cell-filter-name .addr {
+  flex: none;
+  margin-left: auto;
+  color: var(--ambsheet-muted);
+  font-family: var(--ambsheet-family-code);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.ambsheet .cell-filter-name:hover .title {
+  text-decoration: underline;
+  text-decoration-color: var(--ambsheet-faint);
+  text-underline-offset: 3px;
+}
+
+.ambsheet .cell-filter[data-filtered] .cell-filter-name .title {
+  color: var(--ambsheet-accent);
+}
+
+.ambsheet .value-options {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .ambsheet .value-option {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 1px 6px;
+  gap: 5px;
+  width: 100%;
+  min-height: 24px;
+  padding: 0 6px 0 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background:
+    linear-gradient(to right, var(--ambsheet-bar-matching) calc(var(--matching, 0) * 100%), transparent 0),
+    linear-gradient(to right, var(--ambsheet-bar) calc(var(--share, 0) * 100%), transparent 0);
+  color: var(--ambsheet-fg);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
   cursor: pointer;
+  transition: border-color 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ambsheet .value-option:hover {
+  border-color: var(--ambsheet-border);
+}
+
+.ambsheet .value-search {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 2px 0 4px;
+  padding: 3px 7px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ambsheet-fg);
+  background: var(--ambsheet-bg);
+  border: 1px solid var(--ambsheet-border);
+  border-radius: 4px;
+}
+
+.ambsheet .value-search::placeholder {
+  color: var(--ambsheet-muted);
+}
+
+.ambsheet .value-search:focus-visible {
+  outline: 2px solid var(--ambsheet-accent);
+  outline-offset: -1px;
+}
+
+.ambsheet .many-values .hint {
+  margin: 2px 0 0 8px;
+}
+
+.ambsheet .value-option:focus-visible {
+  outline: 2px solid var(--ambsheet-accent);
+  outline-offset: 1px;
+}
+
+/* kept: a full outline and a tick (the row is the control, so it says it is on) */
+.ambsheet .value-option[aria-pressed='true'] {
+  border-color: var(--ambsheet-accent);
+  font-weight: 600;
+}
+
+.ambsheet .value-option .tick {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: var(--ambsheet-accent);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+}
+
+.ambsheet .value-option[aria-pressed='true'] .tick {
+  opacity: 1;
 }
 
 .ambsheet .value-option .value {
@@ -292,35 +411,230 @@
 }
 
 .ambsheet .value-option .count {
+  flex: none;
   color: var(--ambsheet-muted);
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 
-.ambsheet .value-option[data-out] .value {
-  color: var(--ambsheet-faint);
+/* while filtering: the matching ones, then out of how many */
+.ambsheet .value-option .count:has(.of) {
+  color: var(--ambsheet-fg);
 }
 
-.ambsheet .cell-filter > .link {
-  margin-left: 6px;
+.ambsheet .value-option .count .of {
+  color: var(--ambsheet-muted);
+}
+
+/* in none of the matching scenarios: faded, and struck through, so it isn't said by colour alone */
+/* Out of play, said the same way everywhere (filters, chips, stacks, tables, legends):
+   ruled out, when every scenario was checked, is greyed and struck through; not seen
+   yet, when the matching scenarios are a sample, is only greyed. */
+.ambsheet .value-option[data-out] .value,
+.ambsheet .chip[data-out],
+.ambsheet .cell-spread[data-out],
+.ambsheet .stack[data-out] .card,
+.ambsheet .pivot td[data-out],
+.ambsheet .line-chart .legend div[data-out] {
+  color: var(--ambsheet-muted);
+  text-decoration: line-through;
+  text-decoration-color: currentColor;
+}
+
+.ambsheet .value-option[data-out='unseen'] .value,
+.ambsheet .chip[data-out='unseen'],
+.ambsheet .cell-spread[data-out='unseen'],
+.ambsheet .stack[data-out='unseen'] .card,
+.ambsheet .pivot td[data-out='unseen'],
+.ambsheet .line-chart .legend div[data-out='unseen'] {
+  text-decoration: none;
+}
+
+.ambsheet .cell-filter .link.more {
+  margin: 4px 0 0 21px;
   font-size: 12px;
 }
 
+/* the cells in between, put away */
+.ambsheet .filters .link.between {
+  display: block;
+  margin: 10px 0 4px;
+  font-size: 12px;
+}
+
+.ambsheet .filters .legend {
+  margin: 0 0 4px;
+}
+
+/* the filters that are on, as chips at the start of the answer line */
+.ambsheet .applied-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ambsheet .applied {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 100%;
+  border: 1px solid var(--ambsheet-accent);
+  border-radius: 999px;
+  background: var(--ambsheet-accent-softer);
+  font-size: 12px;
+}
+
+.ambsheet .applied button {
+  border: none;
+  background: none;
+  color: var(--ambsheet-fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ambsheet .applied .go {
+  min-width: 0;
+  overflow: hidden;
+  padding: 2px 2px 2px 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ambsheet .applied .go .title {
+  color: var(--ambsheet-muted);
+}
+
+.ambsheet .applied .go b {
+  font-weight: 600;
+}
+
+.ambsheet .applied .remove {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  padding: 0;
+  border-radius: 0 999px 999px 0;
+  color: var(--ambsheet-muted);
+}
+
+.ambsheet .applied .remove svg {
+  width: 9px;
+  height: 9px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.ambsheet .applied .remove:hover {
+  color: var(--ambsheet-fg);
+}
+
+.ambsheet .applied button:focus-visible {
+  outline: 2px solid var(--ambsheet-accent);
+  outline-offset: -2px;
+  border-radius: 999px;
+}
+
+/* which of a row of look-alike cells the filter is of */
+.ambsheet .cell-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: -2px 0 6px;
+}
+
+.ambsheet .cell-switch button {
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--ambsheet-muted);
+  font-family: var(--ambsheet-family-code);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ambsheet .cell-switch button:hover {
+  color: var(--ambsheet-fg);
+}
+
+.ambsheet .cell-switch button[data-filtered] {
+  color: var(--ambsheet-accent);
+  font-weight: 600;
+}
+
+.ambsheet .cell-switch button[aria-pressed='true'] {
+  border-color: var(--ambsheet-border);
+  background: var(--ambsheet-bg);
+  color: var(--ambsheet-fg);
+}
+
 .ambsheet .range-filter {
-  padding: 2px 6px;
+  padding: 2px 2px 0;
+}
+
+/* ---------- range chart (RangeChart.tsx) ---------- */
+
+.ambsheet .range-chart svg {
+  display: block;
+  width: 100%;
+  height: var(--chart-height);
+  margin-bottom: 2px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.ambsheet .range-chart .target {
+  fill: transparent;
+}
+
+.ambsheet .range-chart .bar {
+  fill: color-mix(in oklch, var(--ambsheet-fg), var(--ambsheet-bg) 82%);
+  pointer-events: none;
+  transition: opacity 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ambsheet .range-chart .bar.passing {
+  fill: var(--ambsheet-accent);
+}
+
+.ambsheet .range-chart .bin:hover .bar:not(.passing) {
+  fill: color-mix(in oklch, var(--ambsheet-fg), var(--ambsheet-bg) 65%);
+}
+
+/* outside the range kept */
+.ambsheet .range-chart .bin[data-outside] .bar {
+  opacity: 0.35;
+}
+
+/* being dragged across, to keep */
+.ambsheet .range-chart .bin[data-dragged] .target {
+  fill: var(--ambsheet-accent-softer);
 }
 
 .ambsheet .range-labels {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
   color: var(--ambsheet-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
-/* (the range a filter picks out, between the ends of a chart's axis) */
+/* (the range a filter keeps, between the ends of the chart's axis) */
 .ambsheet .range-labels .picked {
   color: var(--ambsheet-accent);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ambsheet .range-labels .picked .link {
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 400;
 }
 
 /* ---------- range slider ---------- */
@@ -333,9 +647,9 @@
 .ambsheet .range-slider .track,
 .ambsheet .range-slider .fill {
   position: absolute;
-  top: 7px;
-  height: 4px;
-  border-radius: 2px;
+  top: 8px;
+  height: 2px;
+  border-radius: 1px;
 }
 
 .ambsheet .range-slider .track {
@@ -360,6 +674,10 @@
   -webkit-appearance: none;
 }
 
+.ambsheet .range-slider input:focus-visible {
+  outline: none;
+}
+
 .ambsheet .range-slider input::-webkit-slider-runnable-track {
   background: none;
 }
@@ -368,12 +686,14 @@
   background: none;
 }
 
+/* a handle: a small pill, white with an accent rim and a soft shadow under it */
 .ambsheet .range-slider input::-webkit-slider-thumb {
-  width: 14px;
-  height: 14px;
-  border: 2px solid var(--ambsheet-accent);
-  border-radius: 50%;
+  width: 10px;
+  height: 16px;
+  border: 1.5px solid var(--ambsheet-accent);
+  border-radius: 5px;
   background: var(--ambsheet-bg);
+  box-shadow: 0 1px 3px color-mix(in oklch, var(--ambsheet-fg), transparent 78%);
   cursor: ew-resize;
   pointer-events: auto;
   appearance: none;
@@ -381,13 +701,24 @@
 }
 
 .ambsheet .range-slider input::-moz-range-thumb {
-  width: 10px;
-  height: 10px;
-  border: 2px solid var(--ambsheet-accent);
-  border-radius: 50%;
+  width: 7px;
+  height: 13px;
+  border: 1.5px solid var(--ambsheet-accent);
+  border-radius: 5px;
   background: var(--ambsheet-bg);
+  box-shadow: 0 1px 3px color-mix(in oklch, var(--ambsheet-fg), transparent 78%);
   cursor: ew-resize;
   pointer-events: auto;
+}
+
+.ambsheet .range-slider input:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--ambsheet-accent);
+  outline-offset: 1px;
+}
+
+.ambsheet .range-slider input:focus-visible::-moz-range-thumb {
+  outline: 2px solid var(--ambsheet-accent);
+  outline-offset: 1px;
 }
 
 /* ---------- grid ---------- */
@@ -415,7 +746,7 @@
 }
 
 .ambsheet .scenario-bar .label {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -453,7 +784,7 @@
   padding: 2px 6px;
   background: var(--ambsheet-panel);
   color: var(--ambsheet-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   text-align: center;
 }
@@ -528,8 +859,8 @@
 
 .ambsheet .cell-value[data-scenario] {
   /* one of this cell's values: the one it has in the scenario on show */
+  /* (tinted, not striped: the tint is what the varying cells share, in a scenario) */
   background: var(--ambsheet-accent-softer);
-  box-shadow: inset 2px 0 0 var(--ambsheet-accent);
 }
 
 .ambsheet .cell-value[data-type='number'] {
@@ -556,7 +887,7 @@
   gap: var(--studio-space-sm, 0.5rem);
   padding: 2px 6px 0;
   color: var(--ambsheet-muted);
-  font-size: 11px;
+  font-size: 12px;
   white-space: nowrap;
 }
 
@@ -565,8 +896,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-.ambsheet .cell-avg i {
-  font-family: Georgia, 'Times New Roman', serif;
+.ambsheet .cell-avg[data-filtered] {
+  color: color-mix(in oklch, var(--ambsheet-accent), var(--ambsheet-fg) 40%);
+}
+
+.ambsheet .cell-avg .funnel {
+  margin-right: 3px;
+  vertical-align: -1px;
+  fill: currentColor;
 }
 
 .ambsheet .chips {
@@ -578,12 +915,21 @@
 }
 
 .ambsheet .chip {
+  margin: 0;
   padding: 0 5px;
   border: 1px solid var(--ambsheet-border);
   border-radius: var(--studio-radius-sm, 4px);
   background: var(--ambsheet-bg);
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
+}
+
+.ambsheet .chip:focus-visible {
+  outline: 2px solid var(--ambsheet-accent);
+  outline-offset: 1px;
 }
 
 .ambsheet .chip:hover {
@@ -595,14 +941,10 @@
   border-color: var(--ambsheet-accent);
 }
 
-.ambsheet .chip[data-out] {
-  color: var(--ambsheet-faint);
-}
-
 .ambsheet .chips .more {
   padding-left: 2px;
   color: var(--ambsheet-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .ambsheet .cell-spread {
@@ -613,10 +955,6 @@
 }
 
 /* (no scenario matches the filters: what is shown is what the cell could be without them) */
-.ambsheet .cell-spread[data-out] {
-  color: var(--ambsheet-faint);
-}
-
 .ambsheet .cell-editor {
   display: block;
   /* as wide as its text (the size attribute), and at least as wide as the cell */
@@ -682,7 +1020,7 @@
   text-overflow: ellipsis;
   color: var(--ambsheet-muted);
   font-family: var(--ambsheet-family-code);
-  font-size: 11px;
+  font-size: 12px;
   text-align: right;
 }
 
@@ -703,7 +1041,7 @@
 
 .ambsheet .assist-doc .keys {
   color: var(--ambsheet-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .ambsheet .signature {
@@ -874,7 +1212,13 @@
 }
 
 .ambsheet .error {
+  margin-bottom: 6px;
   color: var(--ambsheet-danger);
+}
+
+.ambsheet .error .advice {
+  margin: 2px 0 0;
+  color: var(--ambsheet-fg);
 }
 
 .ambsheet .viewer {
@@ -905,8 +1249,42 @@
   cursor: pointer;
 }
 
-.ambsheet .example:hover {
+.ambsheet .example:hover,
+.ambsheet .example[aria-expanded] {
   border-color: var(--ambsheet-accent);
+}
+
+.ambsheet .example-confirm {
+  margin: -4px 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--ambsheet-accent);
+  border-top: none;
+  border-radius: 0 0 var(--studio-radius-sm, 4px) var(--studio-radius-sm, 4px);
+  background: var(--ambsheet-accent-softer);
+  font-size: 13px;
+}
+
+.ambsheet .example-confirm p {
+  margin: 0 0 8px;
+}
+
+.ambsheet .example-confirm .buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.ambsheet .example-confirm button {
+  padding: 2px 12px;
+  border: 1px solid var(--ambsheet-border);
+  border-radius: var(--studio-radius-sm, 4px);
+  background: var(--ambsheet-bg);
+  cursor: pointer;
+}
+
+.ambsheet .example-confirm button.primary {
+  border-color: var(--ambsheet-accent);
+  background: var(--ambsheet-accent);
+  color: var(--ambsheet-bg);
 }
 
 .ambsheet .example span {
@@ -921,6 +1299,12 @@
   flex-wrap: wrap;
   gap: 10px;
   padding-top: 6px;
+}
+
+.ambsheet .stack:focus-visible {
+  outline: 2px solid var(--ambsheet-accent);
+  outline-offset: 2px;
+  border-radius: var(--studio-radius-sm, 4px);
 }
 
 .ambsheet .stack {
@@ -953,36 +1337,12 @@
   border-color: var(--ambsheet-accent);
 }
 
-.ambsheet .stack[data-out] .card {
-  color: var(--ambsheet-faint);
-}
-
 .ambsheet .stack .count {
   color: var(--ambsheet-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 /* histogram */
-
-.ambsheet .histogram svg {
-  display: block;
-  width: 100%;
-  height: 96px;
-  margin-bottom: 2px;
-}
-
-.ambsheet .histogram .target {
-  fill: transparent;
-}
-
-.ambsheet .histogram .bar {
-  fill: var(--ambsheet-border);
-  pointer-events: none;
-}
-
-.ambsheet .histogram .bar.passing {
-  fill: var(--ambsheet-accent);
-}
 
 .ambsheet .stats {
   width: 100%;
@@ -1016,7 +1376,7 @@
   caption-side: bottom;
   padding-top: 4px;
   color: var(--ambsheet-muted);
-  font-size: 11px;
+  font-size: 12px;
   text-align: left;
 }
 
@@ -1066,15 +1426,16 @@
 }
 
 .ambsheet .pivot td {
-  background: var(--ambsheet-bg);
+  --bar: var(--ambsheet-bar);
+  /* the bar is a band set in from the cell's top and bottom, so that even a full one reads
+     as a bar and not as a header cell */
+  background:
+    linear-gradient(var(--bar), var(--bar)) no-repeat left center / calc(var(--share, 0) * 100%) calc(100% - 6px),
+    var(--ambsheet-bg);
 }
 
 .ambsheet .pivot td[data-in] {
-  background: var(--ambsheet-accent-soft);
-}
-
-.ambsheet .pivot td[data-out] {
-  color: var(--ambsheet-faint);
+  --bar: var(--ambsheet-bar-matching);
 }
 
 /* line chart */
@@ -1126,7 +1487,7 @@
   display: flex;
   justify-content: space-between;
   color: var(--ambsheet-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1144,10 +1505,6 @@
   gap: 6px;
 }
 
-.ambsheet .line-chart .legend div[data-out] {
-  color: var(--ambsheet-faint);
-}
-
 .ambsheet .line-chart .legend i {
   flex: none;
   width: 14px;
@@ -1163,15 +1520,36 @@
 
 .ambsheet .shades {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  gap: 2px;
+  margin-bottom: 3px;
 }
 
+/* one shade per value, side by side across the panel: a scale */
 .ambsheet .shade {
-  width: 16px;
-  height: 16px;
-  border: 1px solid var(--ambsheet-muted);
+  flex: 1 1 0;
+  min-width: 3px;
+  height: 18px;
+  padding: 0;
+  cursor: pointer;
+  border: 1px solid color-mix(in oklch, var(--ambsheet-fg), transparent 85%);
+  border-radius: 2px;
   background: color-mix(in oklch, var(--ambsheet-accent) var(--strength, 50%), var(--ambsheet-bg));
+}
+
+.ambsheet .shades-scale {
+  max-width: 320px;
+}
+
+.ambsheet .shade[data-on] {
+  outline: 2px solid var(--ambsheet-fg);
+  outline-offset: 1px;
+}
+
+.ambsheet .shade:focus-visible,
+.ambsheet .pivot th:focus-visible,
+.ambsheet .line-chart .legend div:focus-visible {
+  outline: 2px solid var(--ambsheet-accent);
+  outline-offset: 1px;
 }
 
 .ambsheet .shade[data-out] {
@@ -1205,73 +1583,64 @@
   overflow: hidden;
 }
 
-.ambsheet .status .mode {
-  flex: none;
-  padding: 0 8px;
-  border-radius: var(--studio-radius-round, 9999px);
-  background: var(--ambsheet-hover);
-  font-weight: 600;
-}
-
-.ambsheet .status .mode[data-mode='montecarlo'] {
-  background: var(--ambsheet-accent-soft);
-}
-
 /* (when there isn't room, what gives way first is the reason, then who helped, then
    the sample's size, and last of all the verdict, which always keeps its main text) */
 .ambsheet .status .summary {
   flex: 0 4 auto;
-  min-width: 10.5em;
+  min-width: 11.5em;
   overflow: hidden;
   text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
 }
 
-/* What is known about the scenarios that match the filters. */
-.ambsheet .status .verdict {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
+/* The answer: the filters, and what is known about the scenarios that match them, on a
+   line of its own above the grid, in the type of the sheet rather than of its chrome. */
+.ambsheet .answer {
+  padding: 6px var(--studio-space-sm, 0.5rem);
+  border-bottom: 1px solid var(--ambsheet-border);
+  background: var(--ambsheet-bg);
+  font-size: 13px;
+}
+
+.ambsheet .answer-line {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
-  padding-left: var(--studio-space-sm, 0.5rem);
-  border-left: 1px solid var(--ambsheet-border);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
   font-variant-numeric: tabular-nums;
 }
 
-.ambsheet .status .verdict-text {
-  flex: none;
-  color: var(--ambsheet-accent);
-  font-weight: 500;
-}
-
-.ambsheet .status .verdict .aside {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.ambsheet .answer .arrow {
   color: var(--ambsheet-muted);
 }
 
-/* The true number, once every scenario has been checked: the answer, said as one. */
-.ambsheet .status .verdict[data-kind='exact'] .verdict-text {
-  padding: 0 8px;
-  border-radius: var(--studio-radius-round, 9999px);
-  background: var(--ambsheet-accent-soft);
-  color: var(--ambsheet-fg);
+.ambsheet .answer-text {
+  font-size: 15px;
   font-weight: 600;
+  color: var(--ambsheet-fg);
 }
 
-.ambsheet .status .verdict[data-kind='searching'] .verdict-text {
+.ambsheet .answer .aside {
   color: var(--ambsheet-muted);
 }
 
-.ambsheet .status .verdict[data-kind='none'] .verdict-text {
-  color: var(--ambsheet-fg);
+.ambsheet .answer .link {
+  font-size: 12px;
+}
+
+.ambsheet .answer-why {
+  max-width: 72ch;
+  margin: 6px 0 2px;
+  color: var(--ambsheet-muted);
+  line-height: 1.45;
+}
+
+.ambsheet .answer[data-kind='searching'] .answer-text {
+  color: var(--ambsheet-accent);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .ambsheet .status .verdict[data-kind='searching'] .verdict-text {
+  .ambsheet .answer[data-kind='searching'] .answer-text {
     animation: ambsheet-pulse 1.6s ease-in-out infinite;
   }
 }
@@ -1280,6 +1649,21 @@
   50% {
     opacity: 0.4;
   }
+}
+
+.ambsheet .answer .progress {
+  flex: none;
+  width: 40px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--ambsheet-border);
+  overflow: hidden;
+}
+
+.ambsheet .answer .progress span {
+  display: block;
+  height: 100%;
+  background: var(--ambsheet-accent);
 }
 
 /* Who helped. */
@@ -1331,8 +1715,8 @@
 .ambsheet .in-scenario {
   margin-bottom: var(--studio-space-sm, 0.5rem);
   padding: 4px 6px;
+  border-radius: var(--studio-radius-sm, 4px);
   background: var(--ambsheet-accent-softer);
-  box-shadow: inset 2px 0 0 var(--ambsheet-accent);
 }
 
 .ambsheet .status .reason {
@@ -1412,7 +1796,7 @@
 }
 
 .ambsheet .share-problem b {
-  color: var(--ambsheet-danger);
+  color: var(--ambsheet-fg);
 }
 
 .ambsheet .share-note p {
@@ -1491,6 +1875,105 @@
   position: relative;
 }
 
+/* How the scenarios are worked out: one button that says it, and a popover with the rest. */
+.ambsheet .status .evaluation {
+  position: relative;
+}
+
+.ambsheet .status button.evaluation-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ambsheet .status .caret path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+}
+
+.ambsheet .status button.evaluation-button[aria-expanded='true'] .caret {
+  transform: rotate(180deg);
+}
+
+.ambsheet .evaluation-note {
+  width: 340px;
+}
+
+.ambsheet .evaluation-note .modes {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.ambsheet .evaluation-note .mode {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.ambsheet .evaluation-note .mode input {
+  margin: 2px 0 0;
+  accent-color: var(--ambsheet-accent);
+}
+
+.ambsheet .evaluation-note .mode .doc {
+  display: block;
+  color: var(--ambsheet-muted);
+  font-size: 12px;
+}
+
+.ambsheet .evaluation-note .mode .picked {
+  color: var(--ambsheet-muted);
+}
+
+.ambsheet .evaluation-note .mode[data-disabled] {
+  cursor: default;
+}
+
+.ambsheet .evaluation-note .mode[data-disabled] b {
+  color: var(--ambsheet-muted);
+  font-weight: 500;
+}
+
+.ambsheet .evaluation-note .sample-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ambsheet-border);
+}
+
+.ambsheet .evaluation-note .sample-row label {
+  margin-right: auto;
+}
+
+.ambsheet .evaluation-note .check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
+.ambsheet .evaluation-note .check input {
+  margin: 1px 0 0;
+  accent-color: var(--ambsheet-accent);
+}
+
+/* a way that can't be picked here: its circle too, not only its words */
+.ambsheet .evaluation-note input:disabled {
+  opacity: 0.4;
+}
+
+.ambsheet .evaluation-note p.small {
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--ambsheet-border);
+}
+
 /* ---------- in a pane of middling width ---------- */
 
 /* Between a phone and a wide window (a Patchwork pane beside another, a laptop) the
@@ -1517,6 +2000,11 @@
     grid-template-rows:
       auto minmax(0, 5fr) var(--ambsheet-details-height, minmax(0, 4fr))
       var(--ambsheet-filters-height, minmax(0, 3fr)) auto;
+  }
+
+  /* (full width, the panels' text wants more room from the screen's edge) */
+  .ambsheet .panel-body {
+    padding-inline: 12px;
   }
 
   /* The panels are under the grid here, so one that is put away is a line, not a strip. */
@@ -1575,12 +2063,9 @@
     margin-left: auto;
   }
 
-  .ambsheet .status .verdict {
-    white-space: normal;
-  }
-
   .ambsheet .formula-bar .address {
-    width: 3.5em;
+    box-sizing: border-box;
+    width: 52px;
   }
 
   /* The formula has the width of the screen, and the buttons a line of their own. */
@@ -1589,7 +2074,8 @@
   }
 
   .ambsheet .formula-bar input {
-    flex-basis: 60%;
+    box-sizing: border-box;
+    flex-basis: calc(100% - 52px);
   }
 
   .ambsheet .formula-bar .tool,
@@ -1598,4 +2084,38 @@
     padding: 5px 0;
     border-top: 1px solid var(--ambsheet-border);
   }
+}
+
+/* the keyboard shortcuts, in the reference */
+.ambsheet .reference .keys {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 10px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.ambsheet .reference .keys dt {
+  margin: 0;
+}
+
+.ambsheet .reference .keys dd {
+  margin: 0;
+  color: var(--ambsheet-muted);
+}
+
+.ambsheet .reference kbd {
+  padding: 0 4px;
+  border: 1px solid var(--ambsheet-border);
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  background: var(--ambsheet-bg);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.ambsheet .histogram .chart-hint {
+  margin: 2px 0 6px;
+  font-size: 12px;
 }

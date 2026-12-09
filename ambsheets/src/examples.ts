@@ -12,6 +12,11 @@ export interface Example {
    * that what is seen first is the answer being sought out.
    */
   filters?: SavedFilters;
+  /**
+   * The cell it opens on: the one that answers its question (a total, a yes or no, a hand),
+   * so that what is seen first, in the details, is the answer and its spread, not A1's title.
+   */
+  opensAt: string;
 }
 
 /** A filter for the scenarios in which a true/false cell is true. */
@@ -20,6 +25,7 @@ const yes: SavedFilter = { kind: 'values', keys: ['true'] };
 export const examples: Example[] = [
   {
     name: 'Monthly budget',
+    opensAt: 'B7',
     blurb: 'Two cars × three apartments: six scenarios, all of them checked.',
     cells: {
       A1: 'Monthly budget',
@@ -37,6 +43,7 @@ export const examples: Example[] = [
   },
   {
     name: 'Wedding',
+    opensAt: 'B11',
     blurb: 'Venue, day and guest list. Filter on the total to see which choices fit a budget.',
     cells: {
       A1: 'Wedding',
@@ -60,13 +67,14 @@ export const examples: Example[] = [
   },
   {
     name: 'Project estimate',
-    blurb: 'Durations are distributions, so there are infinitely many scenarios: Monte Carlo.',
+    opensAt: 'B9',
+    blurb: 'Each duration is a range (at least, most likely, at most), so there are infinitely many scenarios: they are sampled.',
     cells: {
       A1: 'Project estimate (days)',
       A3: 'Design',
-      B3: 'design = normal(10, 2)',
+      B3: 'design = triangular(6, 10, 16)',
       A4: 'Build',
-      B4: 'build = normal(25, 6)',
+      B4: 'build = triangular(15, 25, 45)',
       A5: 'Test',
       B5: 'test = uniform(5, 15)',
       A6: 'Needs rework?',
@@ -83,6 +91,7 @@ export const examples: Example[] = [
   },
   {
     name: 'Savings',
+    opensAt: 'B13',
     blurb: 'A balance over five years, for each rate and deposit: a range-valued cell, shown as a line chart.',
     cells: {
       A1: 'Savings',
@@ -106,6 +115,7 @@ export const examples: Example[] = [
   },
   {
     name: 'Digits puzzle',
+    opensAt: 'B7',
     blurb: 'AB × CDE = FGHI using each digit from 1 to 9 once. Filter on "Solved?" to find the seven answers.',
     cells: {
       A1: 'AB × CDE = FGHI, using each digit from 1 to 9 once',
@@ -123,14 +133,18 @@ export const examples: Example[] = [
   },
   {
     name: 'Ten dice',
+    opensAt: 'B5',
     blurb:
-      '60 million scenarios, so they are sampled. It opens filtered on a total of 54 or more, which a sample hardly ever has: such throws are sought out.',
-    filters: { C1: yes },
+      '60 million scenarios, so they are sampled. It opens filtered on a total of 54 or more, which a sample hardly ever has: such throws are searched for.',
+    filters: { B6: yes },
     cells: {
       A1: 'Ten dice',
-      B1: 'total = SUM(A3:A12)',
-      C1: '=total >= 54',
-      ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => ['A' + (i + 3), '{1 to 6}'])),
+      A3: 'Dice',
+      ...row(3, 'B', Array.from({ length: 10 }, () => '{1 to 6}')),
+      A5: 'Total',
+      B5: 'total = SUM(B3:K3)',
+      A6: '54 or more?',
+      B6: '=total >= 54',
     },
   },
   // The ones below (and the dice above) ask about something that almost never happens,
@@ -154,8 +168,9 @@ function pokerHands(): Example {
   const deck = ['♠', '♥', '♦', '♣'].flatMap((suit, s) => ranks.map((rank, r) => [rank + suit, r + 2, s + 1]));
   return {
     name: 'Poker hands',
+    opensAt: 'B15',
     blurb:
-      'Five cards from a deck: 2,598,960 hands, all equally likely. A straight flush is 40 of them, 1 in 64,974, so a sample has none. It opens filtered on "Straight flush?": they are sought out, counted exactly, and can be stepped through one by one.',
+      'Five cards from a deck: 2,598,960 hands, all equally likely. A straight flush is 40 of them, 1 in 64,974, so a sample has none. It opens filtered on "Straight flush?": they are searched for, counted exactly, and can be stepped through one by one.',
     filters: { B19: yes },
     cells: {
       A1: 'Poker: a hand of five cards',
@@ -206,6 +221,7 @@ function retirement(): Example {
   const [first, last] = [10, 45]; // the rows for ages 65 to 100
   return {
     name: 'Will the money last?',
+    opensAt: 'B8',
     blurb:
       'Retiring at 65 on the 4% rule, with a different market every year. About one future in six is broke by 100. It opens filtered on "Broke by 80?": the one in two thousand that nobody plans for.',
     filters: { B6: yes },
@@ -267,6 +283,7 @@ function renovation(): Example {
   const triangular = (three: number[]) => `=triangular(${three.join(', ')})`;
   return {
     name: 'Kitchen renovation',
+    opensAt: `D${end + 1}`,
     blurb:
       'Eleven quotes, each a range of materials and of days, and three things that may be behind the walls. It opens filtered on "Over $115k?", to show what it takes to go a third over budget.',
     filters: { [`D${end + 4}`]: yes },
@@ -327,6 +344,7 @@ function sudoku(): Example {
   });
   return {
     name: 'Sudoku',
+    opensAt: `B${last + 5}`,
     blurb:
       'A full-size puzzle. Each row is the digits it lacks, in some order: 240 thousand billion billion ways to fill it in, one of which is right. It opens filtered on "Solved?", and that one is found.',
     filters: { [`B${last + 6}`]: yes },

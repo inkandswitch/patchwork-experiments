@@ -6,9 +6,9 @@ import css from './ui/styles.css?inline';
 
 /**
  * Shows the ambsheet in `handle` inside `element`, for a host (see host.ts). Returns what
- * takes it away again.
+ * takes it away again. `opensAt` is the cell to select at first (A1 if there is none).
  */
-export function mount(handle: AmbsheetHandle, element: HTMLElement, host: Host): () => void {
+export function mount(handle: AmbsheetHandle, element: HTMLElement, host: Host, opensAt?: string): () => void {
   // The styles travel with the sheet (and are all scoped under .ambsheet): Patchwork
   // tools live in the light DOM, with no stylesheet of their own.
   const style = document.createElement('style');
@@ -22,7 +22,7 @@ export function mount(handle: AmbsheetHandle, element: HTMLElement, host: Host):
   frame.append(root);
   element.append(style, frame);
 
-  const dispose = render(() => <App handle={handle} host={host} />, root);
+  const dispose = render(() => <App handle={handle} host={host} opensAt={opensAt} />, root);
 
   return () => {
     dispose();

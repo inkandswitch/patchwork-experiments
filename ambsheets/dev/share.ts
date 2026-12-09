@@ -88,5 +88,5 @@ function standInSharing(): Sharing {
   };
 }
 
-const cleanup = mount(handle as any, document.getElementById('root')!, { sharing: () => standInSharing() });
+const cleanup = mount(handle as any, document.getElementById('root')!, { sharing: () => standInSharing() }, example?.opensAt);
 Object.assign(window, { repo, handle, cleanup });

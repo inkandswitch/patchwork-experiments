@@ -260,6 +260,9 @@ const CAPTION_MAX = 32;
 function captionOf(info: CellInfo, cells: ReadonlyMap<string, CellInfo>): string | undefined {
   for (let col = info.pos.col - 1; col >= 0; col--) {
     const left = cells.get(addrOf({ row: info.pos.row, col }));
+    // (a label reaches across cells like this one, in a row of them, but not past one
+    // that has a name of its own: "Car  car = {…}  =foo + car" doesn't make the last "Car")
+    if (left && left.kind !== 'const' && left.name) return undefined;
     if (left?.kind !== 'const') continue;
     if (typeof left.value !== 'string') return undefined;
     const text = left.value.trim();
