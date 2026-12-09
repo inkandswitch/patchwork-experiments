@@ -51,6 +51,7 @@ export const plugins = [
       { key: "shoreTolerance", label: "Shore tolerance (m)", kind: "number", default: 0.25, min: 0.05, max: 2, step: 0.05 },
       { key: "landTolerance", label: "Land tolerance (m)", kind: "number", default: 1.5, min: 0.1, max: 10, step: 0.1 },
       { key: "deepTolerance", label: "Deep-water tolerance (m)", kind: "number", default: 6, min: 0.5, max: 20, step: 0.5 },
+      // an 8 m grid's choices, until the terrain is read: then its own grid's (source.js heightfieldSpecs)
       { key: "heightfieldCell", label: "Heightfield for depth (m)", kind: "enum", default: 8, options: [{ value: 8, label: "8 m (full)" }, { value: 16, label: "16 m" }, { value: 32, label: "32 m" }] },
       { key: "structures", label: "Docks and breakwaters", kind: "boolean", default: true },
       { key: "marks", label: "Lights, buoys and beacons", kind: "boolean", default: true },

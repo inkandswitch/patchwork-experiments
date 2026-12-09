@@ -1,6 +1,9 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import source from "./source.js";
+import source, { heightfieldSpecs } from "./source.js";
+import { DEFAULTS, heightfieldCells, heightfieldStride } from "./build.js";
+import { GRID as CADBORO } from "./cadboro.js";
+import { GRID as UCLUELET } from "./ucluelet.js";
 import { storeTerrainData, readTerrainData, dataFits } from "./store.js";
 import { parseGLB } from "./glb.js";
 import { sha256Hex } from "./hash.js";
@@ -126,6 +129,51 @@ describe("the terrain-mesh source", () => {
     const k = source.fingerprintDependency(url, f);
     expect(k).toMatch(/^8450:/);
     expect(source.fingerprintDependency(url, { ...f, content: new Uint8Array(f.content) })).toBe(k);
+  });
+});
+
+describe("the heightfield's cell: a choice of the grid's own (params(doc))", () => {
+  const meta = plugins.find((p) => p.id === "terrain-mesh").params.find((p) => p.key === "heightfieldCell");
+
+  it("is the provider's params(doc), and for an 8 m grid exactly what the metadata says before the doc is read", () => {
+    expect(source.params).toBe(heightfieldSpecs);
+    expect(heightfieldSpecs({ grid: { ...CADBORO } })).toEqual([meta]);
+    expect(heightfieldSpecs(terrainDoc())).toEqual([meta]);
+  });
+
+  it("a coarser grid offers its own cell and its multiples, its own the default: the metadata's 8 m isn't one of them", () => {
+    const [spec] = heightfieldSpecs({ grid: { ...UCLUELET } });
+    expect(spec.options).toEqual([
+      { value: 20, label: "20 m (full)" },
+      { value: 40, label: "40 m" },
+      { value: 80, label: "80 m" },
+    ]);
+    expect(spec.default).toBe(20);
+  });
+
+  it("a finer grid that has 8 m keeps it as the default, as a new placement is given it", () => {
+    const [spec] = heightfieldSpecs({ grid: { n: 1025, cell: 4, x0: 0, z0: 0 } });
+    expect(spec.options.map((o) => o.value)).toEqual([4, 8, 16]);
+    expect(spec.default).toBe(DEFAULTS.heightfieldCell);
+  });
+
+  it("offers only what build() takes as it is: each cell's stride divides the grid and gives the cell back", () => {
+    for (const grid of [CADBORO, UCLUELET, { n: 65, cell: 8 }, { n: 7, cell: 12.5 }, { n: 2, cell: 3 }]) {
+      const cells = heightfieldCells(grid);
+      expect(cells[0]).toBe(grid.cell);
+      for (const c of cells) {
+        const stride = heightfieldStride(grid, c);
+        expect((grid.n - 1) % stride).toBe(0);
+        expect(grid.cell * stride).toBe(c);
+      }
+    }
+    // 6 steps take every node or every other, not every fourth; one step, every node only
+    expect(heightfieldCells({ n: 7, cell: 12.5 })).toEqual([12.5, 25]);
+    expect(heightfieldCells({ n: 2, cell: 3 })).toEqual([3]);
+  });
+
+  it("says nothing of a doc with no grid: the metadata's stand", () => {
+    for (const doc of [undefined, {}, { grid: null }, { grid: { n: 1, cell: 8 } }, { grid: { n: 65, cell: 0 } }, { grid: { n: 6.5, cell: 8 } }]) expect(heightfieldSpecs(doc)).toEqual([]);
   });
 });
 

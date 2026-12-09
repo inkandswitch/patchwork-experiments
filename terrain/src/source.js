@@ -4,9 +4,26 @@
 // touches the network: fetching is the tool's (and the template's) job,
 // once, into those file docs.
 
-import { buildTerrain } from "./build.js";
+import { buildTerrain, heightfieldCells, DEFAULTS } from "./build.js";
 import { readTerrainData, dataFits, hasData, asBytes } from "./store.js";
 import { quickHash } from "./hash.js";
+
+/**
+ * `heightfieldCell` as this terrain's grid can carry it (the scene's
+ * `params(doc)`): the grid's own cell and its multiples (build.js
+ * heightfieldCells), in the place of the metadata's, which are an 8 m
+ * grid's. The default is the metadata's 8 m where the grid has it, as a
+ * new placement is given, else the grid's own cell. Nothing for a doc with
+ * no grid.
+ * @param {object} doc  the Terrain doc
+ * @returns {object[]}  ParamSpecs
+ */
+export function heightfieldSpecs(doc) {
+  const cells = heightfieldCells(doc?.grid);
+  if (!cells.length) return [];
+  const options = cells.map((value, i) => ({ value, label: `${value} m${i === 0 ? " (full)" : ""}` }));
+  return [{ key: "heightfieldCell", label: "Heightfield for depth (m)", kind: "enum", default: cells.includes(DEFAULTS.heightfieldCell) ? DEFAULTS.heightfieldCell : cells[0], options }];
+}
 
 // a data file's record without its url: the sha256 names the bytes (and
 // dependencies() / fingerprintDependency cover the files), so a copy of the
@@ -55,6 +72,8 @@ export function stableJson(v) {
 const hashes = new WeakMap();
 
 export default {
+  // reads the doc's grid, which the fingerprint covers (inputs)
+  params: heightfieldSpecs,
   async build({ doc, repo, params }) {
     const d = JSON.parse(JSON.stringify(inputs(doc)));
     if (!hasData(doc) || !doc.data.dem?.url || !doc.data.features?.url) throw new Error("This terrain has no data yet: open it and press Fetch data.");

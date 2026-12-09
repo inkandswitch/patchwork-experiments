@@ -61,6 +61,27 @@ export const DEFAULTS = Object.freeze({
   clouds: true,
 });
 
+/** The nodes a heightfield of `cell` metres steps by through a grid: the nearest whole number of the grid's own cells, at least one. */
+export const heightfieldStride = (grid, cell) => Math.max(1, Math.round(cell / grid.cell));
+
+// every node, every other, every fourth
+const HEIGHTFIELD_STRIDES = [1, 2, 4];
+
+/**
+ * The heightfield cells a grid can carry, finest first: its own cell, and
+ * that twice and four times over where the stride divides its n − 1 steps.
+ * Each is a `heightfieldCell` build() takes as it is, with no rounding and
+ * no throw; a grid with no size has none.
+ * @param {{ n: number, cell: number } | null | undefined} grid
+ * @returns {number[]}  metres
+ */
+export function heightfieldCells(grid) {
+  const n = grid?.n;
+  const cell = grid?.cell;
+  if (!Number.isInteger(n) || n < 2 || !Number.isFinite(cell) || !(cell > 0)) return [];
+  return HEIGHTFIELD_STRIDES.filter((s) => (n - 1) % s === 0).map((s) => cell * s);
+}
+
 /** The GLB's layers (scene README, "GLB conventions"): what can be shown or hidden. The ground is on none: always shown. */
 export const LAYERS = Object.freeze([
   { id: "forest", name: "Forest (canopy and trees)" },
@@ -595,7 +616,7 @@ export function buildTerrain({ doc, dem, features, layers = null, look = null, p
   }
 
   // ─── the heightfield, for whatever needs a depth (sailing: grounding, the anchor) ───
-  const stride = Math.max(1, Math.round(p.heightfieldCell / grid.cell));
+  const stride = heightfieldStride(grid, p.heightfieldCell);
   if ((n - 1) % stride) throw new Error(`A ${p.heightfieldCell} m heightfield doesn't divide the ${grid.cell} m grid.`);
   const hfOut = subsample(n, heights, stride);
   const qOut = subsample(n, quality, stride);
