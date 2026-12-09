@@ -57,7 +57,7 @@ Each extension's own; what it acquires through it goes when it stops. Everything
 | `settled()` | `{ ready, missing, failed, errors }`: `ready`, nothing the doc calls for still on its way; `errors[id]`: why |
 | `content(id)` | what it shows and how it got there, or null: `loaded`, `box` (its frame's), `extras`, `stats`, `root` (drawn); |
 | | `route` (`"built"`, `"file"`, `"scene"`, null), `state` (README.md, "An object's state"), `render` (built: `providerId`, |
-| | `providerName`, `pinned`, `builtAt`, `builtHeads`, `bounds`, `at`, `notes`), `fix` (the `at` fixing it as it is, or null) |
+| | `providerName`, `pinned`, `builtAt`, `builtHeads`, `bounds`, `at`, `notes`, `specs`: its provider's ParamSpecs for the source), `fix` (the `at` fixing it as it is, or null) |
 | `box(target, o?)` | `{ min, max }` or null: an object's, a group's (its members'), the scene's (`null`); `{ hints?, in? }` |
 | `worldOf(id)`, `nameOf(id)` | its drawn matrix; its displayed name |
 | `addObject(url, o)` | → a change function with its new object's `id` |

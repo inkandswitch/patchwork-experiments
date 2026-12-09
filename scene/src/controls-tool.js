@@ -7,7 +7,7 @@
 //
 // Inside a scene the state is the scene's: the controls ask the stage around
 // them with a bubbling `scene:render-context` event (the stage fills in
-// `detail.state` and the object's fixed version, `detail.at`, and calls the
+// `detail.state`, its `detail.specs` and the object's fixed version, `detail.at`, and calls the
 // `detail.tell` they pass whenever either changes, until `detail.stop()`);
 // "Rebuild now" asks it with a cancelable `scene:rebuild`. Alone, with no stage answering, the
 // tool has a render manager of its own (content/render-manager.js) that
@@ -18,6 +18,7 @@
 
 import css from "./styles.css?inline";
 import { createParamForm } from "./shared/param-form.js";
+import { effectiveParams } from "./shared/params.js";
 import { createRenderManager } from "./content/render-manager.js";
 import { realTime } from "./stage/time.js";
 import { handleReadOnly } from "./stage/readonly.js";
@@ -87,12 +88,14 @@ export default function SceneRenderControls(handle, element) {
   let form = null;
   let dead = false;
   let state = null; // the object's content state: the stage's, else its own manager's
+  let specsGiven = null; // the provider's ParamSpecs for this source (its params(doc)), as the manager says them
   let fixed = false; // the scene object is fixed at a version
   let own = null; // alone: { manager, parent } keeping this render
   let stop = null; // in a scene: stop being told
   const offs = [];
-  const tell = (st, at) => {
+  const tell = (st, at, given) => {
     state = st;
+    specsGiven = given ?? null;
     fixed = !!at;
     render();
   };
@@ -109,6 +112,7 @@ export default function SceneRenderControls(handle, element) {
         own = null;
         stop = detail.stop ?? (() => {});
         state = detail.state;
+        specsGiven = detail.specs ?? null;
         fixed = !!detail.at;
       } else if (root.isConnected) keepHere();
     }
@@ -132,6 +136,7 @@ export default function SceneRenderControls(handle, element) {
       },
       onState: (_id, said) => {
         state = said.state;
+        specsGiven = said.specs;
         render();
       },
       onGLB: () => {},
@@ -160,7 +165,8 @@ export default function SceneRenderControls(handle, element) {
     notice.hidden = !missing;
     notice.textContent = missing ? `The “${doc.providerId}” provider isn't installed, so these params can't be edited here.` : "";
 
-    const specs = providerMeta?.params ?? [];
+    // the provider's for this source (its params(doc) follows the doc), through the content state; its metadata's until then
+    const specs = specsGiven ?? providerMeta?.params ?? [];
     const key = JSON.stringify(specs);
     if (!form || form.key !== key) {
       form?.dispose();
@@ -172,7 +178,8 @@ export default function SceneRenderControls(handle, element) {
       );
       form.key = key;
     }
-    form.update(doc.params ?? {});
+    // what build() gets: a value the specs no longer take shows as what it falls back to
+    form.update(effectiveParams(specs, doc.params ?? {}));
     if (!specs.length && !missing) $(".params").dataset.empty = "";
     else delete $(".params").dataset.empty;
 
