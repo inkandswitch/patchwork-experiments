@@ -146,7 +146,8 @@ source-doc body's provider version isn't part of freshness (see the caveats).
 
 **`flow-field-streamlines`**: a rake of `seedCount` seeds per row (0 means the
 doc's `seeds.count`) across the upstream face, in `rakeRows` rows starting at
-`seedHeight` and stepping down by `rowSpacing`. It works for any heading. Each
+`seedHeight` and stepping down by `rowSpacing` (a row outside the domain
+seeds nothing). It works for any heading. Each
 seed is integrated with classical RK4 in arc length (`step` m, up to
 `maxSteps`). A streamline stops on the domain boundary (clipped onto it), at a
 stagnation point, or at a singularity. Polylines are then thinned (a point
@@ -160,6 +161,11 @@ wherever the path turns 2° or runs 0.4 m) and meshed:
 `colorBy` is `speed` or `cp`, and `colormap` is `auto`, `viridis`, `coolwarm`
 or `turbo`. The range is automatic (2nd–98th percentile, centred on 0 for Cp
 on cool–warm) unless you turn `autoRange` off and set `colorMin`/`colorMax`.
+
+In a scene, `seedHeight` and the slice's `height` take their range from the
+flow's own domain (each provider's `params(doc)`, `heightSpecs` in
+`src/scene-build.js`): its z, in the form and on the handle dragged in the
+scene. The metadata's ±10 m stands until the flow is read.
 
 **`flow-field-slice`**: a grid at `height` (clamped into the domain) with
 `resolution` cells along the longer side, coloured like the streamlines,

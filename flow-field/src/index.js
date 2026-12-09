@@ -48,7 +48,8 @@ export const plugins = [
     // upstream build on the main thread)
     cost: "expensive",
     version: VERSION,
-    // dragged in the scene: the seed rake's height, up the field's z (the GLB's +Y)
+    // dragged in the scene: the seed rake's height, up the field's z (the GLB's +Y), within the flow's
+    // own domain once it is read (scene-build.js heightSpecs)
     handles: [{ param: "seedHeight", axis: [0, 1, 0], label: "Seed height" }],
     async load() {
       return (await import("./scene-streamlines.js")).default;
@@ -64,7 +65,7 @@ export const plugins = [
     params: SLICE_PARAMS,
     cost: "expensive",
     version: VERSION,
-    // dragged in the scene: the slice plane's height, up the field's z (the GLB's +Y)
+    // dragged in the scene: the slice plane's height, up the field's z (the GLB's +Y), within the flow's own domain
     handles: [{ param: "height", axis: [0, 1, 0], label: "Slice height" }],
     async load() {
       return (await import("./scene-slice.js")).default;

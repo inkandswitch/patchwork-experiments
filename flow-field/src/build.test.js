@@ -4,6 +4,7 @@ import { buildSlice, MAX_SLICE_RESOLUTION } from "./build-slice.js";
 import { flowFingerprint, stableStringify } from "./fingerprint.js";
 import { parseGLB, encodeGLB } from "./glb.js";
 import { RANKINE_SEED, FlowFieldDatatype } from "./datatype.js";
+import { DEFAULT_DOMAIN } from "./field.js";
 import streamSource from "./scene-streamlines.js";
 import sliceSource from "./scene-slice.js";
 import { plugins } from "./index.js";
@@ -171,6 +172,40 @@ describe("flow-field-slice", () => {
   it("clamps the height into the domain", () => {
     const { meta } = buildSlice(seedDoc(), { height: 99, resolution: 10, mask: false });
     expect(meta.bounds.max[1]).toBeCloseTo(4, 6);
+  });
+});
+
+describe("the height params: the flow's own range (params(doc))", () => {
+  const meta = (id) => plugins.find((p) => p.id === id);
+  const spec = (id, key) => meta(id).params.find((s) => s.key === key);
+
+  it("each provider gives the param its handle drags the domain's z for a range, the rest as the metadata says", () => {
+    const doc = seedDoc(); // z from -4 to 4
+    expect(streamSource.params(doc)).toEqual([{ ...spec("flow-field-streamlines", "seedHeight"), min: -4, max: 4 }]);
+    expect(sliceSource.params(doc)).toEqual([{ ...spec("flow-field-slice", "height"), min: -4, max: 4 }]);
+    for (const [id, source] of [["flow-field-streamlines", streamSource], ["flow-field-slice", sliceSource]]) expect(source.params(doc).map((s) => s.key)).toEqual(meta(id).handles.map((h) => h.param));
+    expect(structuredClone(sliceSource.params(doc))).toEqual(sliceSource.params(doc));
+  });
+
+  it("a domain that doesn't reach the metadata's default has the default held into it, as a stored one is", () => {
+    const [s] = sliceSource.params({ domain: { min: [-6, -6, 2], max: [16, 6, 10] } });
+    expect([s.min, s.max, s.default]).toEqual([2, 10, 2]);
+  });
+
+  it("a doc with no domain has the default one, as its builds do", () => {
+    const [s] = streamSource.params({});
+    expect([s.min, s.max, s.default]).toEqual([DEFAULT_DOMAIN.min[2], DEFAULT_DOMAIN.max[2], 0]);
+    expect(streamSource.params(undefined)).toEqual(streamSource.params({}));
+  });
+
+  it("the range is where a height means something: a rake at its ends seeds, one past them seeds nothing", () => {
+    const doc = seedDoc();
+    const [s] = streamSource.params(doc);
+    const seeds = (seedHeight) => computeStreamlines(doc, { seedHeight, rakeRows: 1, maxSteps: 10 }).seeds.length;
+    expect(seeds(s.min)).toBeGreaterThan(0);
+    expect(seeds(s.max)).toBeGreaterThan(0);
+    expect(seeds(s.max + 0.1)).toBe(0);
+    expect(seeds(s.min - 0.1)).toBe(0);
   });
 });
 
