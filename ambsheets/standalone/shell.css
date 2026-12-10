@@ -50,13 +50,14 @@ noscript {
   height: 100%;
 }
 
-.shell button,
-.shell input {
+/* (the shell's own controls only: the sheet inside it has its own look, which these would
+   otherwise round the corners of) */
+.shell :where(.masthead, .shelf) :where(button, input) {
   font: inherit;
   color: inherit;
 }
 
-.shell button {
+.shell :where(.masthead, .shelf) button {
   padding: 3px 9px;
   border: 1px solid var(--shell-border);
   border-radius: 5px;
@@ -64,7 +65,7 @@ noscript {
   cursor: pointer;
 }
 
-.shell button:hover {
+.shell :where(.masthead, .shelf) button:hover {
   background: var(--shell-hover);
 }
 
@@ -84,26 +85,44 @@ noscript {
   border-bottom: 1px solid var(--shell-border);
 }
 
-.masthead h1 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
-.masthead p {
+.masthead .title {
   flex: 1;
-  min-width: 0;
-  margin: 0;
-  color: var(--shell-muted);
-  overflow: hidden;
+  min-width: 6em;
+  padding: 2px 5px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: none;
+  font-size: 15px;
+  font-weight: 600;
   text-overflow: ellipsis;
+}
+
+.masthead .title:hover {
+  border-color: var(--shell-border);
+}
+
+.masthead .notice {
+  color: var(--shell-muted);
+  font-size: 12px;
+}
+
+.sheet-actions {
+  display: flex;
+  gap: 6px;
   white-space: nowrap;
 }
 
-.masthead a {
-  color: inherit;
-  white-space: nowrap;
+.shell .sheet-actions .delete {
+  margin-left: 10px;
+  border-color: transparent;
+  background: none;
+  color: var(--shell-muted);
+}
+
+.shell .sheet-actions .delete:hover {
+  border-color: color-mix(in oklch, #d1242f, var(--editor-fill) 50%);
+  background: none;
+  color: color-mix(in oklch, #d1242f, var(--editor-line) 20%);
 }
 
 /* The Sheets button puts the list away and brings it back. */
@@ -111,7 +130,7 @@ noscript {
   background: var(--shell-chosen);
 }
 
-@media (min-width: 1001px) {
+@media (min-width: 1201px) {
   .shell[data-list-hidden] {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -131,6 +150,24 @@ noscript {
   overflow-y: auto;
   border-right: 1px solid var(--shell-border);
   background: var(--shell-panel);
+}
+
+.shelf .about {
+  margin: 0 6px 18px;
+}
+
+.shelf .about h1 {
+  margin: 0 0 3px;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.shelf .about p {
+  margin: 0;
+  color: var(--shell-muted);
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 .shelf h2 {
@@ -202,6 +239,13 @@ noscript {
   font-size: 12px;
 }
 
+.shelf .kept a {
+  display: inline;
+  padding: 0;
+  color: inherit;
+  text-decoration: underline;
+}
+
 /* ---------- the sheet ---------- */
 
 main {
@@ -209,41 +253,6 @@ main {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-}
-
-.sheet-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 12px;
-  border-bottom: 1px solid var(--shell-border);
-}
-
-.sheet-bar .title {
-  flex: 1;
-  min-width: 6em;
-  padding: 2px 5px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: none;
-  font-size: 15px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-}
-
-.sheet-bar .title:hover {
-  border-color: var(--shell-border);
-}
-
-.sheet-bar .notice {
-  color: var(--shell-muted);
-  font-size: 12px;
-}
-
-.sheet-actions {
-  display: flex;
-  gap: 6px;
-  white-space: nowrap;
 }
 
 .sheet {
@@ -274,7 +283,7 @@ main {
 
 /* The sheet needs the width (it has three columns of its own), so the shelf is put away
    behind a button. */
-@media (max-width: 1000px) {
+@media (max-width: 1200px) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -301,23 +310,24 @@ main {
 
 }
 
-/* On a phone the line of explanation makes room, and the sheet's buttons go under its title. */
+/* On a phone the sheet's buttons go under its title. */
 @media (max-width: 700px) {
-  .masthead p {
-    visibility: hidden;
-  }
-
-  .sheet-bar {
+  .masthead {
     flex-wrap: wrap;
     gap: 6px;
     padding: 6px 8px;
   }
 
-  .sheet-bar .title {
-    flex-basis: 100%;
+  .masthead .title {
+    flex: 1 1 0;
   }
 
   .sheet-actions {
+    flex-basis: 100%;
     flex-wrap: wrap;
+  }
+
+  .shell .sheet-actions .delete {
+    margin-left: auto;
   }
 }

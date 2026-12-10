@@ -241,6 +241,36 @@ export function summarize(
 }
 
 /**
+ * Every distinct value of a cell, counted from its column, most common first: for cells
+ * with too many values for amb-engine to list (see Summary.values), so that they can still
+ * be filtered on. Costs a pass over the scenarios, so callers keep the result.
+ */
+export function valueCounts(view: View, addr: string): ValueCount[] {
+  const counts = new Map<string, ValueCount>();
+  const column = view.all.columns[addr];
+  if (!column) return [];
+  for (let i = 0; i < view.all.n; i++) {
+    const value = column[i];
+    const key = valueKey(value);
+    const entry = counts.get(key);
+    if (entry) entry.count++;
+    else counts.set(key, { value, key, count: 1, passing: 0 });
+  }
+  const { matching, mask } = view;
+  const matched = matching.columns[addr] ?? [];
+  for (let i = 0; i < matching.n; i++) {
+    if (mask && !mask[i]) continue;
+    const value = matched[i];
+    const key = valueKey(value);
+    const entry = counts.get(key);
+    if (entry) entry.passing++;
+    // (a value that only turned up among the scenarios that were sought out)
+    else counts.set(key, { value, key, count: 0, passing: 1 });
+  }
+  return [...counts.values()].sort((a, b) => b.count - a.count || b.passing - a.passing);
+}
+
+/**
  * Puts a cell's distinct values in a stable order, so they don't jump around while
  * samples are still arriving: an amb's values in the order they were written, numbers
  * ascending, and everything else alphabetically.
@@ -278,7 +308,10 @@ export interface NumberSummary extends Stats {
 }
 
 export interface Histogram {
-  /** Side by side, from `bins[0].x0` to the last one's `x1`. Not all need be as wide: see `density`. */
+  /**
+   * In order, from `bins[0].x0` to the last one's `x1`: side by side, except when there are
+   * only a few numbers, which get a bin each (see `layOut`). Not all need be as wide: see `density`.
+   */
   bins: Bin[];
   /** The smallest and the largest number there is (among all the scenarios, and the matching ones). */
   min: number;
@@ -396,6 +429,25 @@ function layOut(span: Span, numBins: number): { bins: Bin[]; indexOf: (value: nu
   const bin = (x0: number, x1: number): Bin => ({ x0, x1, count: 0, passing: 0 });
   if (max === min) return { bins: [bin(min - 0.5, min + 0.5)], indexOf: () => 0 };
 
+  // A few numbers (2,800, 3,700 and 4,200) get a bar each, centred on it and as wide as
+  // the closest two are apart. On their grid (of 100s) they would be three slivers among
+  // a dozen empty bins, which is mostly a picture of numbers that can't happen. The space
+  // left between bars is still to scale: 3,700 is closer to 4,200 than to 2,800.
+  // (Unless two of them are so close that their bars would be slivers anyway: then they
+  // share bins as any other numbers do.)
+  const few = span.distinct();
+  if (few && few.length > 1 && few.length <= numBins) {
+    let gap = Infinity;
+    for (let i = 1; i < few.length; i++) gap = Math.min(gap, few[i] - few[i - 1]);
+    if (gap >= (max - min) / numBins) {
+      const index = new Map(few.map((value, i) => [value, i]));
+      return {
+        bins: few.map((value) => bin(value - gap / 2, value + gap / 2)),
+        indexOf: (value) => index.get(value) ?? 0,
+      };
+    }
+  }
+
   if (step > 0) {
     const pointOf = (value: number) => Math.round((value - min) / step);
     const points = pointOf(max) + 1;
@@ -419,6 +471,9 @@ function layOut(span: Span, numBins: number): { bins: Bin[]; indexOf: (value: nu
 /** Numbers on a grid with more points than this are binned like any others: it would make no visible difference. */
 const MAX_GRID_POINTS = 10_000;
 
+/** Up to how many different numbers a Span keeps track of them (more than a histogram has bins). */
+const FEW_NUMBERS = 64;
+
 /** What some numbers span, and the grid they lie on, if they lie on one. */
 class Span {
   min = Infinity;
@@ -434,8 +489,19 @@ class Span {
   /** One of the numbers, which the others' distances are measured from. */
   private origin: number | null = null;
   private onGrid = true;
+  /** The different numbers, as long as there are only a few. */
+  private few: Set<number> | null = new Set();
+
+  /** The different numbers in order, if there are no more than FEW_NUMBERS of them. */
+  distinct(): number[] | null {
+    return this.few && [...this.few].sort((a, b) => a - b);
+  }
 
   add(value: number) {
+    if (this.few && !this.few.has(value)) {
+      this.few.add(value);
+      if (this.few.size > FEW_NUMBERS) this.few = null;
+    }
     if (value < this.min) this.min = value;
     if (value > this.max) this.max = value;
     if (this.whole && !Number.isInteger(value)) this.whole = false;
@@ -497,17 +563,27 @@ class Accumulator {
   }
 }
 
-export type Aggregation = 'avg' | 'sum' | 'count' | 'min' | 'max';
+/** What to show in each cell of a table: for numbers, an average and so on; for true/false, how often it is true. */
+export type Aggregation = 'avg' | 'sum' | 'count' | 'min' | 'max' | 'true';
 
 export interface PivotCell {
   /** Scenarios in this cell of the table, and how many matching scenarios fall in it. */
   scenarios: number;
   passing: number;
+  /**
+   * True when the aggregates below are of the matching scenarios only: while filtering,
+   * for a cell that has some. (One that has none keeps those of all its scenarios, shown
+   * as out of play.)
+   */
+  matched: boolean;
   /** Aggregates over the numeric values of those scenarios. */
   count: number;
   sum: number;
   min: number;
   max: number;
+  /** Of those scenarios, in how many the value is true or false, and in how many true. */
+  booleans: number;
+  trues: number;
 }
 
 export interface Pivot {
@@ -519,6 +595,8 @@ export interface Pivot {
   yChoices: number[];
   /** cells[y][x] */
   cells: PivotCell[][];
+  /** What the cell's values are, which decides what a table of them can show. */
+  kind: 'number' | 'boolean' | 'other';
 }
 
 /** The ambs a cell depends on that can serve as the axes of a table. */
@@ -532,44 +610,67 @@ export function tableDimensions(run: Run, info: CellInfo): AmbInfo[] {
 export function pivot(view: View, addr: string, x: AmbInfo, y: AmbInfo | null): Pivot {
   const { all: run, matching, mask } = view;
   const separate = isFocused(view);
+  const filtering = isFiltering(view);
   // (a value that is repeated in an amb, or weighted, gets one column, not several)
   const xOptions = options(x.spec);
   const yOptions = y ? options(y.spec) : null;
   const xSize = xOptions.first.length;
   const ySize = yOptions ? yOptions.first.length : 1;
-  const cells: PivotCell[][] = Array.from({ length: ySize }, () =>
-    Array.from({ length: xSize }, () => ({
-      scenarios: 0,
-      passing: 0,
-      count: 0,
-      sum: 0,
-      min: Infinity,
-      max: -Infinity,
-    })),
-  );
+  const blank = () => ({ count: 0, sum: 0, min: Infinity, max: -Infinity, booleans: 0, trues: 0 });
+  type Tally = ReturnType<typeof blank>;
+  const add = (t: Tally, value: unknown) => {
+    if (typeof value === 'number') {
+      t.count++;
+      t.sum += value;
+      if (value < t.min) t.min = value;
+      if (value > t.max) t.max = value;
+    } else if (typeof value === 'boolean') {
+      t.booleans++;
+      if (value) t.trues++;
+    }
+  };
+  // Of every scenario in each cell of the table, and of the matching ones: a cell that has
+  // matching scenarios shows what they come to (under a filter of "54 or more", the totals
+  // of 54 or more), and one that has none what all of its scenarios do, out of play.
+  const grid = <T,>(make: () => T) => Array.from({ length: ySize }, () => Array.from({ length: xSize }, make));
+  const alls = grid(blank);
+  const matchings = grid(blank);
+  const scenarios = grid(() => 0);
+  const passing = grid(() => 0);
 
   const column = run.columns[addr];
   const xs = run.columns[x.key];
   const ys = y ? run.columns[y.key] : null;
   for (let i = 0; i < run.n; i++) {
-    const cell = cells[ys ? yOptions!.slot[ys[i]] : 0][xOptions.slot[xs[i]]];
-    cell.scenarios++;
-    if (!separate && (!mask || mask[i])) cell.passing++;
-    const value = column[i];
-    if (typeof value === 'number') {
-      cell.count++;
-      cell.sum += value;
-      if (value < cell.min) cell.min = value;
-      if (value > cell.max) cell.max = value;
+    const [r, c] = [ys ? yOptions!.slot[ys[i]] : 0, xOptions.slot[xs[i]]];
+    scenarios[r][c]++;
+    add(alls[r][c], column[i]);
+    if (!separate && filtering && (!mask || mask[i])) {
+      passing[r][c]++;
+      add(matchings[r][c], column[i]);
     }
   }
   if (separate) {
-    const mxs = matching.columns[x.key];
+    const [mcolumn, mxs] = [matching.columns[addr], matching.columns[x.key]];
     const mys = y ? matching.columns[y.key] : null;
     for (let i = 0; i < matching.n; i++) {
-      if (!mask || mask[i]) cells[mys ? yOptions!.slot[mys[i]] : 0][xOptions.slot[mxs[i]]].passing++;
+      if (mask && !mask[i]) continue;
+      const [r, c] = [mys ? yOptions!.slot[mys[i]] : 0, xOptions.slot[mxs[i]]];
+      passing[r][c]++;
+      add(matchings[r][c], mcolumn[i]);
     }
   }
+  const cells: PivotCell[][] = alls.map((row, r) =>
+    row.map((all, c) => {
+      const matched = filtering && passing[r][c] > 0;
+      return {
+        scenarios: scenarios[r][c],
+        passing: filtering ? passing[r][c] : scenarios[r][c],
+        matched,
+        ...(matched ? matchings[r][c] : all),
+      };
+    }),
+  );
 
   return {
     xLabels: xOptions.labels,
@@ -577,11 +678,17 @@ export function pivot(view: View, addr: string, x: AmbInfo, y: AmbInfo | null): 
     xChoices: xOptions.first,
     yChoices: yOptions ? yOptions.first : [],
     cells,
+    kind: cells.some((row) => row.some((cell) => cell.count > 0))
+      ? 'number'
+      : cells.some((row) => row.some((cell) => cell.booleans > 0))
+        ? 'boolean'
+        : 'other',
   };
 }
 
 export function aggregate(cell: PivotCell, aggregation: Aggregation): number | null {
-  if (aggregation === 'count') return cell.scenarios;
+  if (aggregation === 'count') return cell.matched ? cell.passing : cell.scenarios;
+  if (aggregation === 'true') return cell.booleans === 0 ? null : cell.trues / cell.booleans;
   if (cell.count === 0) return null;
   switch (aggregation) {
     case 'avg':

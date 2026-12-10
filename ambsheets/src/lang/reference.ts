@@ -44,7 +44,7 @@ export const FUNCTIONS: FunctionDoc[] = [
       },
     ],
     summary:
-      'A normally distributed number (a bell curve). There are infinitely many possible values, so the sheet is sampled (Monte Carlo).',
+      'A normally distributed number (a bell curve). There are infinitely many possible values, so the scenarios of the sheet are sampled at random (the Monte Carlo method).',
     example: '=normal(100, 15)',
     keywords: ['distribution', 'random', 'gaussian', 'bell', 'probability', 'uncertain'],
   },
@@ -93,6 +93,18 @@ export const FUNCTIONS: FunctionDoc[] = [
       'The values in some order, as a range: one scenario for every possible order. Take it apart with INDEX. Good for puzzles and for "who does what" assignments.',
     example: '=permutation(1, 2, 3, 4)',
     keywords: ['shuffle', 'order', 'arrangement', 'assignment', 'random'],
+  },
+  {
+    name: 'combination',
+    category: 'Several values',
+    params: [
+      { name: 'how many', doc: 'How many of the values to choose.' },
+      { name: 'values', doc: 'Values, cells or ranges (which must not vary) to choose them from.', rest: true },
+    ],
+    summary:
+      'Some of the values, in no particular order, as a range: one scenario for every way of choosing them. A hand of cards is combination(5, deck): 2,598,960 hands, where a permutation of the deck would have a scenario for every order of all 52 cards.',
+    example: '=combination(2, "Ann", "Bo", "Cy", "Di")',
+    keywords: ['subset', 'deal', 'hand', 'draw', 'pick', 'sample', 'without', 'committee'],
   },
   {
     name: 'ambify',

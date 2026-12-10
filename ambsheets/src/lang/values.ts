@@ -74,22 +74,46 @@ export function printNumber(num: number): string {
   return numberFormat.format(Number.isInteger(num) ? num : roundToSignificantFigures(num, 4));
 }
 
+/**
+ * An estimate, to as many figures as an estimate from a sample is worth: two (5.5, 0.012,
+ * 89), or three from 100 up (13,700). More would claim a precision it hasn't got.
+ */
+export function printApprox(num: number): string {
+  if (!Number.isFinite(num) || num === 0) return printNumber(num);
+  return printNumber(Number(num.toPrecision(Math.abs(num) >= 100 ? 3 : 2)));
+}
+
+/** Ranges of up to this many cells are printed value by value. */
+const RANGE_SPELLED_OUT = 6;
+
+/** What shape a range is, in words: "5 values", "2 × 36 values". */
+export function printRangeShape(range: RawValue[][]): string {
+  const height = range.length;
+  const width = height === 0 ? 0 : range[0].length;
+  return width === 1 || height === 1 ? `${printNumber(width * height)} values` : `${width} × ${height} values`;
+}
+
 export function printValue(value: RawValue | undefined): string {
   if (value === null || value === undefined) return '';
   if (isRange(value)) {
-    const height = value.length;
-    const width = height === 0 ? 0 : value[0].length;
-    return `[${width}x${height} range]`;
+    // A few values are spelled out (a hand of cards, in one scenario); more are described.
+    const cells = value.flat();
+    if (cells.length <= RANGE_SPELLED_OUT) return `[${cells.map((cell) => printValue(cell)).join(', ')}]`;
+    return `[${printRangeShape(value)}]`;
   }
   if (typeof value === 'number') return printNumber(value);
   return value.toString();
 }
 
 /**
- * How much of `n` things `count` of them are, as a percentage with one decimal. Something
- * that did turn up is never "0.0%", and something that didn't always is never "100.0%".
+ * How much of `n` things `count` of them are, as a percentage with one decimal. None and
+ * all are exact (0%, 100%); something that did turn up is never "0.0%", and something that
+ * didn't always is never "100.0%".
  */
 export function printPercent(count: number, n: number): string {
+  // None and all are exact, so they say so: 0%, 100%.
+  if (count <= 0) return '0%';
+  if (count >= n) return '100%';
   const percent = (count / Math.max(1, n)) * 100;
   if (count > 0 && percent < 0.05) return '<0.1%';
   if (count < n && percent >= 99.95) return '>99.9%';
@@ -101,7 +125,21 @@ export function printShare(p: number): string {
   if (!(p > 0)) return 'none of the';
   if (p >= 0.01) return `${(p * 100).toFixed(1)}% of`;
   if (p >= 0.001) return `${parseFloat((p * 100).toPrecision(2))}% of`;
-  return `1 in ${printCount(parseFloat((1 / p).toPrecision(2)))}`;
+  return `1 in ${printShort(parseFloat((1 / p).toPrecision(2)))}`;
+}
+
+/**
+ * A count in few characters, for where room is short: 7,998, 56k, 2.6M, 60M. Below
+ * 10,000 it is the number itself; above, two figures are about all anyone reads anyway.
+ * (The number in full belongs in a tooltip nearby.)
+ */
+export function printShort(n: number): string {
+  if (!Number.isFinite(n)) return '∞';
+  if (n < 1e4) return numberFormat.format(n);
+  if (n >= 1e12) return printCount(n);
+  const [unit, letter] = n >= 1e9 ? [1e9, 'B'] : n >= 1e6 ? [1e6, 'M'] : [1e3, 'k'];
+  const x = n / unit;
+  return `${x < 10 ? +x.toFixed(1) : Math.round(x)}${letter}`;
 }
 
 /** A count that may be astronomically large (or infinite), for status messages. */

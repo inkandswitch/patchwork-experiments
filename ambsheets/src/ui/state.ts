@@ -4,7 +4,7 @@ import { createContext, createEffect, createMemo, createSignal, onCleanup, untra
 import type { AmbsheetDoc, AmbsheetHandle } from '../datatype';
 import type { Host } from '../host';
 import { moveRefs, shiftAddr, type StructuralEdit } from '../lang/rewrite';
-import { MAX_COLS, addrOf, valueKey, type Pos, type RawValue } from '../lang/values';
+import { MAX_COLS, addrOf, posOf, valueKey, type Pos, type RawValue } from '../lang/values';
 import { cellText, compileSheet, type AmbInfo, type CellInfo } from '../model/compile';
 import {
   countMatching,
@@ -19,6 +19,7 @@ import {
 import { keepCount, keptCount, sheetName, worthKeeping } from '../model/answers';
 import { BLOCK, blocksOf, canCountExactly, type ExactCount } from '../model/exact';
 import type { Focus } from '../model/focus';
+import type { Found } from '../model/remote';
 import { decodeFilters, encodeFilters, filtersSignature } from '../model/savedFilters';
 import { createAssist } from './assistState';
 import { createBackend } from './backend';
@@ -79,7 +80,8 @@ const FOCUS_TARGET = 20_000;
 
 export type SheetState = ReturnType<typeof createSheetState>;
 
-export function createSheetState(handle: AmbsheetHandle, host: Host) {
+/** `opensAt`: the cell to select at first (an example's answer: see examples.ts). A1 otherwise. */
+export function createSheetState(handle: AmbsheetHandle, host: Host, opensAt?: string) {
   // --- the document ---
 
   const [doc, setDoc] = createSignal<AmbsheetDoc | undefined>(handle.doc(), { equals: false });
@@ -150,23 +152,45 @@ export function createSheetState(handle: AmbsheetHandle, host: Host) {
   // asked for when there is a lot left to do; what comes back is added to it. Where
   // there is nobody to share with, nothing is ever asked for.
   const sharing = host.sharing(handle, doc);
-  const sharedRun = new SharedWork(sharing.env, (found) => backend.addToRun(found));
-  const sharedFocus = new SharedWork(sharing.env, (found) => backend.addToFocus(found));
+  // Who helped with each kind of work: of the scenarios that came from pieces (each
+  // work's `helped`), how many were done by other people rather than by this machine's
+  // other cores. Counted as the pieces arrive, so that turning sharing on or off later
+  // doesn't change who is credited with what was already done. (Back to nothing when
+  // the work starts over, which is when its `helped` is back to nothing.)
+  const [byOthers, setByOthers] = createSignal({ run: 0, focus: 0, exact: 0 });
+  const tally = (work: keyof ReturnType<typeof byOthers>, found: Found) => {
+    if (found.by === 'others') setByOthers((was) => ({ ...was, [work]: was[work] + found.n }));
+  };
+  const restart = (work: keyof ReturnType<typeof byOthers>, helped: number) => {
+    if (helped === 0 && untrack(byOthers)[work] !== 0) setByOthers((was) => ({ ...was, [work]: 0 }));
+  };
+  const sharedRun = new SharedWork(sharing.env, (found) => {
+    tally('run', found);
+    backend.addToRun(found);
+  });
+  const sharedFocus = new SharedWork(sharing.env, (found) => {
+    tally('focus', found);
+    backend.addToFocus(found);
+  });
   /** How many blocks the count that is going on is of. Its k-th piece is the k-th block from the last. */
   let blocks = 0;
-  const sharedExact = new SharedWork(sharing.env, (found, k) =>
-    backend.addToExact(blocks - 1 - k, { checked: found.n, matching: found.matching ?? 0 }),
-  );
+  const sharedExact = new SharedWork(sharing.env, (found, k) => {
+    tally('exact', found);
+    backend.addToExact(blocks - 1 - k, { checked: found.n, matching: found.matching ?? 0 });
+  });
   const backend = createBackend({
     onRun(run) {
+      restart('run', run.helped);
       setRun(run);
       if (run.mode === 'montecarlo') sharedRun.seen(run);
     },
     onFocus(focus) {
+      restart('focus', focus.helped);
       setFocus(focus);
       sharedFocus.seen(focus);
     },
     onExact(count) {
+      restart('exact', count.helped);
       setExact(count);
       sharedExact.seen({ n: count.checked, helped: count.helped, target: count.cardinality, done: count.done });
       // (a long count is kept in the document, for next time and for everyone: model/answers.ts)
@@ -305,7 +329,7 @@ export function createSheetState(handle: AmbsheetHandle, host: Host) {
    * machine is begun when help turns up, and given up when the help it needed goes.)
    */
   const countable = createMemo(() => {
-    sharing.on(), sharing.machines();
+    sharing.on(), sharing.others();
     return canCountExactly(compiled(), 1 + sharing.env.slots());
   });
 
@@ -383,16 +407,58 @@ export function createSheetState(handle: AmbsheetHandle, host: Host) {
     const [k, n] = [scenarioIndex(), steps().length];
     if (k !== null && n > 0) setScenarioIndex((k + by + n) % n);
   };
+  /**
+   * How a value that none of the matching scenarios has is shown (data-out): ruled out
+   * (''), when every scenario was checked; only not seen yet ('unseen'), when they are a
+   * sample, and it may yet turn up (a card in a straight flush, mid-search). Undefined for
+   * a value some matching scenario has.
+   */
+  const outness = (passing: number): '' | 'unseen' | undefined =>
+    passing > 0 ? undefined : run().mode === 'montecarlo' ? 'unseen' : '';
   /** The filters that apply to cells that (still) vary. */
   const activeFilters = createMemo(() => [...filters().keys()].filter((addr) => addr in run().columns));
 
+  /** The order text values are listed in, by cell (see commonestFirst). */
+  const textOrders = new Map<string, string[]>();
   const summaries = createMemo(() => {
     const r = run();
     const v = view();
+    const f = focus();
+    // (the order is settled once the counts are: the sample is in, and so are the scenarios
+    // sought out, if they are being; and not while a value is pointed at, under the pointer)
+    const settled = r.done && (!f || f.phase !== 'sampling' || f.done) && !hover();
+    const filtered = filters().size > 0 && isFiltering(v);
     const result = new Map<string, Summary>();
-    for (const { id, spec, margin } of r.compiled.subjects) result.set(id, summarize({ addr: id, spec, margin }, v));
+    for (const { id, spec, margin } of r.compiled.subjects) {
+      const summary = summarize({ addr: id, spec, margin }, v);
+      result.set(id, spec?.kind === 'discrete' ? summary : commonestFirst(id, summary, settled, filtered));
+    }
     return result;
   });
+
+  /**
+   * Text values are listed most common first (High card, One pair, ...): what is likely is
+   * what is looked for first, and the bars behind them then read as a ranking. While
+   * filtering, what is most common among the matching scenarios comes first: what the
+   * filters leave is never behind a "Show more". (Numbers stay in order, and an amb's values
+   * in the order they were written.) While samples are still arriving the counts shift, so
+   * the order is kept as it was until they are settled: rows mustn't swap places under the
+   * pointer.
+   */
+  function commonestFirst(id: string, summary: Summary, settled: boolean, filtered: boolean): Summary {
+    const values = summary.values;
+    if (!values || values.length < 2 || !values.every((v) => typeof v.value === 'string')) return summary;
+    let order = textOrders.get(id);
+    const same = order !== undefined && order.length === values.length && values.every((v) => order!.includes(v.key));
+    if (settled || !same) {
+      order = [...values]
+        .sort((a, b) => (filtered ? b.passing - a.passing : 0) || b.count - a.count)
+        .map((v) => v.key);
+      textOrders.set(id, order);
+    }
+    const at = new Map(order!.map((key, i) => [key, i]));
+    return { ...summary, values: [...values].sort((a, b) => at.get(a.key)! - at.get(b.key)!) };
+  }
 
   function setFilter(addr: string, filter: Filter | null) {
     const next = new Map(filters());
@@ -433,7 +499,8 @@ export function createSheetState(handle: AmbsheetHandle, host: Host) {
 
   // --- selection and editing ---
 
-  const [selection, setSelection] = createSignal<Selection>({ row: 0, col: 0, row2: 0, col2: 0 });
+  const start = opensAt ? posOf(opensAt) : { row: 0, col: 0 };
+  const [selection, setSelection] = createSignal<Selection>({ ...start, row2: start.row, col2: start.col });
   const [edit, setEdit] = createSignal<Edit | null>(null);
   const activeAddr = createMemo(() => addrOf(selection()));
   const activeInfo = createMemo((): CellInfo | undefined => run().compiled.cells.get(activeAddr()));
@@ -449,6 +516,9 @@ export function createSheetState(handle: AmbsheetHandle, host: Host) {
     setSelection({ row, col: 0, row2: row, col2: Math.max(0, numCols() - 1), quiet: true });
   const selectCol = (col: number) =>
     setSelection({ row: 0, col, row2: Math.max(0, numRows() - 1), col2: col, quiet: true });
+  /** Every cell of the sheet (Cmd/Ctrl+A, or the corner above the row numbers). */
+  const selectAll = () =>
+    setSelection({ row: 0, col: 0, row2: Math.max(0, numRows() - 1), col2: Math.max(0, numCols() - 1), quiet: true });
 
   const selectedRect = createMemo(() => {
     const s = selection();
@@ -600,6 +670,14 @@ export function createSheetState(handle: AmbsheetHandle, host: Host) {
     mode,
     samples,
     sharing,
+    /**
+     * Who helped with some work, of the `helped` scenarios that came from pieces: this
+     * machine's other cores, and other people (see byOthers).
+     */
+    helpers: (work: 'run' | 'focus' | 'exact', helped: number) => {
+      const others = Math.min(helped, byOthers()[work]);
+      return { cores: helped - others, others };
+    },
     setEvaluation,
     resample: () => setSeed(Math.random()),
     sampleMore: () => backend.sampleMore(samples()),
@@ -625,6 +703,7 @@ export function createSheetState(handle: AmbsheetHandle, host: Host) {
     scenarioValue,
     setScenario,
     stepScenario,
+    outness,
     focus,
     exact,
     focusEnabled,
@@ -644,6 +723,7 @@ export function createSheetState(handle: AmbsheetHandle, host: Host) {
     fillDown,
     fillRight,
     selectRow,
+    selectAll,
     selectCol,
     menu,
     setMenu,

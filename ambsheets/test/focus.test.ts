@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from 'vitest';
 import { printShare, valueKey, type RawValue } from '../src/lang/values';
-import { histogram, pivot, summarize, viewOf, type Filter, type Filters, type View } from '../src/model/analysis';
+import { aggregate, histogram, pivot, summarize, viewOf, type Filter, type Filters, type View } from '../src/model/analysis';
 import { compileSheet } from '../src/model/compile';
 import { conditionsFor, findMatching } from '../src/model/focus';
 import { evaluate } from '../src/model/run';
@@ -95,7 +95,7 @@ describe('finding scenarios that match filters', () => {
     // P(total >= 54) = 1 in 7,560
     expect(focus.probability * 7_560).toBeGreaterThan(0.75);
     expect(focus.probability * 7_560).toBeLessThan(1.3);
-    expect(printShare(focus.probability)).toMatch(/^1 in \d+,\d00$/);
+    expect(printShare(focus.probability)).toMatch(/^1 in (\d,\d00|\d+(\.\d)?k)$/);
 
     // The scenarios that were found stand in for "the ones that match" in every summary.
     const view: View = { all: run, matching: focus, mask: null };
@@ -123,6 +123,12 @@ describe('finding scenarios that match filters', () => {
     const matchingInTable = table.cells.flat().reduce((sum, cell) => sum + cell.passing, 0);
     expect(matchingInTable).toBe(5_000);
     expect(table.cells[0][0].passing).toBe(0); // two ones can't be part of a total of 54
+    // a cell of the table with matching scenarios shows what they come to: totals of 54 or more
+    const matched = table.cells.flat().filter((cell) => cell.matched);
+    expect(matched.length).toBeGreaterThan(0);
+    expect(matched.every((cell) => aggregate(cell, 'avg')! >= 54)).toBe(true);
+    expect(table.cells[0][0].matched).toBe(false);
+    expect(aggregate(table.cells[0][0], 'avg')!).toBeLessThan(54); // (and one without, what all of its own do)
   });
 
   test('a filter on a comparison homes in through its margin', () => {

@@ -36,6 +36,7 @@ describe('the reference', () => {
       'triangular',
       'lognormal',
       'permutation',
+      'combination',
       'ambify',
       'deambify',
     ].sort();
@@ -73,7 +74,7 @@ describe('completions', () => {
       'triangular',
       'lognormal',
       'permutation',
-      'ambify',
+      'combination',
     ]);
     expect(labels).toContain('SUM');
     expect(labels).toContain('VLOOKUP');

@@ -33,10 +33,11 @@ export interface Host {
  * shown of that.
  */
 export interface Sharing {
-  /** What pieces are asked of. */
+  /**
+   * What pieces are asked of. A piece that other people did comes back marked
+   * `by: 'others'` (model/remote.ts's Found), so that each is credited to whoever did it.
+   */
   env: ShareEnv;
-  /** Who did the pieces that came back, to follow "found" or "drawn": "by others". */
-  credit(): string;
 
   // The switch in the status bar, for a host where helping each other is something a
   // person agrees to. Where `available` is never true there is no switch.
@@ -44,8 +45,11 @@ export interface Sharing {
   on(): boolean;
   turnOn(): void;
   turnOff(): void;
-  /** How many machines are doing work for this sheet right now (this one included). */
-  machines(): number;
+  /**
+   * How many other machines are doing work for this sheet right now (this one not
+   * counted), whether or not this one has joined them: what someone who hasn't is shown.
+   */
+  others(): number;
   /** Why it could not be turned on, in words (or null). */
   problem(): string | null;
 }

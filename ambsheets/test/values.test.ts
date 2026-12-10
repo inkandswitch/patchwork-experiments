@@ -2,7 +2,7 @@
 
 import { describe, expect, test } from 'vitest';
 import { builtins } from '../src/lang/builtins';
-import { ASError, printNumber, printPercent } from '../src/lang/values';
+import { ASError, printNumber, printApprox, printPercent, printShort } from '../src/lang/values';
 import { PLACES, numberAt, placeOf } from '../src/ui/places';
 
 describe('printing numbers', () => {
@@ -30,11 +30,11 @@ describe('printing numbers', () => {
 
   test('percentages: what turned up is not 0.0%, and what did not always is not 100.0%', () => {
     expect(printPercent(25, 100)).toBe('25.0%');
-    expect(printPercent(0, 100_000)).toBe('0.0%');
+    expect(printPercent(0, 100_000)).toBe('0%');
     expect(printPercent(12, 100_000)).toBe('<0.1%');
     expect(printPercent(99_988, 100_000)).toBe('>99.9%');
-    expect(printPercent(100_000, 100_000)).toBe('100.0%');
-    expect(printPercent(0, 0)).toBe('0.0%');
+    expect(printPercent(100_000, 100_000)).toBe('100%');
+    expect(printPercent(0, 0)).toBe('0%');
   });
 });
 
@@ -76,5 +76,21 @@ describe("a range slider's places", () => {
     expect(numberAt(37, 15, 57)).toBeCloseTo(22.77, 10);
     expect(numberAt(37, 15, 57, true)).toBe(23);
     for (let place = 0; place <= PLACES; place++) expect(Number.isInteger(numberAt(place, 2, 12, true))).toBe(true);
+  });
+});
+
+describe('short counts, for where room is short', () => {
+  test('in full below 10,000, then two or so figures', () => {
+    expect([40, 7_998, 12_345, 100_000, 2_598_960, 60_466_176, 3.2e9].map(printShort)).toEqual([
+      '40', '7,998', '12k', '100k', '2.6M', '60M', '3.2B',
+    ]);
+  });
+});
+
+describe('estimates, to as many figures as they are worth', () => {
+  test('two figures, or three from 100 up', () => {
+    expect([5.514, 1.947, 0.01234, 88.57, 13_738, 850, -2.718, 0].map(printApprox)).toEqual([
+      '5.5', '1.9', '0.012', '89', '13,700', '850', '-2.7', '0',
+    ]);
   });
 });

@@ -88,11 +88,10 @@ export const pagePool = (): ShareEnv => (pool ??= workerPool());
 /** What a host that has nothing but a pool says of it (see ../host.ts). */
 export const onOtherCores = (env: ShareEnv): Sharing => ({
   env,
-  credit: () => 'on other cores',
   available: () => false,
   on: () => false,
   turnOn() {},
   turnOff() {},
-  machines: () => 1,
+  others: () => 0,
   problem: () => null,
 });

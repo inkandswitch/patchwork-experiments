@@ -57,6 +57,8 @@ export interface Found {
   analysis?: WireAnalysis;
   status?: ConditionedStatus;
   matching?: number;
+  /** Set on what other people did (through the Tasks package), as opposed to this machine's other cores. */
+  by?: 'others';
 }
 
 export type FromWorker =

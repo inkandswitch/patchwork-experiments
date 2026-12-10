@@ -1,6 +1,7 @@
 import { Show } from 'solid-js';
 import type { AmbsheetHandle } from '../datatype';
 import type { Host } from '../host';
+import { Answer } from './Answer';
 import { AssistPopup } from './Assist';
 import { ContextMenu } from './ContextMenu';
 import { Details } from './Details';
@@ -11,8 +12,8 @@ import { ScenarioBar } from './ScenarioBar';
 import { StatusBar } from './StatusBar';
 import { SheetProvider, createSheetState, useSheet } from './state';
 
-export function App(props: { handle: AmbsheetHandle; host: Host }) {
-  const state = createSheetState(props.handle, props.host);
+export function App(props: { handle: AmbsheetHandle; host: Host; opensAt?: string }) {
+  const state = createSheetState(props.handle, props.host, props.opensAt);
   return (
     <SheetProvider value={state}>
       <Show
@@ -23,6 +24,7 @@ export function App(props: { handle: AmbsheetHandle; host: Host }) {
         <FiltersPanel />
         <div class="sheet-area">
           <ScenarioBar />
+          <Answer />
           <Grid />
         </div>
         <Details />
@@ -53,7 +55,7 @@ function FormulaBar(props: { host: Host }) {
       <input
         ref={input}
         spellcheck={false}
-        placeholder="A value, an amb like {500, 1200}, or a formula like =SUM(B3:B5)"
+        placeholder="A value, several at once like {500, 1200}, or a formula like =SUM(B3:B5)"
         value={s.edit()?.text ?? s.text(s.selection())}
         onFocus={(e) => {
           if (!s.edit()) s.beginEdit('bar');
@@ -102,7 +104,7 @@ function FormulaBar(props: { host: Host }) {
       <button
         class="help"
         data-on={s.panel() === 'reference' ? '' : undefined}
-        title="Functions and syntax"
+        title="Functions, syntax and keyboard shortcuts"
         onClick={() => turnTo('reference')}
       >
         Reference

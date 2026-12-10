@@ -24,6 +24,7 @@ A cell holds a literal, an amb, or a formula.
 | `{"Barn": 70%, "Library": 30%}` | weights: how likely each value is (new) |
 | `=ambify(A1:A5)` | one choice per (non-empty) cell of a range |
 | `=permutation(1, 2, 3)` | the values in every possible order, as a range; take it apart with `INDEX` (new) |
+| `=combination(5, H2:H53)` | 5 of the values in no particular order, as a range: a hand of cards is one of 2,598,960, not one of 52! orders of a deck (new) |
 | `=normal(100, 15)` | a normal distribution (continuous; new) |
 | `=uniform(0, 10)` | a uniform distribution (continuous; new) |
 | `=triangular(2, 5, 12)` | at least 2, most likely 5, at most 12 (new) |

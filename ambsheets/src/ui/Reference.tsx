@@ -8,6 +8,20 @@ import { useSheet } from './state';
 
 const CATEGORIES: Category[] = ['Logic', 'Math', 'Text and lookup'];
 
+/** The keys, all in one place: most of them are otherwise only in tooltips. */
+const KEYS: [string, string][] = [
+  ['Arrows, Tab', 'Move from cell to cell (Shift+arrows selects a block)'],
+  ['Enter, F2', 'Edit the selected cell (or just start typing)'],
+  ['Esc', 'Stop editing, without keeping it'],
+  ['Alt+↓', 'Go into the selected cell’s values: ← and → between them, Enter or Space to filter on one, Esc to go back'],
+  ['Alt+← Alt+→', 'The previous or next scenario, when showing One at a time (Esc goes back to All at once)'],
+  ['Ctrl+Space', 'While typing a formula: every suggestion'],
+  ['Cmd/Ctrl+Z', 'Undo (with Shift, or Ctrl+Y: redo)'],
+  ['Cmd/Ctrl+A', 'Select every cell'],
+  ['Cmd/Ctrl+D', 'Fill down: copy the top of the selection down through it'],
+  ['Cmd/Ctrl+C, X, V', 'Copy, cut and paste, as text other spreadsheets read'],
+];
+
 export function Reference() {
   const s = useSheet();
   const [query, setQuery] = createSignal('');
@@ -42,7 +56,8 @@ export function Reference() {
     ].filter((section) => section.forms.length + section.docs.length > 0),
   );
   const notes = createMemo(() => NOTES.filter((note) => matches(note.title, ...note.paragraphs)));
-  const nothing = () => sections().length + notes().length === 0;
+  const keys = createMemo(() => KEYS.filter(([key, doc]) => matches('keyboard shortcuts keys', key, doc)));
+  const nothing = () => sections().length + notes().length + keys().length === 0;
 
   /** Puts an example in the formula bar, for the selected cell. Enter keeps it, Esc doesn't. */
   const tryIt = (e: MouseEvent, text: string) => {
@@ -76,7 +91,7 @@ export function Reference() {
       <Show when={!query()}>
         <p class="hint">
           While typing a formula, suggestions appear as you go (Ctrl+Space shows them all). Click any example here to
-          try it in the selected cell.
+          try it in the selected cell. The keyboard shortcuts are under Keyboard, below.
         </p>
       </Show>
       <Show when={nothing()}>
@@ -104,6 +119,24 @@ export function Reference() {
           </section>
         )}
       </For>
+
+      <Show when={keys().length > 0}>
+        <section>
+          <h3>Keyboard</h3>
+          <dl class="keys">
+            <For each={keys()}>
+              {([key, doc]) => (
+                <>
+                  <dt>
+                    <kbd>{key}</kbd>
+                  </dt>
+                  <dd>{doc}</dd>
+                </>
+              )}
+            </For>
+          </dl>
+        </section>
+      </Show>
 
       <For each={notes()}>
         {(note) => (

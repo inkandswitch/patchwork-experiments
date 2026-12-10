@@ -1,6 +1,7 @@
 // A slider with two thumbs, for picking a range of numbers. It is two native range
 // inputs on top of each other; only their thumbs take pointer events.
 
+import { printNumber } from '../lang/values';
 import { PLACES, numberAt, placeOf } from './places';
 
 export function RangeSlider(props: {
@@ -10,6 +11,8 @@ export function RangeSlider(props: {
   hi: number;
   /** The numbers are whole numbers, so those are what the thumbs stop at. */
   whole?: boolean;
+  /** What the numbers are of, for the thumbs' labels: "TOTAL (B11)". */
+  of: string;
   onChange: (lo: number, hi: number) => void;
 }) {
   const place = (x: number) => placeOf(x, props.min, props.max);
@@ -26,7 +29,8 @@ export function RangeSlider(props: {
       <div class="fill" style={{ left: percent(props.lo) + '%', right: 100 - percent(props.hi) + '%' }} />
       <input
         type="range"
-        aria-label="minimum"
+        aria-label={`Lowest ${props.of} to keep`}
+        aria-valuetext={printNumber(props.lo)}
         min="0"
         max={PLACES}
         step="1"
@@ -35,7 +39,8 @@ export function RangeSlider(props: {
       />
       <input
         type="range"
-        aria-label="maximum"
+        aria-label={`Highest ${props.of} to keep`}
+        aria-valuetext={printNumber(props.hi)}
         min="0"
         max={PLACES}
         step="1"
