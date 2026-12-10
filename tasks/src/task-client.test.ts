@@ -20,6 +20,7 @@ import {
   POOL_ID_KEY,
   PROVIDER_WAIT_MS,
   QUEUE_DATATYPE_ID,
+  TASK_DATATYPE_ID,
   TASKS_STORAGE_ID,
   ask,
   cancel,
@@ -35,6 +36,7 @@ import {
   findWhenThere,
   inSamePackage,
   joinPool,
+  isNotDraftContent,
   ownQueue,
   ownQueueOf,
   parseAutomergeImport,
@@ -176,7 +178,7 @@ const stopped = (id = 'stop') => ({ id, start: 0, end: 0, status: 'cancelled' as
 // Asking
 
 describe('ask', () => {
-  it('lists a new task: exactly {importUrl, input, key, runs: []}, the input copied as JSON, and the entry {taskUrl, askedAt, package, needs: []}', async () => {
+  it("lists a new task: exactly {@patchwork, importUrl, input, key, runs: []}, the input copied as JSON, and the entry {taskUrl, askedAt, package, needs: []}", async () => {
     const { repo, queue } = world();
     const input = { n: 1, gone: undefined, when: new Date(0), list: [1, undefined] };
     const askedAt = Date.now();
@@ -184,12 +186,15 @@ describe('ask', () => {
     expect(got.key).toBe('k');
     const task = await repo.find<Task>(got.taskUrl as AutomergeUrl);
     expect(task.doc()).toEqual({
+      '@patchwork': { type: TASK_DATATYPE_ID, draftContent: false },
       importUrl: codeIn(PKG),
       input: { n: 1, when: '1970-01-01T00:00:00.000Z', list: [1, null] },
       key: 'k',
       runs: [],
     });
-    expect(Object.keys(task.doc()!).sort()).toEqual(['importUrl', 'input', 'key', 'runs']);
+    expect(Object.keys(task.doc()!).sort()).toEqual(['@patchwork', 'importUrl', 'input', 'key', 'runs']);
+    // (the mark is read by nothing here: a task is a task, and wanted, as before)
+    expect(isWanted(task.doc())).toBe(true);
     expect(queue.doc()!.jobs).toEqual({ k: { taskUrl: got.taskUrl, askedAt, needs: [] } });
     input.n = 2;
     expect((task.doc()!.input as { n: number }).n).toBe(1);
@@ -197,6 +202,27 @@ describe('ask', () => {
     // with no input, null
     const bare = await ask(repo, queue.url, { importUrl: CODE, key: 'bare' });
     expect((await repo.find<Task>(bare.taskUrl as AutomergeUrl)).doc()!.input).toBeNull();
+  });
+
+  it('marks the queue as not draft content in the change that lists the task, unless it says so already', async () => {
+    const repo = newRepo();
+    const typed = repo.create<any>({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title: 'q', jobs: {} });
+    const bare = repo.create<any>({ title: 'q', jobs: {} });
+    const odd = repo.create<any>({ '@patchwork': 'not a map', title: 'q', jobs: {} });
+    for (const queue of [typed, bare, odd]) {
+      const before = A.getAllChanges(queue.doc()).length;
+      await ask(repo, queue.url, { importUrl: CODE, key: 'k' });
+      expect(A.getAllChanges(queue.doc()).length).toBe(before + 1);
+    }
+    expect(typed.doc()['@patchwork']).toEqual({ type: QUEUE_DATATYPE_ID, draftContent: false });
+    expect(bare.doc()['@patchwork']).toEqual({ draftContent: false });
+    expect(odd.doc()['@patchwork']).toBe('not a map');
+    // asked again, the queue is written as before, and its mark not again
+    const heads = A.getHeads(typed.doc());
+    await ask(repo, typed.url, { importUrl: CODE, key: 'other' });
+    const [change] = A.getChanges(A.view(typed.doc(), heads), typed.doc()).map(A.decodeChange);
+    expect(change.ops.some((op: any) => op.key === 'draftContent')).toBe(false);
+    expect(isNotDraftContent(typed.doc())).toBe(true);
   });
 
   it('writes needs on the task and copies them onto the entry; near goes on the entry alone', async () => {
@@ -1521,19 +1547,35 @@ describe('ownQueue', () => {
 
   it('returns own when the storage names it and this Repo has its document, asking nobody and writing nothing', async () => {
     const { repo, account, element } = page();
-    const queue = repo.create<any>({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title: OWN_QUEUE_TITLE, jobs: {} });
+    const queue = repo.create<any>({ '@patchwork': { type: QUEUE_DATATYPE_ID, draftContent: false }, title: OWN_QUEUE_TITLE, jobs: {} });
     const storage = repo.create<any>({ own: queue.url, [queue.url]: true });
     account.change((doc) => (doc.toolStorage = { [TASKS_STORAGE_ID]: storage.url }));
     const provider = toolStorageProvider(element, repo, account);
-    const heads = [A.getHeads(account.doc()), A.getHeads(storage.doc())];
+    const heads = [A.getHeads(account.doc()), A.getHeads(storage.doc()), A.getHeads(queue.doc())];
     const handles = handleCount(repo);
     const started = Date.now();
     const got = await outcome(ownQueue(repo, element));
     expect(got.value).toBe(queue.url);
     expect(Date.now()).toBe(started);
     expect(provider.asked).toEqual([]);
-    expect([A.getHeads(account.doc()), A.getHeads(storage.doc())]).toEqual(heads);
+    expect([A.getHeads(account.doc()), A.getHeads(storage.doc()), A.getHeads(queue.doc())]).toEqual(heads);
     expect(handleCount(repo)).toBe(handles);
+  });
+
+  it('an own queue made before queues said they are not draft content is marked so, once, and nothing else is written', async () => {
+    const { repo, account, element } = page();
+    const queue = repo.create<any>({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title: OWN_QUEUE_TITLE, jobs: {} });
+    const storage = repo.create<any>({ own: queue.url, [queue.url]: true });
+    account.change((doc) => (doc.toolStorage = { [TASKS_STORAGE_ID]: storage.url }));
+    toolStorageProvider(element, repo, account);
+    const heads = [A.getHeads(account.doc()), A.getHeads(storage.doc())];
+    const before = changeCount(queue);
+    expect((await outcome(ownQueue(repo, element))).value).toBe(queue.url);
+    expect(queue.doc()).toEqual({ '@patchwork': { type: QUEUE_DATATYPE_ID, draftContent: false }, title: OWN_QUEUE_TITLE, jobs: {} });
+    expect(changeCount(queue)).toBe(before + 1);
+    expect((await outcome(ownQueue(repo, element))).value).toBe(queue.url);
+    expect(changeCount(queue)).toBe(before + 1);
+    expect([A.getHeads(account.doc()), A.getHeads(storage.doc())]).toEqual(heads);
   });
 
   it("on an account with no storage: asks the provider once, makes one queue of the datatype's shape, and writes own and its url key, without the clock moving", async () => {
@@ -1550,7 +1592,7 @@ describe('ownQueue', () => {
     expect(ownQueueOf(storage.doc())).toBe(got.value);
     expect(servedOf(storage.doc())).toEqual({ [got.value!]: true });
     const queue = await repo.find<any>(got.value as AutomergeUrl);
-    expect(queue.doc()).toEqual({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title: OWN_QUEUE_TITLE, jobs: {} });
+    expect(queue.doc()).toEqual({ '@patchwork': { type: QUEUE_DATATYPE_ID, draftContent: false }, title: OWN_QUEUE_TITLE, jobs: {} });
   });
 
   it('on a storage document with no own: one change writes the pointer and one url key, and nothing else', async () => {
@@ -2120,7 +2162,7 @@ describe('doWork', () => {
         const storage = repo.create<any>({ '@patchwork': { type: 'patchwork:tool-storage' } });
         account.change((doc) => (doc.toolStorage = { [TASKS_STORAGE_ID]: storage.url }));
         if (setup !== 'no own queue') {
-          queue = repo.create<Queue>({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title: OWN_QUEUE_TITLE, jobs: {} } as any);
+          queue = repo.create<Queue>({ '@patchwork': { type: QUEUE_DATATYPE_ID, draftContent: false }, title: OWN_QUEUE_TITLE, jobs: {} } as any);
           storage.change((doc) => {
             doc.own = queue!.url;
             doc[queue!.url] = true;
@@ -2265,7 +2307,7 @@ describe('doWork', () => {
     const before = JSON.stringify(storage.doc());
     const url = await makeQueue(repo, 'Work on a sheet');
     const queue = await repo.find<any>(url as AutomergeUrl);
-    expect(queue.doc()).toEqual({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title: 'Work on a sheet', jobs: {} });
+    expect(queue.doc()).toEqual({ '@patchwork': { type: QUEUE_DATATYPE_ID, draftContent: false }, title: 'Work on a sheet', jobs: {} });
     expect(JSON.stringify(storage.doc())).toBe(before);
     const asked = await ask(repo, url, { importUrl: 'data:text/javascript,export default () => 1', key: 'one' });
     expect(queue.doc()!.jobs.one.taskUrl).toBe(asked.taskUrl);
@@ -2276,7 +2318,7 @@ describe('doWork', () => {
     const sheet = repo.create<any>({ title: 'A sheet' });
     const url = await makeQueue(repo, 'Work on a sheet', { for: sheet.url });
     const queue = await repo.find<any>(url as AutomergeUrl);
-    expect(queue.doc()).toEqual({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title: 'Work on a sheet', for: sheet.url, jobs: {} });
+    expect(queue.doc()).toEqual({ '@patchwork': { type: QUEUE_DATATYPE_ID, draftContent: false }, title: 'Work on a sheet', for: sheet.url, jobs: {} });
     expect(queueFor(queue.doc())).toBe(sheet.url);
     for (const bad of ['', 'https://example.invalid/sheet', `${sheet.url}#heads`, 'automerge:nope', 7, null]) {
       const plain = await repo.find<any>((await makeQueue(repo, 'Plain', { for: bad as never })) as AutomergeUrl);
@@ -2304,12 +2346,19 @@ describe('doWork', () => {
     const old = repo.create<any>({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title: 'Work on a sheet', jobs: {} });
     await markQueueFor(repo, old.url, first.url);
     expect(queueFor(old.doc())).toBe(first.url);
+    expect(old.doc()['@patchwork']).toEqual({ type: QUEUE_DATATYPE_ID, draftContent: false });
     await markQueueFor(repo, old.url, second.url);
     expect(queueFor(old.doc())).toBe(first.url);
     // one made with `for` keeps it
     const made = await repo.find<any>((await makeQueue(repo, 'Made', { for: first.url })) as AutomergeUrl);
+    const madeHeads = A.getHeads(made.doc());
     await markQueueFor(repo, made.url, second.url);
     expect(queueFor(made.doc())).toBe(first.url);
+    expect(A.getHeads(made.doc())).toEqual(madeHeads);
+    // one that names its document but not yet that it is not draft content is told that alone
+    const named = repo.create<any>({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title: 'Named', jobs: {}, for: first.url });
+    await markQueueFor(repo, named.url, second.url);
+    expect(named.doc()).toEqual({ '@patchwork': { type: QUEUE_DATATYPE_ID, draftContent: false }, title: 'Named', jobs: {}, for: first.url });
     // one that names something that is no document's url names none, and is written over
     const odd = repo.create<any>({ title: 'Odd', jobs: {}, for: 'a sheet' });
     await markQueueFor(repo, odd.url, second.url);
@@ -2481,7 +2530,7 @@ describe('doWork', () => {
   it('with an own queue: lists a task under the key with the import url and input, and calls nothing here', async () => {
     const { repo, queue, views } = await asked();
     const task = await repo.find<Task>(entryOf(queue, 'k').taskUrl as AutomergeUrl);
-    expect(task.doc()).toEqual({ importUrl: WORK, input: { n: 1 }, key: 'k', runs: [] });
+    expect(task.doc()).toEqual({ '@patchwork': { type: TASK_DATATYPE_ID, draftContent: false }, importUrl: WORK, input: { n: 1 }, key: 'k', runs: [] });
     expect(g.__work).not.toHaveBeenCalled();
     await settle();
     expect(views.at(-1)).toMatchObject({ state: 'waiting', taskUrl: task.url });

@@ -14,6 +14,19 @@ Automerge documents. There are three things:
   kind of machine it is (`browser`, `node`, what a Node host was told it has, and `pool:<its
   id>`); it takes only a task whose `needs` it has every one of.
 
+Queues and tasks belong to a person, or to the app, never to the document they do work for. Each
+says so in its `@patchwork`, with `draftContent: false` beside its type (`task-queue-next` for a
+queue, `task-next` for a task): the mark Patchwork's drafts read (once patchwork-base's
+`drafts-app-global-docs` change is deployed) so as never to fork a document, since a queue or a
+task copied into a draft is one no pool reads. A queue made before queues said so is marked the
+next time it is asked for work, found as someone's own (`ownQueue`), or told which document it is
+for (`markQueueFor`). So, for now, is a queue made from Patchwork's list of new documents: the
+queue datatype's `init` writes the mark, but core's `createDocOfDatatype2` then replaces all of
+`@patchwork`, so such a queue is unmarked until its first ask outside a draft (an ask in a draft
+lands in the draft's copy of it, which no pool reads). A document task code makes to hand its asker
+results says the same (`'@patchwork': { draftContent: false }`); pools and readers that know
+nothing of the mark read every one of these documents as before.
+
 Only records are written: an asker lists a task under a key, or appends a stop to its `runs`; a
 pool takes a task by appending a run, and later completes that run with how it went. Everything
 else (who holds a task, whether it has ended, how) is read from that list and from what is heard
@@ -304,10 +317,16 @@ the same way (browser-run checks 41 and 42).
 `pnpm register`). A page takes part in its browser's pool through the package's component
 `task-pool-next` (`src/pool-starter.ts`), which draws nothing and is tagged `background`. A frame
 mounts every `patchwork:component` tagged `background` once, inside its providers (so such a
-component can ask for tool storage), with no chrome, for as long as the frame lives: the tiling
-frame and threepane both do, and name no package to do it. Mounted, the component starts the
-page's pool host (one per page, however many mount it); let go, the last one lets the pool go
-(it takes nothing new, its runs end, and the lock passes on). Of the tabs taking part, the one
+component can ask for tool storage), with no chrome, for as long as the frame lives, and shows
+every `system-tray` component in its tray, naming no package for either. The tiling frame does
+both. Threepane does once patchwork-base's branch `threepane-background-and-tray` is deployed;
+until then, in a threepane page, Tasks fits itself in (`src/threepane-fit.ts`): it starts the
+pool as the component would, and adds its square to the end of the person's threepane tray (the
+`tray` of their threepane config) once per browser. It never adds it where the config's
+`trayRemoved` names it, and on that branch `trayRemoved` wins over `tray`, so a person who takes
+it out keeps it out. Mounted, the
+component starts the page's pool host (one per page, however many mount it); let go, the last
+one lets the pool go (it takes nothing new, its runs end, and the lock passes on). Of the tabs taking part, the one
 that holds the Web Lock `patchwork-tasks-pool` runs the pool, in a worker that runs tasks in run
 workers it can end, and the others wait to take over. That tab pipes the site's Repo to the
 pool's worker and to each run worker (see Offline and partition). A browser's pool has `browser` and

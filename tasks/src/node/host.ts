@@ -302,8 +302,8 @@ export async function main(argv = process.argv.slice(2)) {
 
   const queues = [...options.queues];
   if (options.newQueue) {
-    const queue = repo.create<Queue & { '@patchwork': { type: string } }>({
-      '@patchwork': { type: QUEUE_DATATYPE_ID },
+    const queue = repo.create<Queue & { '@patchwork': { type: string; draftContent: false } }>({
+      '@patchwork': { type: QUEUE_DATATYPE_ID, draftContent: false },
       title: options.newQueue,
       jobs: {},
     });

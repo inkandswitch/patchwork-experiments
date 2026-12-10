@@ -117,6 +117,36 @@ export function inSamePackage(fromUrl, path) {
   return found ? `/${encodeURIComponent(found.docUrl)}/${path}` : null;
 }
 
+// Whose documents these are
+//
+// A queue and a task belong to a person, or to the app, and never to the
+// document they do work for. Each says so in its `@patchwork`, with
+// `draftContent: false` beside its type: it is not draft content, so drafts
+// leave it alone. A queue or a task copied into a draft is one no pool reads.
+
+/** The datatype of a task's document, as `ask` makes it. */
+export const TASK_DATATYPE_ID = 'task-next';
+
+/**
+ * Writes `draftContent: false` into a document's `@patchwork`, unless it is
+ * there already: at most one write, and none to a `@patchwork` that is not a
+ * map. Call it inside a change to the document. Readers that know nothing of
+ * it read the document as before.
+ * @param {any} doc
+ */
+export function markNotDraftContent(doc) {
+  const about = doc['@patchwork'];
+  if (about === undefined) {
+    doc['@patchwork'] = { draftContent: false };
+  } else if (about && typeof about === 'object' && about.draftContent !== false) {
+    about.draftContent = false;
+  }
+}
+
+/** Whether a document says it is not draft content. @param {unknown} doc */
+export const isNotDraftContent = (doc) =>
+  /** @type {any} */ (doc)?.['@patchwork']?.draftContent === false;
+
 // Asking
 
 /**
@@ -212,6 +242,7 @@ export async function ask(repo, queueUrl, { importUrl, input, key, needs, near, 
   // needs, and a title, are written on the task only when there are some: a task without needs needs nothing
   const titled = titleOf(title);
   const task = repo.create({
+    '@patchwork': { type: TASK_DATATYPE_ID, draftContent: false },
     ...(titled !== null ? { title: titled } : {}),
     importUrl,
     input: copy(input),
@@ -222,14 +253,16 @@ export async function ask(repo, queueUrl, { importUrl, input, key, needs, near, 
   });
   // Saved before the queue names it, so that a pool that sees the entry finds the task.
   await repo.flush([task.documentId]);
-  queue.change((/** @type {Queue} */ doc) =>
+  queue.change((/** @type {Queue} */ doc) => {
     listTask(
       doc,
       jobKey,
       { taskUrl: task.url, askedAt: Date.now(), needs, near: near ?? undefined },
       over,
-    ),
-  );
+    );
+    // (a queue made before queues said so says so once asked)
+    markNotDraftContent(doc);
+  });
   await repo.flush([queue.documentId]).catch(() => {
     // it is saved a moment later all the same
   });
@@ -875,7 +908,7 @@ const LOAD_MS = 30_000;
 export async function makeQueue(repo, title, options = {}) {
   const docUrl = options.for;
   const queue = repo.create({
-    '@patchwork': { type: QUEUE_DATATYPE_ID },
+    '@patchwork': { type: QUEUE_DATATYPE_ID, draftContent: false },
     title,
     ...(isDocUrl(docUrl) ? { for: docUrl } : {}),
     jobs: {},
@@ -910,10 +943,11 @@ export function queueFor(queue) {
 
 /**
  * Says, on a queue made before queues could say it, which document its work
- * is for: finds the queue (as `findWhenThere` does) and writes `for` there,
- * unless it names a document already, which it then keeps. Rejects, having
- * written nothing, for a `docUrl` that is not a document's automerge url, or
- * a queue that does not arrive.
+ * is for, and that it is not draft content: finds the queue (as
+ * `findWhenThere` does) and writes `for` there, unless it names a document
+ * already, which it then keeps, and `draftContent: false`, unless it says so
+ * already. Rejects, having written nothing, for a `docUrl` that is not a
+ * document's automerge url, or a queue that does not arrive.
  * @param {any} repo
  * @param {string} queueUrl
  * @param {string} docUrl
@@ -924,13 +958,14 @@ export async function markQueueFor(repo, queueUrl, docUrl) {
     throw new Error(`${String(docUrl)} is not a document's automerge: url`);
   }
   const queue = await findWhenThere(repo, queueUrl);
-  if (queueFor(queue.doc()) !== null) {
+  if (queueFor(queue.doc()) !== null && isNotDraftContent(queue.doc())) {
     return;
   }
   queue.change((/** @type {Queue} */ doc) => {
     if (queueFor(doc) === null) {
       doc.for = docUrl;
     }
+    markNotDraftContent(doc);
   });
   await repo.flush([queue.documentId]).catch(() => {
     // it is saved a moment later all the same
@@ -961,7 +996,8 @@ const makings = new WeakMap();
  * document is here: a device that has the pointer and not the queue waits for
  * it as `findWhenThere` waits. If it names none, a queue is made, and `own`
  * and the queue's url key (serving it) are written in one change. Making
- * needs no network.
+ * needs no network. An own queue made before queues said they are not draft
+ * content is marked so the first time it is found here: the one write to it.
  * @param {any} repo
  * @param {any} [element]
  * @returns {Promise<string>}
@@ -998,7 +1034,11 @@ async function ownIn(repo, storage) {
     });
   }
   const own = /** @type {string} */ (ownQueueOf(storage.doc()));
-  await findWhenThere(repo, own);
+  const queue = await findWhenThere(repo, own);
+  if (!isNotDraftContent(queue.doc())) {
+    // (one made before queues said so says it now, once)
+    queue.change(markNotDraftContent);
+  }
   return own;
 }
 

@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import * as Automerge from '@automerge/automerge';
 import { delisted, LOOK_BACK } from './queue-history.js';
+import { markNotDraftContent } from './task-client.js';
 import { delistTask, listTask, type Queue } from './task-rules.js';
 
 const url = (name: string) => `automerge:${name}`;
@@ -24,6 +25,17 @@ describe("a queue's history", () => {
     queue = delist(queue, 'a', 'a');
     queue = delist(queue, 'd', 'd');
     expect(tasks(queue)).toEqual(['d=d', 'a=a', 'b=b']);
+  });
+
+  it('reads past changes that mark the queue as not draft content, with an entry or alone', () => {
+    let queue = Automerge.change(queueOf(), (q: any) => {
+      listTask(q, 'a', { taskUrl: url('a'), askedAt: 1 });
+      markNotDraftContent(q);
+    });
+    queue = delist(queue, 'a', 'a');
+    queue = Automerge.change(queue, (q: any) => (q['@patchwork'] = { type: 'x' }));
+    queue = Automerge.change(queue, (q: any) => markNotDraftContent(q));
+    expect(tasks(queue)).toEqual(['a=a']);
   });
 
   it('is read the same from a document that was saved and loaded, and gives no more than asked for', () => {

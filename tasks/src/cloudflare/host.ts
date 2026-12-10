@@ -87,8 +87,9 @@ export class TaskPool extends DurableObject<Env> {
     if (kept) {
       this.settingsUrl = kept;
     } else {
-      const made = this.repo.create<PoolSettings & { '@patchwork': { type: string } }>({
-        '@patchwork': { type: POOL_SETTINGS_DATATYPE_ID },
+      // (a pool's own document, never draft content: see task-client.js)
+      const made = this.repo.create<PoolSettings & { '@patchwork': { type: string; draftContent: false } }>({
+        '@patchwork': { type: POOL_SETTINGS_DATATYPE_ID, draftContent: false },
         title: `${this.name || 'A pool'} on Cloudflare`,
         queues: {},
       });

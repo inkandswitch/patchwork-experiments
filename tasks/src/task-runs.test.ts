@@ -39,7 +39,7 @@ import {
   servedBy,
   shownRun,
 } from './task-runs.js';
-import { findWhenThere } from './task-client.js';
+import { TASK_DATATYPE_ID, findWhenThere } from './task-client.js';
 import { BEAT_MS, allHeard, taskState, type Queue, type Run, type Task } from './task-rules.js';
 
 await initSubduction();
@@ -107,7 +107,7 @@ describe('askRun', () => {
     const taskUrl = await askRun(repo, queue.url, run, CODE, { message: 'asked by Ann' });
     expect(Object.keys(queue.doc().jobs)).toEqual([run.url]);
     expect(queue.doc().jobs[run.url]).toMatchObject({ taskUrl });
-    expect((await repo.find<Task>(taskUrl as any)).doc()).toEqual({ importUrl: CODE, input: { run: run.url }, key: run.url, title: 'a run', runs: [] });
+    expect((await repo.find<Task>(taskUrl as any)).doc()).toEqual({ '@patchwork': { type: TASK_DATATYPE_ID, draftContent: false }, importUrl: CODE, input: { run: run.url }, key: run.url, title: 'a run', runs: [] });
     expect(run.doc().task).toBe(taskUrl);
     expect(A.getHistory(run.doc()).at(-1)?.change.message).toBe('asked by Ann');
   });

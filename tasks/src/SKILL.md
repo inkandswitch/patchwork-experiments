@@ -186,7 +186,10 @@ under the key runs the work again.
 
 - **Default export `async (input, ctx) => result`.** The result must be
   JSON-serializable and at most 1 MB. Anything larger goes in a document: create
-  it with `await ctx.repo.create2(initialValue)` and return its url.
+  it with `await ctx.repo.create2(initialValue)` and return its url. Such a
+  document is the asker's, not part of any document a person edits: put
+  `'@patchwork': { draftContent: false }` in its initial value: it says the
+  document is not draft content, so drafts leave it alone.
 - **`ctx`** provides:
   - `repo`: the worker's own Repo. Its `find` waits up to about 30 s for a
     document made elsewhere a moment ago.

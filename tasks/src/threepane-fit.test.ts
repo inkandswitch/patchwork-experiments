@@ -1,5 +1,6 @@
 // In a threepane page Tasks starts the pool and puts its badge on the tray
-// once; anywhere else it does nothing.
+// once, unless the person took it out (`trayRemoved`); anywhere else it does
+// nothing.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TRAY_COMPONENT_ID } from './ids';
@@ -27,8 +28,12 @@ const ACCOUNT = 'automerge:account';
 function page(
   account: object | undefined,
   tray: unknown[] | null = ['theme-tray', 'llm-config-tray'],
+  trayRemoved?: unknown,
 ) {
-  const config: { tray?: unknown[] } = { tray: tray ?? undefined };
+  const config: { tray?: unknown[]; trayRemoved?: unknown } = {
+    tray: tray ?? undefined,
+    ...(trayRemoved !== undefined ? { trayRemoved } : {}),
+  };
   const items = new Map<string, string>();
   const repo = {
     find: async (url: string) => {
@@ -78,6 +83,25 @@ describe('fitting into threepane', () => {
     at.config.tray = ['theme-tray'];
     await fitIntoThreepane(at.page, noWait);
     expect(at.config.tray).toEqual(['theme-tray']);
+  });
+
+  it('never puts the badge on a tray the person took it out of, in a browser that has not put it there before', async () => {
+    const at = page({ frameToolId: 'threepane', tools: { threepane: CONFIG } }, ['theme-tray'], [
+      'llm-config-tray',
+      TRAY_COMPONENT_ID,
+    ]);
+    expect(await fitIntoThreepane(at.page, noWait)).toBe('fitted');
+    expect(started).toEqual([at.page.repo]);
+    expect(at.config.tray).toEqual(['theme-tray']);
+    expect(at.items.size).toBe(0);
+  });
+
+  it('puts the badge on where `trayRemoved` names other items only, or is not a list', async () => {
+    for (const removed of [['llm-config-tray'], [], 'task-tray', { [TRAY_COMPONENT_ID]: true }]) {
+      const at = page({ frameToolId: 'threepane', tools: { threepane: CONFIG } }, ['theme-tray'], removed);
+      await fitIntoThreepane(at.page, noWait);
+      expect(at.config.tray, JSON.stringify(removed)).toEqual(['theme-tray', TRAY_COMPONENT_ID]);
+    }
   });
 
   it('leaves a tray that has the badge already as it is, in either slot form', async () => {
