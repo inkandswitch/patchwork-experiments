@@ -98,13 +98,27 @@ export function bytesOf(content: unknown): Uint8Array {
   throw new Error('a file in the package has content that is neither text nor bytes');
 }
 
-/** The text of the one file `wantedImport.path` names, read from the package's documents, writing nothing. */
-export async function packageText(repo: AnyRepo, { docUrl, packageUrl, path }: AutomergeImport): Promise<string> {
+/** Every file of the package under `top`, as `listFiles` reads them, which must include the one `path` names. */
+async function filesWith(repo: AnyRepo, { docUrl, packageUrl, path }: AutomergeImport, top: string): Promise<Map<string, string>> {
   const root = (await within(repo.find(docUrl), `the package ${packageUrl}`)).doc();
-  const url = (await listFiles(repo, root, path)).get(path);
-  if (!url) {
+  const files = await listFiles(repo, root, top);
+  if (!files.has(path)) {
     throw new Error(`there is no ${path} in the package ${docUrl}`);
   }
+  return files;
+}
+
+/** Whether there is a directory at `path`. */
+const isDirectory = (path: string) =>
+  stat(path).then(
+    (s) => s.isDirectory(),
+    () => false,
+  );
+
+/** The text of the one file `wantedImport.path` names, read from the package's documents, writing nothing. */
+export async function packageText(repo: AnyRepo, wantedImport: AutomergeImport): Promise<string> {
+  const { packageUrl, path } = wantedImport;
+  const url = (await filesWith(repo, wantedImport, path)).get(path)!;
   return Buffer.from(bytesOf((await within(repo.find(url), `${path} of ${packageUrl}`)).doc()?.content)).toString('utf8');
 }
 
@@ -130,11 +144,7 @@ export async function materialise(
     return join(already, path);
   }
 
-  const root = (await within(repo.find(docUrl), `the package ${packageUrl}`)).doc();
-  const files = await listFiles(repo, root, top);
-  if (!files.has(path)) {
-    throw new Error(`there is no ${path} in the package ${docUrl}`);
-  }
+  const files = await filesWith(repo, wantedImport, top);
 
   // each file's doc, and with them exactly which version of each this is
   const paths = [...files.keys()].sort();
@@ -150,11 +160,7 @@ export async function materialise(
   }
   const dir = join(cacheDir, packageUrl.slice('automerge:'.length), digest.digest('hex').slice(0, 32));
 
-  const there = await stat(dir).then(
-    (s) => s.isDirectory(),
-    () => false,
-  );
-  if (!there) {
+  if (!(await isDirectory(dir))) {
     // written beside where it goes and moved into place whole, so that nothing
     // ever imports from a directory that is half there
     const making = `${dir}.making-${randomUUID()}`;
@@ -172,7 +178,7 @@ export async function materialise(
     } catch (error) {
       // another thread of this process got it there first
       await rm(making, { recursive: true, force: true });
-      if (!(await stat(dir).then((s) => s.isDirectory(), () => false))) {
+      if (!(await isDirectory(dir))) {
         throw error;
       }
     }

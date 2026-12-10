@@ -16,13 +16,16 @@ export type DocMeta = {
  * Work an indexer has done as a task of the Tasks package: the module at
  * `importUrl` (default export `(input, ctx)`) run on `input` in one of the
  * person's pools. Asking twice under one `key` while the first is out is
- * asking once. `needs` as the Tasks package reads them (`browser`, ...).
+ * asking once. `needs` as the Tasks package reads them (`browser`, ...), and
+ * `atOnce`: how many runs of this code one machine may have going on at once
+ * (1 for code that loads a model, so that a machine loads it once).
  */
 export type TaskAsk = {
   importUrl: string;
   input: unknown;
   key: string;
   needs?: string[];
+  atOnce?: number;
 };
 
 /** What `runTask` rejects with where the Tasks package is not installed. */

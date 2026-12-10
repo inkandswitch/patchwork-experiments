@@ -6,7 +6,8 @@
 // it (the worker ended at once); its pipe ends with it.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BrowserExecutor, type RunWorkerLink } from './executor';
+import { BrowserExecutor } from './executor';
+import type { RunWorkerLink } from '../run-worker';
 import type { WorkerEvents } from '../pool';
 
 class StandInWorker {

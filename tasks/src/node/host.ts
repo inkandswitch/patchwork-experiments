@@ -84,7 +84,7 @@ import { Pool, type Docs } from '../pool';
 import { mayGive, ramLabels } from '../labels';
 import { GRACE_MS } from '../task-rules.js';
 import type { Queue } from '../datatype';
-import { QUEUE_DATATYPE_ID } from '../ids';
+import { AUTOMERGE_URL, QUEUE_DATATYPE_ID } from '../ids';
 import { pipe } from '../pipe';
 import { DEFAULT_MAX_HEAP_MB, NodeExecutor } from './executor';
 import { followRegistries } from '../registry-snapshot';
@@ -92,7 +92,6 @@ import { shareAutomerge } from './task-imports';
 import { importPackage } from './webworker-lib.node';
 
 const DEFAULT_SYNC_SERVER_URL = 'wss://subduction.sync.inkandswitch.com';
-const AUTOMERGE_URL = /^automerge:[1-9A-HJ-NP-Za-km-z]{16,64}$/;
 
 /** Long enough for the pool to give stopped code its grace, end it, save, and send what it saved: twice the grace and a little over. */
 const STOP_DEADLINE_MS = 2 * GRACE_MS + 2_000;

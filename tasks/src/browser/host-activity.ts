@@ -10,44 +10,30 @@ import {
   type IdleState,
   type AvailabilityMessage,
 } from '../availability';
+import { localSetting } from './local-setting';
 
 type TabMessage = Extract<AvailabilityMessage, { type: 'tab' }>;
 
 const REPORT_EVERY_MS = 2_000;
 
-/** Fired on `window` when this tab changes the mode; other tabs get `storage`. */
-const MODE_CHANGED_EVENT = 'patchwork-tasks-availability-mode';
+/** This browser's mode; a change in this tab is fired on `window` as `patchwork-tasks-availability-mode`. */
+const modeSetting = localSetting(AVAILABILITY_MODE_KEY, 'patchwork-tasks-availability-mode');
 
 // pointermove and wheel as well as presses: reading and scrolling is using it too
 const INPUT_EVENTS = ['keydown', 'pointerdown', 'pointermove', 'wheel'] as const;
 
 /** This browser's mode. Where localStorage cannot be used (a sandboxed frame), the default. */
 export function getAvailabilityMode(): AvailabilityMode {
-  try {
-    const stored = localStorage.getItem(AVAILABILITY_MODE_KEY);
-    return isAvailabilityMode(stored) ? stored : DEFAULT_AVAILABILITY_MODE;
-  } catch {
-    return DEFAULT_AVAILABILITY_MODE;
-  }
+  const stored = modeSetting.get();
+  return isAvailabilityMode(stored) ? stored : DEFAULT_AVAILABILITY_MODE;
 }
 
 export function setAvailabilityMode(mode: AvailabilityMode) {
-  localStorage.setItem(AVAILABILITY_MODE_KEY, mode);
-  window.dispatchEvent(new Event(MODE_CHANGED_EVENT));
+  modeSetting.set(mode);
 }
 
 /** Calls `listener` when the mode changes, in this tab or another. Returns how to stop. */
-export function onAvailabilityModeChange(listener: () => void) {
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === AVAILABILITY_MODE_KEY) listener();
-  };
-  window.addEventListener(MODE_CHANGED_EVENT, listener);
-  window.addEventListener('storage', onStorage);
-  return () => {
-    window.removeEventListener(MODE_CHANGED_EVENT, listener);
-    window.removeEventListener('storage', onStorage);
-  };
-}
+export const onAvailabilityModeChange = modeSetting.onChange;
 
 /** Whether this browser can tell that the user has stepped away at all. */
 export function idleDetectionSupported() {

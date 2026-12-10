@@ -90,6 +90,7 @@ import { getAccountDocUrl, getContactUrl, getTaskQueues } from '../helpers';
 import { browserLabels, onLabelsChange } from './pool-labels';
 import { LEND_CHANNEL, LEND_LOCK, storageUrlOf } from '../task-client.js';
 import { pipe } from '../pipe';
+import type { RunHere } from '../pool';
 import { BEAT_MS, LAPSE_MS } from '../task-rules.js';
 import { browserPoolId, browserPoolName, forgetPoolLeft, notePoolLeft, poolWasLeft } from './pool-id';
 import { AVAILABILITY_CHANNEL } from '../availability';
@@ -106,33 +107,38 @@ export const BUILD: number = typeof __TASKS_BUILD__ === 'number' ? __TASKS_BUILD
 export const POOL_LOCK = 'patchwork-tasks-pool';
 
 /** Where this origin's pool hosts say that what they want has changed, so that the others look (`newerWants`). */
-export const BUILD_CHANNEL = 'patchwork-tasks-build';
+const BUILD_CHANNEL = 'patchwork-tasks-build';
 
 /** The shared Web Lock a host holds while it wants the pool, with its build after it. */
-export const WANTS_LOCK = 'patchwork-tasks-wants-';
+const WANTS_LOCK = 'patchwork-tasks-wants-';
 
-/** The queues pages of this origin lend this browser to now (`lend` in task-client.js): each holds a shared lock named for one. */
-async function lentQueues(): Promise<ServedQueues> {
+/** What `read` makes of the Web Locks of this origin held and waited for now; `none` where there are no Web Locks. */
+async function fromLocks<T>(read: (locks: LockManagerSnapshot) => T, none: T): Promise<T> {
   try {
-    const { held = [] } = await navigator.locks.query();
-    const urls = held.map((lock) => lock.name ?? '').filter((name) => name.startsWith(LEND_LOCK)).map((name) => name.slice(LEND_LOCK.length));
-    return [...new Set(urls)].sort() as ServedQueues;
+    return read(await navigator.locks.query());
   } catch {
-    return [];
+    return none;
   }
 }
 
+/** The queues pages of this origin lend this browser to now (`lend` in task-client.js): each holds a shared lock named for one. */
+function lentQueues(): Promise<ServedQueues> {
+  return fromLocks(({ held = [] }) => {
+    const urls = held.map((lock) => lock.name ?? '').filter((name) => name.startsWith(LEND_LOCK)).map((name) => name.slice(LEND_LOCK.length));
+    return [...new Set(urls)].sort() as ServedQueues;
+  }, []);
+}
+
 /** Whether a host of a newer build than this one wants the pool now: it holds, or waits for, its WANTS_LOCK. */
-async function newerWants(): Promise<boolean> {
-  try {
-    const { held = [], pending = [] } = await navigator.locks.query();
-    return [...held, ...pending].some((lock) => {
-      const name = lock.name ?? '';
-      return name.startsWith(WANTS_LOCK) && Number(name.slice(WANTS_LOCK.length)) > BUILD;
-    });
-  } catch {
-    return false; // no Web Locks here: nobody can say, and no pool runs either
-  }
+function newerWants(): Promise<boolean> {
+  return fromLocks(
+    ({ held = [], pending = [] }) =>
+      [...held, ...pending].some((lock) => {
+        const name = lock.name ?? '';
+        return name.startsWith(WANTS_LOCK) && Number(name.slice(WANTS_LOCK.length)) > BUILD;
+      }),
+    false, // no Web Locks here: nobody can say, and no pool runs either
+  );
 }
 
 /**
@@ -209,13 +215,33 @@ export interface PoolHostStatus {
   outdated?: boolean;
   /** How many queues pages of this browser lend its pool to just now, beside those the account lists (`lend` in task-client.js). */
   lent?: number;
+  /**
+   * What this browser's pool is doing, wherever it runs: said by this tab
+   * while it runs the pool, else heard from the tab that does (WORK_CHANNEL).
+   * Absent while no tab is heard running it.
+   */
+  work?: BrowserWork;
 }
+
+/** What a browser's pool is doing, as the tab that runs it says. */
+export interface BrowserWork {
+  /** The pool's name, as other machines hear it. */
+  name: string | null;
+  slots: number;
+  /** The runs in its slots: each one's task and queue, and since when. */
+  runs: RunHere[];
+  /** The queues it serves: those the account lists, and those pages of this browser lend it to. */
+  serving: string[];
+}
+
+/** Where the tab running this browser's pool says what it is doing, and where the others ask it to. */
+const WORK_CHANNEL = 'patchwork-tasks-work';
 
 /** What a page where nothing has started a pool host is. */
 export const NOT_STARTED: PoolHostStatus = { state: 'not started', busy: 0, slots: SLOTS, id: null, name: null };
 
 /** What a view in a frame that cannot look into the page around it sees, where nothing in the frame has started a pool host. */
-export const OUT_OF_SIGHT: PoolHostStatus = { ...NOT_STARTED, state: 'out of sight' };
+const OUT_OF_SIGHT: PoolHostStatus = { ...NOT_STARTED, state: 'out of sight' };
 
 /**
  * Whether this page is inside a frame that may not look into a page around
@@ -318,8 +344,14 @@ interface Held {
   worker: Worker;
   /** The worker has said its pool is ready. */
   ready: boolean;
-  /** The worker has been told to drain: told once, whatever the reasons. */
-  draining: boolean;
+  /** Why the pool drains, once the worker has been told to: told once, whatever the reasons. */
+  drain: Drain | null;
+  /** Runs going on, as the worker last said. */
+  busy: number;
+  /** What they are, as the worker last said. */
+  runs: RunHere[];
+  /** Whether the pool takes nothing from some queue because a pool on newer rules serves it, as the worker last said. */
+  outdated: boolean;
   /** Ends the pool's worker and lets go of the lock, once. */
   end(): void;
 }
@@ -344,10 +376,6 @@ class BrowserPoolHost implements PoolHost {
   private holds = 0;
   private asking: AbortController | null = null;
   private held: Held | null = null;
-  private drain: Drain | null = null;
-  private busy = 0;
-  /** Whether this page's pool takes nothing from some queue because a pool on newer rules serves it. */
-  private outdated = false;
   /** Why the last pool could not run, and when it is tried again, while that stands (only while the pool is wanted). */
   private failure: { problem: string; retryAt?: number } | null = null;
   /** Between `pagehide` and `pageshow`, or `freeze` and `resume`. */
@@ -359,6 +387,12 @@ class BrowserPoolHost implements PoolHost {
   /** Lets go of this host's word that it wants the pool (its WANTS_LOCK), while it has given it. */
   private unwant: (() => void) | null = null;
   private readonly builds = new BroadcastChannel(BUILD_CHANNEL);
+  private readonly work = new BroadcastChannel(WORK_CHANNEL);
+  /** What the tab running the pool last said it does, while this one doesn't run it; forgotten when that tab goes quiet. */
+  private heard: BrowserWork | null = null;
+  private heardFor: ReturnType<typeof setTimeout> | undefined;
+  /** What this tab last said about its pool, so that it says when it stops. */
+  private said = 'null';
   private retry: ReturnType<typeof setTimeout> | undefined;
   /** The site's Repo, which the pool's workers are piped to (the first given to `followAccount`). */
   private siteRepo: Repo | null = null;
@@ -366,6 +400,20 @@ class BrowserPoolHost implements PoolHost {
   constructor() {
     // Another host's wants have changed: is one of a newer build among them?
     this.builds.onmessage = () => void this.lookForNewer();
+    // The tab that runs the pool says what it does each beat (see `show`);
+    // a tab that has just opened asks it at once rather than wait for that.
+    this.work.onmessage = ({ data }) => {
+      if (data?.type === 'ask') {
+        this.said = 'asked';
+        this.show();
+      } else if (data?.type === 'work' && !this.held) {
+        this.heard = data.work ?? null;
+        clearTimeout(this.heardFor);
+        this.heardFor = this.heard ? setTimeout(() => ((this.heard = null), this.show()), LAPSE_MS) : undefined;
+        this.show();
+      }
+    };
+    this.work.postMessage({ type: 'ask' });
     void this.lookForNewer();
     // A page has begun or stopped lending this browser to a queue.
     new BroadcastChannel(LEND_CHANNEL).onmessage = () => void this.lookForLent();
@@ -443,85 +491,45 @@ class BrowserPoolHost implements PoolHost {
       return;
     }
     this.following = true;
-    const accountUrl = url;
-    // A document that is not here yet is never an error, only something to
-    // try again: both finds below retry until they have it, or until what
-    // they were finding is no longer wanted.
+    // The account, followed for as long as the page lives, names the storage
+    // document, which is followed until the account names another.
     let storageUrl: AutomergeUrl | null | undefined; // undefined: not read yet
     let unfollowStorage = () => {};
-    const followStorage = (next: AutomergeUrl | null) => {
+    followDoc(repo, url, (account) => {
+      const next = storageUrlOf(account) as AutomergeUrl | null;
       if (next === storageUrl) {
         return;
       }
       unfollowStorage();
       storageUrl = next;
-      if (!next) {
-        unfollowStorage = () => {};
-        this.setQueues([]);
-        return;
-      }
       // Until the newly named document is here, the list being served stays
       // as it was: the pointer changes only when the document is first made
       // (from none, when nothing was served).
-      let wanted = true;
-      let retry: ReturnType<typeof setTimeout> | undefined;
-      let stop = () => {};
-      const load = () =>
-        repo.find<unknown>(next).then(
-          (handle) => {
-            if (!wanted) {
-              return;
-            }
-            const show = () => {
-              this.setQueues(servedQueuesOf(handle.doc()));
-            };
-            handle.on('change', show);
-            stop = () => handle.off('change', show);
-            show();
-          },
-          () => {
-            if (wanted) {
-              retry = setTimeout(load, 2_000);
-            }
-          },
-        );
-      unfollowStorage = () => {
-        wanted = false;
-        clearTimeout(retry);
-        stop();
-      };
-      void load();
-    };
-    const load = () =>
-      repo.find<unknown>(accountUrl).then(
-        (handle) => {
-          const show = () => {
-            followStorage(storageUrlOf(handle.doc()) as AutomergeUrl | null);
-          };
-          handle.on('change', show);
-          show();
-        },
-        () => setTimeout(load, 2_000),
-      );
-    void load();
+      unfollowStorage = next ? followDoc(repo, next, (storage) => this.setQueues(servedQueuesOf(storage))) : () => {};
+      if (!next) {
+        this.setQueues([]);
+      }
+    });
   }
 
   /** What the account's task storage lists has been read, or has changed. */
   private setQueues(listed: ServedQueues) {
-    const first = !this.known;
     this.known = true;
     this.listed = listed;
-    this.serveAll(first);
+    this.serveAll();
   }
 
-  /** Serves what the account lists and what pages lend to, if that is not what is served already. */
-  private serveAll(anyway = false) {
+  /**
+   * Serves what the account lists and what pages lend to, telling the pool
+   * only if that is not what is served already, and then acts on it (`decide`
+   * may be called whenever: it only acts on what is now).
+   */
+  private serveAll() {
     const queues = [...new Set([...this.listed, ...this.lent])] as ServedQueues;
-    if (!anyway && JSON.stringify(queues) === JSON.stringify(this.queues)) {
-      return;
+    if (JSON.stringify(queues) !== JSON.stringify(this.queues)) {
+      this.queues = queues;
+      this.tell({ type: 'serve', queues });
     }
-    this.queues = queues;
-    this.tell({ type: 'serve', queues });
     this.decide();
   }
 
@@ -549,13 +557,12 @@ class BrowserPoolHost implements PoolHost {
   }
 
   /**
-   * Why this page should not run the pool now, or the site's Repo, which it
-   * runs the pool from, when it should. A
+   * Why this page should not run the pool now, or null when it should. A
    * hidden page comes first, whatever else holds: a pool left to drain in a
    * frozen page keeps the lock, with its runs unheard, until the page wakes,
    * so it is ended at once instead.
    */
-  private unwanted(): Drain | 'hidden' | 'unread' | Repo {
+  private unwanted(): Drain | 'hidden' | 'unread' | null {
     if (this.hidden) {
       return 'hidden';
     }
@@ -565,27 +572,26 @@ class BrowserPoolHost implements PoolHost {
     if (this.holds === 0) {
       return 'let go';
     }
-    // The queues are read from the site's Repo, so a read list has one; and
-    // a pool is only ever run from it.
-    if (!this.known || !this.siteRepo) {
+    if (!this.known) {
       return 'unread';
     }
     if (this.queues.length === 0) {
       return 'nothing served';
     }
-    return this.siteRepo;
+    return null;
   }
 
   /**
    * Acts on what is now, after anything that bears on it changes: asks for
    * the lock when the pool is wanted here, and otherwise stops asking and
    * drains a pool running here (or, in a hidden page, ends it at once). Then
-   * says the status that follows.
+   * says the status that follows. Called again with nothing changed, it does
+   * nothing more.
    */
   private decide() {
     const why = this.unwanted();
-    if (typeof why !== 'string') {
-      this.ask(why);
+    if (!why) {
+      this.ask();
     } else {
       this.asking?.abort();
       this.asking = null;
@@ -599,15 +605,14 @@ class BrowserPoolHost implements PoolHost {
         notePoolLeft();
         this.held.end();
       } else {
-        this.drain = why;
-        if (!this.held.draining) {
-          this.held.draining = true;
+        if (!this.held.drain) {
           this.tell({ type: 'stop', drain: true });
         }
+        this.held.drain = why;
       }
     }
     // One whose pool will not start does not hold older builds back while it waits to try again.
-    this.sayWants(typeof why !== 'string' && !this.failure);
+    this.sayWants(!why && !this.failure);
     this.show();
   }
 
@@ -655,11 +660,26 @@ class BrowserPoolHost implements PoolHost {
    * pool is not wanted, and a pool is started only when there is none.
    */
   private show() {
+    const mine: BrowserWork | null = this.held?.ready
+      ? {
+          name: this.current.name,
+          slots: this.current.slots,
+          runs: this.held.runs,
+          serving: [...new Set([...this.listed, ...this.lent])].sort(),
+        }
+      : null;
+    // said each beat while it runs (the status poll calls this), and once when it stops
+    const saying = JSON.stringify(mine);
+    if (mine || saying !== this.said) {
+      this.work.postMessage({ type: 'work', work: mine });
+      this.said = saying;
+    }
     this.set({
       state: this.state(),
-      busy: this.held ? this.busy : 0,
-      outdated: this.held && this.outdated ? true : undefined,
+      busy: this.held?.busy ?? 0,
+      outdated: this.held?.outdated ? true : undefined,
       lent: this.lent.length > 0 ? this.lent.length : undefined,
+      work: (this.held ? mine : this.heard) ?? undefined,
       problem: this.failure?.problem,
       retryAt: this.failure?.retryAt,
     });
@@ -667,8 +687,9 @@ class BrowserPoolHost implements PoolHost {
 
   private state(): PoolHostState {
     if (this.held) {
-      if (this.held.draining) {
-        return this.drain === 'newer build' ? 'handing over' : this.drain === 'let go' ? 'letting go' : 'winding down';
+      const { drain } = this.held;
+      if (drain) {
+        return drain === 'newer build' ? 'handing over' : drain === 'let go' ? 'letting go' : 'winding down';
       }
       return this.held.ready ? 'running' : 'starting';
     }
@@ -703,7 +724,7 @@ class BrowserPoolHost implements PoolHost {
   }
 
   /** Asks for the lock, unless this page has it, is asking, or is waiting to try again after a failure. */
-  private ask(site: Repo) {
+  private ask() {
     if (this.asking || this.held || this.failure) {
       return;
     }
@@ -719,7 +740,7 @@ class BrowserPoolHost implements PoolHost {
         if (this.asking === asking) {
           this.asking = null;
         }
-        return this.runPool(site);
+        return this.runPool();
       })
       .catch((error) => {
         if (this.asking === asking) {
@@ -732,12 +753,15 @@ class BrowserPoolHost implements PoolHost {
   }
 
   /** Runs the pool while this page holds the lock: the lock is let go when the promise settles. */
-  private runPool(site: Repo): Promise<void> {
-    if (typeof this.unwanted() === 'string') {
+  private runPool(): Promise<void> {
+    if (this.unwanted()) {
       // no longer wanted between asking and being given the lock
       this.show();
       return Promise.resolve();
     }
+    // The queues are read from the site's Repo, so a read list has one; and
+    // a pool is only ever run from it.
+    const site = this.siteRepo!;
     return new Promise<void>((release) => {
       const id = browserPoolId();
       const name = browserPoolName(id);
@@ -758,7 +782,10 @@ class BrowserPoolHost implements PoolHost {
       const held: Held = {
         worker,
         ready: false,
-        draining: false,
+        drain: null,
+        busy: 0,
+        runs: [],
+        outdated: false,
         end: () => {
           if (ended) {
             return;
@@ -771,23 +798,18 @@ class BrowserPoolHost implements PoolHost {
           [...pipes.keys()].forEach(unpipe);
           if (this.held === held) {
             this.held = null;
-            this.drain = null;
-            this.busy = 0;
-            this.outdated = false;
           }
           release();
         },
       };
       this.held = held;
-      this.busy = 0;
-      this.drain = null;
       this.current = { ...this.current, id, name }; // said with the state that follows, at once
       this.show();
 
       const failed = (problem: string) => {
         console.error(`tasks: this browser's pool stopped: ${problem}`);
         held.end();
-        if (typeof this.unwanted() !== 'string') {
+        if (!this.unwanted()) {
           this.failure = { problem, retryAt: Date.now() + RETRY_MS };
           clearTimeout(this.retry);
           this.retry = setTimeout(() => {
@@ -830,8 +852,9 @@ class BrowserPoolHost implements PoolHost {
             break;
           case 'status':
             unansweredSince = null;
-            this.busy = data.busy;
-            this.outdated = data.outdated > 0;
+            held.busy = data.busy;
+            held.runs = data.runs ?? [];
+            held.outdated = data.outdated > 0;
             this.show();
             break;
           case 'stopped':
@@ -891,6 +914,41 @@ class BrowserPoolHost implements PoolHost {
       }, BEAT_MS);
     });
   }
+}
+
+/**
+ * Calls `show` with document `url` once it is here and whenever it changes,
+ * until the returned function is called. A document that is not here yet is
+ * never an error, only something to try again: this asks again every 2 s
+ * until it has it, or until it is no longer wanted.
+ */
+function followDoc(repo: Repo, url: AutomergeUrl, show: (doc: unknown) => void): () => void {
+  let wanted = true;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let stop = () => {};
+  const load = () =>
+    repo.find<unknown>(url).then(
+      (handle) => {
+        if (!wanted) {
+          return;
+        }
+        const changed = () => show(handle.doc());
+        handle.on('change', changed);
+        stop = () => handle.off('change', changed);
+        changed();
+      },
+      () => {
+        if (wanted) {
+          retry = setTimeout(load, 2_000);
+        }
+      },
+    );
+  void load();
+  return () => {
+    wanted = false;
+    clearTimeout(retry);
+    stop();
+  };
 }
 
 /** What the task storage document says to serve. */

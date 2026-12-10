@@ -223,7 +223,7 @@ type IndexerContext<S> = {
 };
 ```
 
-The worker can't reach the plugin registry, so it posts the ask to the tab (`indexer-client.ts`), which asks the Tasks client library `tasks-next` (`search/tasks.ts`) with one ask out at a time per page. The task's code is named by the package's automerge url, so any of the person's pools can run it. Where Tasks isn't installed (or its library hasn't registered yet), `runTask` rejects with `NO_TASKS`. An indexer that gets it from `extract` lets it through, and the engine leaves the doc unrecorded, without a warning, for a later pass.
+The worker can't reach the plugin registry, so it posts the ask to the tab (`indexer-client.ts`), which asks the Tasks client library `tasks-next` (`search/tasks.ts`). The embedding asks say `atOnce: 1`, so a machine runs one of them at a time and loads the model in one worker; the rest wait in the queue, or go to another of the person's machines. The task's code is named by the package's automerge url, so any of the person's pools can run it. Where Tasks isn't installed (or its library hasn't registered yet), `runTask` rejects with `NO_TASKS`. An indexer that gets it from `extract` lets it through, and the engine leaves the doc unrecorded, without a warning, for a later pass.
 
 `nomic-embed-1.5` (`indexers/vector.ts`) works this way:
 

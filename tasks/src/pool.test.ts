@@ -49,9 +49,17 @@ import {
 import {
   HOLD_MS,
   LISTEN_MS,
-  preferred,
   ranked,
 } from './task-advice.js';
+
+/**
+ * Which pool takes a task first when every pool is heard and none has ranked
+ * it yet: the first in `ranked` order that has a free slot, or null.
+ */
+function preferred(taskUrl: string, near: string | null | undefined, pools: { pool: string; slots: number; busy: number }[]) {
+  const free = new Set(pools.filter((it) => Number(it.slots) > 0 && Number(it.busy) < Number(it.slots)).map((it) => it.pool));
+  return ranked(taskUrl, near, pools).find((pool) => free.has(pool)) ?? null;
+}
 
 await initSubduction();
 
@@ -248,10 +256,16 @@ function world() {
   const repoWork = countingWork(repo);
   const queue = repo.create<Queue>({ title: 'q', jobs: {} });
   let asked = 0;
-  type AskMore = { importUrl?: string; askedAt?: number; runs?: Run[]; queue?: Handle<Queue> };
+  type AskMore = { importUrl?: string; askedAt?: number; runs?: Run[]; queue?: Handle<Queue>; atOnce?: number };
   /** A task made and not yet listed. */
   const make = (key: string, more: AskMore = {}) =>
-    repo.create<Task>({ importUrl: more.importUrl ?? CODE, input: { key }, key, runs: more.runs ?? [] });
+    repo.create<Task>({
+      importUrl: more.importUrl ?? CODE,
+      input: { key },
+      key,
+      ...(more.atOnce ? { atOnce: more.atOnce } : {}),
+      runs: more.runs ?? [],
+    });
   /** Lists a task made by `make` under its key. */
   const list = (task: Handle<Task>, more: AskMore = {}) =>
     (more.queue ?? queue).change((doc) =>
@@ -2087,6 +2101,72 @@ describe('what a pool has', () => {
     await settle();
     expect(runsOf(first)).toEqual([]);
     expect(runsOf(second).map((run) => run.pool)).toEqual(['A']);
+  });
+});
+
+describe('so many of one code at once', () => {
+  const MODEL = codeIn(PKG);
+  const running = (...tasks: Handle<Task>[]) => tasks.filter((task) => statuses(task).at(-1) === 'open').length;
+
+  it('a pool runs no more of a code at once than its tasks say, and the next when one ends, in the worker that ran it', async () => {
+    const { executor } = await w.started('A', { slots: 4 });
+    const embeds = ['e1', 'e2', 'e3'].map((key) => w.ask(key, { importUrl: MODEL, atOnce: 1 }));
+    const other = w.ask('other');
+    await settle();
+    expect(running(...embeds)).toBe(1);
+    expect(statuses(other)).toEqual(['open']); // (other code is not held back by it)
+    await w.clock.advance(LAPSE_MS * 2);
+    expect(running(...embeds)).toBe(1);
+
+    const first = embeds.find((task) => statuses(task)[0] === 'open')!;
+    const warm = executor.of(lastRun(first).id);
+    warm.events.done('vector');
+    await settle();
+    expect(statuses(first)).toEqual(['succeeded']);
+    expect(running(...embeds)).toBe(1);
+    expect(warm.jobs).toHaveLength(2); // the next went to the worker that holds the model
+    expect(executor.workers).toHaveLength(2);
+  });
+
+  it('a task that says two has two at once; one that says nothing has as many as there are slots', async () => {
+    const { executor } = await w.started('A', { slots: 4 });
+    const twos = ['a', 'b', 'c'].map((key) => w.ask(key, { importUrl: MODEL, atOnce: 2 }));
+    await settle();
+    expect(running(...twos)).toBe(2);
+
+    expect(executor.workers).toHaveLength(2);
+
+    w = world();
+    const unsaid = await w.started('A', { slots: 4 });
+    const any = ['a', 'b', 'c'].map((key) => w.ask(key, { importUrl: MODEL }));
+    await settle();
+    expect(running(...any)).toBe(3);
+    expect(unsaid.executor.workers).toHaveLength(3);
+  });
+
+  it('each machine holds its own: what one pool may not start another takes', async () => {
+    await w.startedAll(['A', { slots: 4 }], ['B', { slots: 4 }]);
+    const embeds = ['e1', 'e2', 'e3'].map((key) => w.ask(key, { importUrl: MODEL, atOnce: 1 }));
+    await settle();
+    await w.clock.advance(HOLD_MS * 4);
+    expect(embeds.map((task) => lastRun(task)?.pool).filter(Boolean).sort()).toEqual(['A', 'B']);
+    expect(running(...embeds)).toBe(2);
+  });
+
+  it('an idle worker that last ran a code is handed the next run of it, not the last to go idle', async () => {
+    const { executor } = await w.started('A', { slots: 2 });
+    const model = w.ask('model', { importUrl: MODEL });
+    const other = w.ask('other');
+    await settle();
+    const [warm, cold] = [executor.of(lastRun(model).id), executor.of(lastRun(other).id)];
+    warm.events.done(1);
+    await settle();
+    cold.events.done(2); // (the last to go idle)
+    await settle();
+    const again = w.ask('model again', { importUrl: MODEL });
+    await settle();
+    expect(executor.of(lastRun(again).id)).toBe(warm);
+    expect(executor.workers).toHaveLength(2);
   });
 });
 

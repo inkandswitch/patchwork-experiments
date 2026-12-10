@@ -277,6 +277,30 @@ const probe = {
     return button ? { state: button.dataset.poolState, text: button.textContent, title: button.title } : null;
   },
 
+  /**
+   * The badge's popover, pressed open, read, and closed with Escape: its
+   * sentence, its lines, whether it had the focus, and whether Escape closed it
+   * and gave the focus back to the square.
+   */
+  async overview() {
+    const square = document.querySelector('#badge .task-titlebar--tasks');
+    if (!square) return null;
+    square.click();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const popover = document.querySelector('.tq-popover');
+    if (!popover) return { open: false };
+    const read = {
+      open: true,
+      expanded: square.getAttribute('aria-expanded'),
+      focused: document.activeElement === popover,
+      lede: popover.querySelector('.tq-overview-lede')?.textContent ?? null,
+      lines: [...popover.querySelectorAll('.tq-overview-row')].map((row) => row.textContent),
+    };
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return { ...read, closed: !document.querySelector('.tq-popover'), refocused: document.activeElement === square };
+  },
+
   async locks() {
     const { held, pending } = await navigator.locks.query();
     const count = (list, name) => list.filter((lock) => lock.name === name).length;

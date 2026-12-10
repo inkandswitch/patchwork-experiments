@@ -228,6 +228,10 @@ under the key runs the work again.
   `["unix"]`): a Node machine of theirs (`node dist-node/host.mjs --has …`).
   Until one is serving, the work waits on the queue, and the queue browser shows
   what it is waiting for. Tell the person so. Do not treat waiting as failure.
+- `atOnce: 1`: code that loads something heavy (a model) that a machine should
+  hold once. A machine then runs one of these at a time, in the worker that
+  already has it loaded, and the rest wait or go to another machine. Do not
+  queue asks yourself to get this: ask them all, each with `atOnce`.
 - `needs: ["ram:16"]`: a machine with at least that much memory, in gigabytes.
   A pool has `ram:<n>` for every size up to its own; a browser says a rounded
   amount with a ceiling (16 in Chrome), so more than that means a Node machine.

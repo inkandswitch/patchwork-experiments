@@ -219,6 +219,27 @@ describe('ask', () => {
     expect(entryOf(queue, 'k')).toEqual({ taskUrl: first.taskUrl, askedAt: expect.any(Number), needs: ['unix'] });
   });
 
+  it('writes atOnce on the task alone, only when it is given, and keeps the first asking\'s', async () => {
+    const { repo, queue } = world();
+    const one = await ask(repo, queue.url, { importUrl: CODE, key: 'model', atOnce: 1 });
+    const none = await ask(repo, queue.url, { importUrl: CODE, key: 'plain' });
+    const again = await ask(repo, queue.url, { importUrl: CODE, key: 'model', atOnce: 3 });
+    expect(again.taskUrl).toBe(one.taskUrl);
+    expect((await repo.find<Task>(one.taskUrl as AutomergeUrl)).doc()!.atOnce).toBe(1);
+    expect('atOnce' in (await repo.find<Task>(none.taskUrl as AutomergeUrl)).doc()!).toBe(false);
+    expect('atOnce' in entryOf(queue, 'model')).toBe(false);
+  });
+
+  it('refuses an atOnce that is not a whole number above 0, writing nothing', async () => {
+    const { repo, queue } = world();
+    const handles = Object.keys(repo.handles).length;
+    for (const atOnce of [0, -1, 1.5, '1', Number.NaN, Infinity]) {
+      await expect(ask(repo, queue.url, { importUrl: CODE, key: 'k', atOnce: atOnce as never }), String(atOnce)).rejects.toThrow(/atOnce/);
+    }
+    expect(queue.doc()!.jobs).toEqual({});
+    expect(Object.keys(repo.handles)).toHaveLength(handles);
+  });
+
   it('refuses needs that are not a list of labels, and a near that is not a string, writing nothing', async () => {
     const { repo, queue } = world();
     const handles = Object.keys(repo.handles).length;
@@ -2412,11 +2433,11 @@ describe('doWork', () => {
     }
   });
 
-  it('needs that are not a list of labels, and a key that cannot be one, are refused before anything is written', async () => {
+  it('needs that are not a list of labels, a key that cannot be one, and an atOnce below 1, are refused before anything is written', async () => {
     const { repo } = page('no own queue');
     await settle();
     const before = everything(repo);
-    for (const request of [{ needs: 'unix' }, { needs: [''] }, { needs: [7] }, { key: '__proto__' }]) {
+    for (const request of [{ needs: 'unix' }, { needs: [''] }, { needs: [7] }, { key: '__proto__' }, { atOnce: 0 }]) {
       const work = doing(repo, request as never);
       await until(() => 'error' in work.settled);
       expect(work.settled.error, JSON.stringify(request)).toBeInstanceOf(Error);

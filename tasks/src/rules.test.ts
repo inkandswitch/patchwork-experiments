@@ -22,6 +22,7 @@ import { describe, expect, it } from 'vitest';
 import {
   allHeard,
   BEAT_MS,
+  checkAtOnce,
   checkNeeds,
   claimRun,
   delistTask,
@@ -61,6 +62,7 @@ import {
   RULES,
   rulesLabels,
   rulesNeed,
+  roomFor,
   satisfies,
   settles,
   stopReason,
@@ -76,9 +78,17 @@ import {
   fnv1a,
   HOLD_MS,
   preferenceHash,
-  preferred,
   ranked,
 } from './task-advice.js';
+
+/**
+ * Which pool takes a task first when every pool is heard and none has ranked
+ * it yet: the first in `ranked` order that has a free slot, or null.
+ */
+function preferred(taskUrl: string, near: string | null | undefined, pools: { pool: string; slots: number; busy: number }[]) {
+  const free = new Set(pools.filter((it) => Number(it.slots) > 0 && Number(it.busy) < Number(it.slots)).map((it) => it.pool));
+  return ranked(taskUrl, near, pools).find((pool) => free.has(pool)) ?? null;
+}
 
 // Building tasks
 
@@ -2238,8 +2248,7 @@ describe('Hearing', () => {
     original.heardFrom('r');
     expect(original.heard('r')).toBe(true);
     expect(copy.heard('r')).toBe(false);
-    // and what one forgets, or is asked first, the other does not
-    copy.forget('r');
+    // and what is asked first of one, the other has not seen
     expect(original.heard('r')).toBe(true);
     expect(copy.heard('only asked of the copy')).toBe(true);
     expect([...original.firstSeen.keys()]).toEqual(['r']);
@@ -2254,16 +2263,6 @@ describe('Hearing', () => {
     expect(hearing.heard('r')).toBe(true);
   });
 
-  it('forgets a run: seen again, it starts afresh', () => {
-    const clock = clockAt(0);
-    const hearing = new Hearing(clock);
-    hearing.saw([{ id: 'r' }]);
-    hearing.heardFrom('r');
-    clock.t = LAPSE_MS;
-    hearing.forget('r');
-    hearing.saw([{ id: 'r' }]);
-    expect(hearing.heard('r')).toBe(true);
-  });
 });
 
 // Merges on real Automerge
@@ -2728,6 +2727,25 @@ describe('satisfies', () => {
     }
     for (const needs of ['unix', [''], [7], ['unix', null], { 0: 'unix' }]) {
       expect(() => checkNeeds(needs), JSON.stringify(needs)).toThrow(/list of labels/);
+    }
+  });
+});
+
+describe('roomFor', () => {
+  const task = (atOnce?: unknown) => ({ importUrl: 'x', input: null, key: 'k', runs: [], ...(atOnce === undefined ? {} : { atOnce }) }) as Task;
+
+  it('a task that says nothing has room whatever is running; one that says n, while fewer than n are', () => {
+    expect([0, 1, 5, 100].map((running) => roomFor(task(), running))).toEqual([true, true, true, true]);
+    expect([0, 1, 2].map((running) => roomFor(task(1), running))).toEqual([true, false, false]);
+    expect([0, 1, 2, 3].map((running) => roomFor(task(2), running))).toEqual([true, true, false, false]);
+  });
+
+  it('checkAtOnce lets an asker write none or a whole number above 0, and nothing else', () => {
+    for (const atOnce of [undefined, null, 1, 2, 64]) {
+      expect(() => checkAtOnce(atOnce), String(atOnce)).not.toThrow();
+    }
+    for (const atOnce of [0, -1, 1.5, '1', Number.NaN, Infinity, [1]]) {
+      expect(() => checkAtOnce(atOnce), String(atOnce)).toThrow(/atOnce/);
     }
   });
 });

@@ -157,6 +157,7 @@
  * @property {any} input
  * @property {string} key  The key it was asked for under, in its queue's `jobs`.
  * @property {string[]} [needs]  What a machine must have to run it: plain labels, every one of which a pool's `has` must hold (see `satisfies`). Written by `ask` only when there are some; none written, any pool may.
+ * @property {number} [atOnce]  How many runs of its code one pool may have going on at once (see `roomFor`). Written by `ask` only when it was given; none written, as many as the pool has slots for.
  * @property {Run[]} runs  What has happened to it, in order: every run a pool took, and any stop someone asked for. Appended to; a run is replaced, whole, once, when it is completed.
  */
 
@@ -199,7 +200,7 @@
  * @property {string} taskUrl  The task's `automerge:` url.
  * @property {number} askedAt  When it was asked for, by the asker's clock: only the order pools take work in.
  * @property {string[]} [needs]  The task's `needs`, copied, so that a reader of the queue knows what its work needs without reading each task. `listTask` always writes it; an entry without it needs nothing.
- * @property {string} [near]  The pool its asker is next to, preferred for it whenever that pool may take it (see `preferred`). Advice only.
+ * @property {string} [near]  The pool its asker is next to, preferred for it whenever that pool may take it (see `ranked` in task-advice.js). Advice only.
  */
 
 // The numbers
@@ -311,11 +312,16 @@ export class Hearing {
      */
     this.heard = (runId) => {
       const now = this.clock.now();
-      if (!this.firstSeen.has(runId)) {
-        this.firstSeen.set(runId, now);
-      }
-      return isHeard(this.lastHeard.get(runId) ?? null, /** @type {number} */ (this.firstSeen.get(runId)), now);
+      return isHeard(this.lastHeard.get(runId) ?? null, this.see(runId, now), now);
     };
+  }
+
+  /** When the run was first seen, which is `now` if it never was. @param {string} runId @param {number} now */
+  see(runId, now) {
+    if (!this.firstSeen.has(runId)) {
+      this.firstSeen.set(runId, now);
+    }
+    return /** @type {number} */ (this.firstSeen.get(runId));
   }
 
   /**
@@ -329,21 +335,13 @@ export class Hearing {
   saw(runs) {
     const now = this.clock.now();
     for (const run of runs ?? []) {
-      if (!this.firstSeen.has(run.id)) {
-        this.firstSeen.set(run.id, now);
-      }
+      this.see(run.id, now);
     }
   }
 
   /** Notes that the run's pool has just said it is going on. @param {string} runId */
   heardFrom(runId) {
     this.lastHeard.set(runId, this.clock.now());
-  }
-
-  /** Lets go of what is known of a run, once the listener no longer follows its task. @param {string} runId */
-  forget(runId) {
-    this.firstSeen.delete(runId);
-    this.lastHeard.delete(runId);
   }
 }
 
@@ -573,12 +571,17 @@ export function waitingWork(queue) {
       needs: entry.needs ?? [],
       ...(typeof entry.near === 'string' ? { near: entry.near } : {}),
     }))
-    .sort(
-      (a, b) =>
-        (Number(a.askedAt) || 0) - (Number(b.askedAt) || 0) ||
-        (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
-    );
+    .sort(byAsk);
 }
+
+/**
+ * The order to take work in: oldest ask first, and by key where two were
+ * asked at once.
+ * @param {Pick<Work, 'askedAt' | 'key'>} a
+ * @param {Pick<Work, 'askedAt' | 'key'>} b
+ */
+export const byAsk = (a, b) =>
+  (Number(a.askedAt) || 0) - (Number(b.askedAt) || 0) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
 
 // A pool's decisions
 
@@ -597,7 +600,7 @@ export function waitingWork(queue) {
  * @param {Heard} heard
  */
 export function mayClaim(task, pool, is, heard) {
-  if (!isTask(task) || is !== 'this' || !isWanted(task)) {
+  if (is !== 'this' || !isWanted(task)) {
     return false;
   }
   if (recordsOf(task).some((run) => run.pool === pool && (isOpen(run) || run.status === 'declined'))) {
@@ -770,6 +773,9 @@ export function mayRelist(task, is, heard, noneSince, now) {
 
 // What a machine has
 
+/** Whether something is a label a pool can have: a word, not empty. @param {unknown} it @returns {it is string} */
+const isLabel = (it) => typeof it === 'string' && it !== '';
+
 /**
  * Whether a pool that has `has` may run work that needs `needs`: every need
  * is among what it has. Work that needs nothing (no list) may run anywhere.
@@ -787,8 +793,21 @@ export function satisfies(has, needs) {
     return false;
   }
   const labels = Array.isArray(has) ? has : [];
-  return needs.every((need) => typeof need === 'string' && need !== '' && labels.includes(need));
+  return needs.every((need) => isLabel(need) && labels.includes(need));
 }
+
+/**
+ * Whether a pool may start a run of `task` while `running` runs of the same
+ * code (the same `importUrl`) are going on in it. A task that says `atOnce`
+ * has at most that many: its code holds something one machine should hold
+ * once, such as a model, so the rest wait for one to end. A task that says
+ * nothing has no such limit. Other pools are not held back by it: each
+ * machine holds its own.
+ * @param {Task} task
+ * @param {number} running
+ * @returns {boolean}
+ */
+export const roomFor = (task, running) => typeof task.atOnce !== 'number' || running < task.atOnce;
 
 // Changes. Each is to be called inside a change to the document.
 
@@ -804,6 +823,17 @@ export function checkKey(key) {
 }
 
 /**
+ * Throws for an `atOnce` an asker must not write: anything but a whole
+ * number, 1 or more (none at all is fine).
+ * @param {unknown} atOnce
+ */
+export function checkAtOnce(atOnce) {
+  if (atOnce !== undefined && atOnce !== null && !(typeof atOnce === 'number' && Number.isInteger(atOnce) && atOnce >= 1)) {
+    throw new Error('`atOnce` is how many runs of the code one machine may have at once: a whole number, 1 or more.');
+  }
+}
+
+/**
  * Throws for needs an asker must not write: anything but a list of
  * non-empty strings (none at all is fine).
  * @param {unknown} needs
@@ -812,7 +842,7 @@ export function checkNeeds(needs) {
   if (needs === undefined || needs === null) {
     return;
   }
-  if (!Array.isArray(needs) || !needs.every((need) => typeof need === 'string' && need !== '')) {
+  if (!Array.isArray(needs) || !needs.every(isLabel)) {
     throw new Error('What a task needs is a list of labels, each a word such as "unix".');
   }
 }

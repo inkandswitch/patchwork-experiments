@@ -34,11 +34,12 @@
 // other's live runs as its own lost ones.
 
 import type { AutomergeUrl } from '@automerge/automerge-repo/slim';
-import { Pool, type Docs } from '../pool';
+import { Pool, type Docs, type RunHere } from '../pool';
 import type { Snapshot } from '../registry-snapshot';
 import { getRepo, setUpImportMap } from '../webworker-lib';
 import { WORKER_PEER } from '../ids';
-import { BrowserExecutor, type RunWorkerLink } from './executor';
+import { BrowserExecutor } from './executor';
+import type { RunWorkerLink } from '../run-worker';
 import { watchAvailability } from './availability-watch';
 
 export type ServedQueues = AutomergeUrl[];
@@ -47,7 +48,7 @@ export type ServedQueues = AutomergeUrl[];
 const LAST_WORDS_MS = 500;
 
 /** Held by the pool's worker for its whole life, so that one pool's worker has ended before the next one's Pool starts. */
-export const WORKER_LOCK = 'patchwork-tasks-pool-worker';
+const WORKER_LOCK = 'patchwork-tasks-pool-worker';
 
 /** What the page says to its pool's worker. */
 export type ToPoolWorker =
@@ -86,8 +87,8 @@ export type ToPoolWorker =
 export type FromPoolWorker =
   | { type: 'ready' }
   | { type: 'failed'; message: string }
-  /** How many of its slots are busy, and how many of its queues it takes nothing from because a pool on newer rules serves them. */
-  | { type: 'status'; busy: number; outdated: number }
+  /** How many of its slots are busy, and with what; and how many of its queues it takes nothing from because a pool on newer rules serves them. */
+  | { type: 'status'; busy: number; outdated: number; runs: RunHere[] }
   | { type: 'stopped' }
   /** The page's end of a new run worker's pipe to the site's Repo, `id` naming it among this pool's pipes. */
   | { type: 'link'; id: number; port: MessagePort }
@@ -152,7 +153,7 @@ scope.onmessage = ({ data }) => {
       executor?.plugins.set({ snapshot: plugins });
       break;
     case 'status':
-      void (pool ?? Promise.resolve(null)).then((it) => say({ type: 'status', busy: it?.busy ?? 0, outdated: it?.outdated.length ?? 0 }));
+      void (pool ?? Promise.resolve(null)).then((it) => say({ type: 'status', busy: it?.busy ?? 0, outdated: it?.outdated.length ?? 0, runs: it?.running ?? [] }));
       break;
     case 'stop':
       stopping = true;

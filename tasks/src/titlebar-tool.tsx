@@ -1,5 +1,5 @@
-import { createSignal, ErrorBoundary, For, onCleanup, Show } from 'solid-js';
-import { render } from 'solid-js/web';
+import { createEffect, createSignal, ErrorBoundary, For, onCleanup, Show } from 'solid-js';
+import { Portal, render } from 'solid-js/web';
 import './index.css';
 import type { AutomergeUrl, DocHandle, Repo } from '@automerge/automerge-repo/slim';
 import type { OpenDocumentEventDetail } from '@inkandswitch/patchwork-elements';
@@ -7,22 +7,29 @@ import type { Queue } from './datatype';
 import { getAccountDocUrl, getTaskQueues } from './helpers';
 import { ownQueue, ownQueueOf, storageUrlOf, type TasksStorage } from './task-client.js';
 import { QUEUE_TOOL_ID } from './ids';
+import { Overview } from './overview';
 import { useDocSignal } from '@automerge/automerge-repo-solid-primitives';
 import { waitingWork } from './task-rules.js';
 import { watchPoolHost, NOT_STARTED, type PoolHostStatus } from './browser/pool-host';
 import { poolWords } from './pool-words';
 
-// The badge for each queue this person's browsers serve: how many tasks it
-// lists, and what this browser's pool is doing (read from this page's pool
-// host, browser/pool-host.ts, which the badge watches and never starts: the
-// frame's background component starts it). Mounted, it asks for the person's
-// own queue (`ownQueue`), which makes it if there is none: nobody presses
-// anything. While that is being made it says so, and where the page has
-// nowhere to keep it, it says that. A person who left their own queue is
-// offered to open it, where it can be joined again. It's offered two ways
-// because frames differ in where they put such things. Threepane has a title
-// bar it fills from a list on the account; the tiling frame has no title bar
-// slots but shows every system-tray component there is.
+// The badge: one small square in the tray, as each of the frame's other tray
+// tools has, for what this person's tasks have this computer doing. It reads
+// this page's pool host (browser/pool-host.ts), which hears what the pool
+// does from whichever tab of the browser runs it; it watches the host and
+// never starts it (the frame's background component does). Its count is the
+// tasks running here; its corner mark says they are, or that the pool cannot
+// take any; its words are its tooltip and its accessible name. Pressed, it
+// opens a popover of what this computer is doing (overview.tsx), whose lines
+// open the queues' pages.
+//
+// Mounted, it asks for the person's own queue (`ownQueue`), which makes it if
+// there is none: nobody presses anything. Until the badge knows which queues
+// are served it says it is finding them; it says it is making the person's
+// queue only when their list of queues has been read and names none of their
+// own. Where the page has nowhere to keep the queues, it says that. It's
+// offered two ways because frames differ in where they put such things:
+// title bar slots, filled from a list on the account, or a system tray.
 
 /** The badge as a title bar tool: threepane, once it's on the account's list. */
 export const TitlebarTool = (_handle: DocHandle<unknown>, element: HTMLElement) =>
@@ -54,83 +61,270 @@ const TaskStatus = (props: { element: HTMLElement; hostRepo: Repo; pool: PoolHos
   const queueUrls = () => Object.keys(getTaskQueues(storage())) as AutomergeUrl[];
   const own = () => ownQueueOf(storage()) as AutomergeUrl | null;
 
-  const [making, setMaking] = createSignal(true);
+  const [asking, setAsking] = createSignal(true);
   const [problem, setProblem] = createSignal<string | null>(null);
   ownQueue(props.hostRepo, props.element).then(
-    () => setMaking(false),
+    () => setAsking(false),
     (error: Error) => {
-      setMaking(false);
+      setAsking(false);
       setProblem(error.message);
     },
   );
-  const open = (url: AutomergeUrl) =>
-    props.element.dispatchEvent(createOpenEvent({ url, toolId: QUEUE_TOOL_ID }));
+
+  /**
+   * What the badge says while it has nothing to open and is still asking for
+   * own: making it only when the list of queues has been read and names none.
+   */
+  const waitingWords = () =>
+    known() && storage() && !own() ? 'Making your queue…' : 'Finding your task queues…';
+
+  // what each served queue lists and has not finished, added up for the words
+  const [listed, setListed] = createSignal<Record<string, number>>({});
+  const toDo = () => queueUrls().reduce((sum, url) => sum + (listed()[url] ?? 0), 0);
 
   return (
     <div class="task-titlebar-list">
-      <For
-        each={queueUrls()}
-        fallback={
-          <Show when={making()}>
-            <span class="task-titlebar task-titlebar--none">Making your queue…</span>
-          </Show>
-        }
+      <Show
+        when={!problem()}
+        fallback={<TraySquare kind="problem" words={problem()!} role="alert" />}
       >
-        {(taskQueueUrl) => (
-          <QueueBadge element={props.element} hostRepo={props.hostRepo} taskQueueUrl={taskQueueUrl} pool={props.pool} />
+        <Show
+          when={storage() && (own() || queueUrls().length > 0) ? storageUrl() : undefined}
+          fallback={
+            <Show when={asking()}>
+              <TraySquare kind="waiting" words={waitingWords()} role="status" />
+            </Show>
+          }
+        >
+          <TasksButton
+            pool={props.pool}
+            toDo={toDo()}
+            repo={props.hostRepo}
+            storage={storage()}
+            open={(url) =>
+              props.element.dispatchEvent(createOpenEvent({ url, toolId: QUEUE_TOOL_ID }))
+            }
+          />
+        </Show>
+      </Show>
+      <For each={queueUrls()}>
+        {(url) => (
+          <Listed
+            url={url}
+            hostRepo={props.hostRepo}
+            count={(n) => setListed((all) => (all[url] === n ? all : { ...all, [url]: n }))}
+          />
         )}
       </For>
-      <Show when={known() && own() && !queueUrls().includes(own()!)}>
-        <button
-          class="task-titlebar task-titlebar--offer"
-          data-offer="open"
-          title="Your own task queue is not served here. Open it to join it again."
-          onClick={() => open(own()!)}
-        >
-          My queue
-        </button>
-      </Show>
-      <Show when={problem()}>
-        <span class="task-titlebar task-titlebar--problem" role="alert">
-          {problem()}
-        </span>
-      </Show>
     </div>
   );
 };
 
-const QueueBadge = (props: { element: HTMLElement; hostRepo: Repo; taskQueueUrl: AutomergeUrl; pool: PoolHostStatus }) => {
-  const [queue] = useDocSignal<Queue>(() => props.taskQueueUrl, { repo: props.hostRepo });
+/** Counts what a served queue lists, for the badge's words; shows nothing. */
+const Listed = (props: { url: AutomergeUrl; hostRepo: Repo; count: (n: number) => void }) => {
+  const [queue] = useDocSignal<Queue>(() => props.url, { repo: props.hostRepo });
+  createEffect(() => props.count(waitingWork(queue()).length));
+  return null;
+};
+
+/**
+ * The square for the person's tasks (what runs here, what is to do, and the
+ * pool's state) and the popover it opens. The popover grows out of the
+ * square, above or below it, wherever there is more room, and takes the
+ * focus, as it sits at the end of the page; Escape closes it and gives the
+ * focus back, and a press anywhere else, or opening a queue from it, closes it.
+ */
+const TasksButton = (props: {
+  pool: PoolHostStatus;
+  toDo: number;
+  repo: Repo;
+  storage: TasksStorage | undefined;
+  open: (queueUrl: AutomergeUrl) => void;
+}) => {
+  const running = () => props.pool.work?.runs.length ?? 0;
+  const words = () =>
+    `Tasks: ${running() > 0 ? `${running()} running here` : 'nothing running here'} · ${props.toDo} to do`;
+  const [at, setAt] = createSignal<Place | null>(null);
+  let button!: HTMLButtonElement;
+  let popover: HTMLDivElement | undefined;
+
+  const close = (refocus = false) => {
+    setAt(null);
+    if (refocus) button.focus();
+  };
+  const onPress = (event: Event) => {
+    const path = event.composedPath();
+    if (at() && !path.includes(button) && !(popover && path.includes(popover))) close();
+  };
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && at()) close(true);
+  };
+  document.addEventListener('pointerdown', onPress, true);
+  document.addEventListener('keydown', onKey);
+  onCleanup(() => {
+    document.removeEventListener('pointerdown', onPress, true);
+    document.removeEventListener('keydown', onKey);
+  });
+
   return (
-    <Show when={queue()}>
-      {(doc) => {
-        const name = () => doc().title ?? 'Tasks';
-        // what the queue lists: tasks that have not ended
-        const listed = () => waitingWork(doc()).length;
-        const words = () => poolWords(props.pool);
-        return (
-          <button
-            class="task-titlebar"
-            classList={{ 'task-titlebar--busy': listed() > 0 }}
-            data-pool-state={props.pool.state}
-            title={`${name()}: ${listed()} listed. ${words().long}`}
-            onClick={() =>
-              props.element.dispatchEvent(
-                createOpenEvent({ url: props.taskQueueUrl, toolId: QUEUE_TOOL_ID }),
-              )
-            }
-          >
-            <span class="task-titlebar-dot" />
-            <span class="task-titlebar-name">{name()}</span>
-            <span class="task-titlebar-count">
-              {listed()} listed · {words().short}
-            </span>
-          </button>
-        );
-      }}
-    </Show>
+    <>
+      <TraySquare
+        ref={(el) => (button = el as HTMLButtonElement)}
+        kind="tasks"
+        words={words()}
+        title={`${words()}. ${poolWords(props.pool).long}`}
+        count={running()}
+        mark={markOf(props.pool)}
+        poolState={props.pool.state}
+        expanded={!!at()}
+        onClick={() => (at() ? close() : setAt(placeFor(button)))}
+      />
+      <Show when={at()}>
+        {(place) => (
+          <Portal mount={document.body}>
+            <div
+              ref={(el) => {
+                popover = el;
+                queueMicrotask(() => el.focus({ preventScroll: true }));
+              }}
+              tabIndex={-1}
+              class="tq tq-popover"
+              role="dialog"
+              aria-label="What this computer is doing"
+              data-side={place().above ? 'above' : 'below'}
+              style={{
+                left: `${place().left}px`,
+                top: `${place().top}px`,
+                'max-height': `${place().maxHeight}px`,
+                transform: place().above ? 'translateY(-100%)' : undefined,
+              }}
+            >
+              <Overview
+                repo={props.repo}
+                storage={props.storage}
+                pool={props.pool}
+                open={(url) => {
+                  close();
+                  props.open(url);
+                }}
+              />
+            </div>
+          </Portal>
+        )}
+      </Show>
+    </>
   );
 };
+
+/** Where the popover goes: its left edge, its top (its bottom, above the square), how tall it may be, and which side. */
+type Place = { left: number; top: number; maxHeight: number; above: boolean };
+
+/** The popover's width, as index.css gives it, in px: for keeping it in the window. */
+const POPOVER_WIDTH = 352;
+
+function placeFor(button: HTMLElement): Place {
+  const r = button.getBoundingClientRect();
+  const room = { above: r.top - 12, below: window.innerHeight - r.bottom - 12 };
+  const above = room.above > room.below;
+  return {
+    left: Math.max(8, Math.min(r.left, window.innerWidth - POPOVER_WIDTH - 8)),
+    top: above ? r.top - 6 : r.bottom + 6,
+    maxHeight: Math.min(window.innerHeight * 0.8, Math.max(160, above ? room.above : room.below)),
+    above,
+  };
+}
+
+/**
+ * The square's corner mark, for what wants noticing: this browser running
+ * tasks (in this tab or another), or a pool that cannot take them as things
+ * stand. Being served by another tab, or by none, is ordinary and gets none.
+ */
+function markOf(pool: PoolHostStatus): 'running' | 'attention' | null {
+  if (pool.outdated || pool.state === 'unavailable') return 'attention';
+  if ((pool.work?.runs.length ?? 0) > 0) return 'running';
+  return null;
+}
+
+/**
+ * One square in the tray: a line icon, and for a queue the number of tasks it
+ * lists. `words` are its accessible name, read out in place of the icon;
+ * `title` is its tooltip, `words` unless given.
+ */
+const TraySquare = (props: {
+  ref?: (el: HTMLElement) => void;
+  expanded?: boolean;
+  kind: 'tasks' | 'waiting' | 'problem';
+  words: string;
+  title?: string;
+  count?: number;
+  mark?: 'running' | 'attention' | null;
+  poolState?: string;
+  role?: 'status' | 'alert';
+  onClick?: () => void;
+}) => {
+  const inner = (
+    <>
+      <TasksIcon />
+      <Show when={props.count}>
+        <span class="task-titlebar-count" aria-hidden="true">
+          {props.count! > 99 ? '99+' : props.count}
+        </span>
+      </Show>
+      <Show when={props.mark}>
+        <span class="task-titlebar-mark" data-mark={props.mark} aria-hidden="true" />
+      </Show>
+      <span class="task-titlebar-words">{props.words}</span>
+    </>
+  );
+  const title = () => props.title ?? props.words;
+  return props.onClick ? (
+    <button
+      ref={props.ref}
+      class={`task-titlebar task-titlebar--${props.kind}`}
+      // no tooltip over the popover it opened
+      title={props.expanded ? undefined : title()}
+      type="button"
+      aria-haspopup="dialog"
+      aria-expanded={props.expanded ? 'true' : 'false'}
+      data-pool-state={props.poolState}
+      onClick={() => props.onClick!()}
+    >
+      {inner}
+    </button>
+  ) : (
+    <span
+      class={`task-titlebar task-titlebar--${props.kind}`}
+      title={title()}
+      role={props.role}
+      aria-busy={props.kind === 'waiting' ? 'true' : undefined}
+    >
+      {inner}
+    </span>
+  );
+};
+
+/** A short list, ticked, ticked and to do: the tray's 14px line icon for tasks. */
+const TasksIcon = () => (
+  <svg
+    class="task-titlebar-icon"
+    viewBox="0 0 16 16"
+    width="14"
+    height="14"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.25"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M2 3.75l1.25 1.25 2.25-2.5" />
+    <path d="M8 3.75h6" />
+    <path d="M2 8l1.25 1.25 2.25-2.5" />
+    <path d="M8 8h6" />
+    <circle cx="3.75" cy="12.5" r="1.25" />
+    <path d="M8 12.5h6" />
+  </svg>
+);
 
 function createOpenEvent(detail: OpenDocumentEventDetail) {
   const openEvent = new CustomEvent('patchwork:open-document', {

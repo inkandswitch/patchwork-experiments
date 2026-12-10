@@ -3,8 +3,9 @@ import { servedOf, setServed, type TasksStorage } from './task-client.js';
 
 // The queues this person's browsers serve live in the task system's tool
 // storage on their account (see `A person's queues` in task-client.js, which
-// says what that document holds). These read and write it only through
-// task-client.js's `servedOf` and `setServed`. Reading takes whatever the
+// says what that document holds). The readers and writers below are
+// task-client.js's `servedOf` and `setServed`, under the names the tools
+// here use. Reading takes whatever the
 // account names, or nothing; the first write goes through `tasksStorage`,
 // which asks the frame to make the document.
 
@@ -33,28 +34,16 @@ export function getContactUrl(): AutomergeUrl | null {
   }
 }
 
-export type TaskQueues = { [taskQueueUrl: AutomergeUrl]: true };
-
-/** The queues this person's browsers lend their workers to, from the task storage document: each one it lists under any truthy value. No document serves none. */
-export function getTaskQueues(storage: unknown): TaskQueues {
-  const queues: TaskQueues = {};
-  for (const [url, setting] of Object.entries(servedOf(storage))) {
-    if (setting) {
-      queues[url as AutomergeUrl] = true;
-    }
-  }
-  return queues;
-}
+/** The queues this person's browsers lend their workers to, from the task storage document: each one it lists under any truthy value, as `true`. No document serves none. */
+export { servedOf as getTaskQueues } from './task-client.js';
 
 export function isOnTaskQueue(storage: unknown, taskQueueUrl: AutomergeUrl) {
-  return Object.hasOwn(getTaskQueues(storage), taskQueueUrl);
+  return Object.hasOwn(servedOf(storage), taskQueueUrl);
 }
 
 /** Serves a queue, unless it is served already. Call it inside a change to the storage document. */
 export function joinTaskQueue(storage: TasksStorage, taskQueueUrl: AutomergeUrl) {
-  if (!isOnTaskQueue(storage, taskQueueUrl)) {
-    setServed(storage, taskQueueUrl, true);
-  }
+  setServed(storage, taskQueueUrl, true);
 }
 
 /** Stops serving a queue. Call it inside a change to the storage document. */

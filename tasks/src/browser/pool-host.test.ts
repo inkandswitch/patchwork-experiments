@@ -783,3 +783,94 @@ describe('the pipe', () => {
     port2.close();
   });
 });
+
+describe("what this browser's pool is doing, said between its tabs", () => {
+  /** Every channel made, by name, with what was posted on it and `hear` for a message from another tab. */
+  class SayingChannel {
+    static made: SayingChannel[] = [];
+    posted: any[] = [];
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    constructor(readonly name: string) {
+      SayingChannel.made.push(this);
+    }
+    postMessage(data: unknown) {
+      this.posted.push(data);
+    }
+    static on(name: string) {
+      return SayingChannel.made.filter((channel) => channel.name === name);
+    }
+    static said(name: string) {
+      return SayingChannel.on(name).flatMap((channel) => channel.posted);
+    }
+    static hear(name: string, data: unknown) {
+      for (const channel of SayingChannel.on(name)) channel.onmessage?.({ data });
+    }
+  }
+  const WORK = 'patchwork-tasks-work';
+  const RUN = { queue: QUEUE, task: 'automerge:2bG3qvCN6Jc9NqHZ8bBYFMvbaUkk', since: 1000 };
+
+  beforeEach(() => {
+    SayingChannel.made = [];
+    vi.stubGlobal('BroadcastChannel', SayingChannel);
+  });
+
+  it('a tab that has just opened asks the tab running the pool what it is doing', async () => {
+    const p = await page({});
+    expect(SayingChannel.said(WORK)).toContainEqual({ type: 'ask' });
+    p.release();
+    p.unwatch();
+  });
+
+  it('running the pool, a tab shows and says what it runs and serves, each time its worker answers, and says when it stops', async () => {
+    const p = await page({ [QUEUE]: true });
+    const worker = StandInWorker.made[0];
+    worker.say({ type: 'ready' });
+    worker.say({ type: 'status', busy: 1, outdated: 0, runs: [RUN] });
+    const work = { name: p.last().name, slots: p.last().slots, runs: [RUN], serving: [QUEUE] };
+    expect(p.last().work).toEqual(work);
+    expect(SayingChannel.said(WORK).at(-1)).toEqual({ type: 'work', work });
+    const before = SayingChannel.said(WORK).length;
+    worker.say({ type: 'status', busy: 1, outdated: 0, runs: [RUN] });
+    expect(SayingChannel.said(WORK).length).toBe(before + 1); // said again: the beat others go by
+
+    worker.say({ type: 'status', busy: 0, outdated: 0, runs: [] });
+    p.release();
+    await settle();
+    // letting go, it still runs the pool until its worker has stopped
+    worker.say({ type: 'stopped' });
+    await settle();
+    expect(p.last().work).toBeUndefined();
+    expect(SayingChannel.said(WORK).at(-1)).toEqual({ type: 'work', work: null });
+    p.unwatch();
+  });
+
+  it('asked by a tab that has just opened, the tab running the pool says at once', async () => {
+    const p = await page({ [QUEUE]: true });
+    StandInWorker.made[0].say({ type: 'ready' });
+    const before = SayingChannel.said(WORK).length;
+    SayingChannel.hear(WORK, { type: 'ask' });
+    expect(SayingChannel.said(WORK).length).toBe(before + 1);
+    p.release();
+    p.unwatch();
+  });
+
+  it('not running the pool, a tab shows what the tab that runs it says, until that tab says it stopped or goes quiet', async () => {
+    const p = await page({});
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const work = { name: 'Chrome on this Mac', slots: 4, runs: [RUN], serving: [QUEUE] };
+      SayingChannel.hear(WORK, { type: 'work', work });
+      expect(p.last().work).toEqual(work);
+      SayingChannel.hear(WORK, { type: 'work', work: null });
+      expect(p.last().work).toBeUndefined();
+
+      SayingChannel.hear(WORK, { type: 'work', work });
+      vi.advanceTimersByTime(10_000);
+      expect(p.last().work).toBeUndefined();
+      p.release();
+      p.unwatch();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -34,7 +34,7 @@
 // needs no sync server, on a document its run worker makes.
 //
 //   (in tasks/, after `pnpm build`)
-//   node probes/browser-run.mjs [--show] [--no-network] [--lifetimes]
+//   node probes/browser-run.mjs [--show] [--no-network] [--lifetimes] [--latency]
 //   (one browser probe at a time on a machine: each starts a Chrome of its own)
 //
 // --lifetimes runs checks 31 to 38 as well (linkLifetimes and linkHeals say
@@ -197,6 +197,9 @@ const SYNC_SERVER = (() => {
 })();
 // --lifetimes: checks 31 to 38 as well (see linkLifetimes and linkHeals)
 const LIFETIMES = process.argv.includes("--lifetimes");
+
+// --latency runs check 18, which the others stand on, and check 1 with 30 asks, and stops.
+const LATENCY = process.argv.includes("--latency");
 
 // Check 37 cuts one page off the network and mends it again with DevTools'
 // network emulation (offline), on the page and on every worker under it,
@@ -928,8 +931,9 @@ try {
   {
     const own = await A.waitFor("probe.ownNow().then((url) => url ?? false)", 15_000);
     const storageAfter = await A.js("probe.storage()");
-    const said = await A.waitFor("probe.titlebar()?.includes('My tasks') && probe.titlebar()", 15_000);
-    const offers = await A.js("document.querySelectorAll('#badge [data-offer]').length");
+    const said = await A.waitFor("probe.titlebar()?.startsWith('Tasks:') && probe.titlebar()", 15_000);
+    // the badge is one square: nothing else is offered beside it
+    const offers = await A.js("document.querySelectorAll('#badge .task-titlebar').length - 1");
     const running = await A.waitFor("probe.status()?.state === 'running' && probe.status()", 30_000);
     const waitingKey = await A.js(`probe.ask(${J(NOOP)})`);
     const heard = await A.js("probe.served(4000)");
@@ -949,6 +953,19 @@ try {
         joined.pressed && joined.served === true && afterJoin.state === "succeeded",
       `own ${String(own).slice(0, 22)}…, storage keys ${J(keys.map((k) => k.slice(0, 26)))}; titlebar ${J(said)}, offers ${offers}; pool ${J(running?.state)}; pools heard on the probe's queue ${J(heard)}, a task asked of it ${waited.state} with ${waited.runs.length} runs; a task asked of ownQueue() ${ownRun.result === 1 ? `ran in ${ownRun.ms.toFixed(0)} ms on ${ownRun.url === own ? "own" : J(ownRun.url)}` : J(ownRun)}; the provider asked for ${J(asked)}; Join pressed ${joined.pressed}, served ${J(joined.served)}; the waiting task ${afterJoin.state}`,
     );
+
+    // 18a. Pressed, the badge's square opens a popover of what this computer
+    // is doing: a sentence, and a line for each queue served (own and the
+    // probe's, joined just now), each opening that queue; Escape closes it.
+    const overview = await A.waitFor("probe.overview().then((o) => o?.lines?.length >= 2 ? o : (o?.open === false ? o : false))", 15_000);
+    check(
+      "18a pressed, the badge's square opens a popover with a sentence and a line for every queue served, taking the focus; Escape closes it and gives the focus back",
+      !!overview?.open && overview.expanded === "true" && overview.focused && /^(Running|Idle)/.test(overview.lede ?? "") &&
+        overview.lines.some((line) => line.startsWith("My tasks")) && overview.lines.length >= 2 &&
+        overview.lines.every((line) => /\d+ to do/.test(line) || / s$| min$|starting$/.test(line)) &&
+        overview.closed && overview.refocused,
+      `popover ${J(overview)}`,
+    );
   }
   if (!(await A.waitFor("probe.status()?.state === 'running'", 30_000))) {
     throw new Error(`tab A's pool did not start: ${J(await A.js("probe.status()"))} ${J(workerLogs)}`);
@@ -963,13 +980,15 @@ try {
   {
     const first = await A.js(`probe.timeRun(${J(NOOP)})`);
     const times = [];
-    for (let i = 0; i < 10; i++) times.push((await A.js(`probe.timeRun(${J(NOOP)})`)).ms);
+    const asks = LATENCY ? 30 : 10;
+    for (let i = 0; i < asks; i++) times.push((await A.js(`probe.timeRun(${J(NOOP)})`)).ms);
     check(
-      "1 a do-nothing task, ten in a row",
-      times.length === 10,
+      `1 a do-nothing task, ${asks} in a row`,
+      times.length === asks,
       `first (starts a run worker) ${first.ms.toFixed(0)} ms; then median ${median(times).toFixed(1)} ms, worst ${Math.max(...times).toFixed(1)} ms`,
     );
   }
+  if (LATENCY) { stop(failed ? 1 : 0); await new Promise(() => {}); }
 
   // 19. A task that writes a document through ctx.repo, with no sync server
   // to reach (this harness's Repos point at ws://127.0.0.1:9): the page's
@@ -1083,8 +1102,8 @@ try {
     const pools = { A: liveWorkers(A, /pool-worker/).length, B: liveWorkers(B, /pool-worker/).length };
     check(
       "5 two tabs: exactly one holds the lock and runs tasks; the other's badge says it waits",
-      locks.held === 1 && locks.pending === 1 && locks.workerHeld === 1 && locks.workerPending === 0 && (await A.js("probe.status().state")) === "running" && badge?.state === "waiting" && /another tab/.test(badge.text) && pools.A === 1 && pools.B === 0 && fromB.result === 1,
-      `locks ${J(locks)}; A ${await A.js("probe.status().state")}, B's badge ${J(badge?.text)} (${badge?.state}); pool workers A ${pools.A}, B ${pools.B}; a task asked from B ${fromB.result === 1 ? `ran in ${fromB.ms.toFixed(0)} ms` : J(fromB)}`,
+      locks.held === 1 && locks.pending === 1 && locks.workerHeld === 1 && locks.workerPending === 0 && (await A.js("probe.status().state")) === "running" && badge?.state === "waiting" && /another tab/i.test(badge.title) && pools.A === 1 && pools.B === 0 && fromB.result === 1,
+      `locks ${J(locks)}; A ${await A.js("probe.status().state")}, B's badge ${J(badge?.text)} (${badge?.state}): ${J(badge?.title)}; pool workers A ${pools.A}, B ${pools.B}; a task asked from B ${fromB.result === 1 ? `ran in ${fromB.ms.toFixed(0)} ms` : J(fromB)}`,
     );
   }
 
@@ -1447,7 +1466,7 @@ try {
       "20 with only the badge mounted, no pool runs, and the badge and the queue browser say so and why",
       !!joined?.served && status === null && locks.held === 0 && locks.pending === 0 && locks.workerHeld === 0 && poolWorkers === 0 &&
         heard.length === 0 && task?.state === "waiting" &&
-        badge?.state === "not started" && /not running here/.test(badge.text) && /nothing on it has started it/.test(badge.title) &&
+        badge?.state === "not started" && /nothing running here/.test(badge.text) && /nothing on it has started it/.test(badge.title) &&
         view?.here?.state === "not started" && /nothing on it has started it/.test(view.here.text),
       `joined ${J(joined)}; host ${J(status)}; locks ${J(locks)}; pool workers ${poolWorkers}; pools heard ${heard.length}; the task ${task?.state}; badge ${J(badge)}; queue browser ${J(view?.here)}`,
     );
@@ -1475,7 +1494,7 @@ try {
     check(
       "21 the background component mounted later starts the pool and the badge follows; let go, the pool lets the lock go and the badge says so",
       mounted === 1 && !!running && ran?.state === "succeeded" && badgeRunning?.state === "running" &&
-        !!idle && locksAfter.held === 0 && locksAfter.workerHeld === 0 && poolWorkersAfter === 0 && /not running here/.test(badgeAfter?.text ?? ""),
+        !!idle && locksAfter.held === 0 && locksAfter.workerHeld === 0 && poolWorkersAfter === 0 && /nothing running here/.test(badgeAfter?.text ?? ""),
       `background components ${mounted}; running ${!!running}; the waiting task ${ran?.state}; badge ${J(badgeRunning?.text)}; after letting go: host ${J(idle?.state)}, locks ${J(locksAfter)}, pool workers ${poolWorkersAfter} (looked for ${workerGoneMs} ms after the host said not started, bound 5000), badge ${J(badgeAfter?.text)}`,
     );
     await send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});

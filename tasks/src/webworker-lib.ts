@@ -47,7 +47,6 @@ export async function pluginMirror(own: { type: string; id: string }[]): Promise
 }
 
 let importMapReady: Promise<void> | null = null;
-let repoModulesReady: Promise<any> | null = null;
 
 /**
  * Gives this worker the page's import map, through es-module-shims (a worker
@@ -76,41 +75,28 @@ export async function setUpImportMap(importMap: any, baseURI: string) {
   await importMapReady;
 }
 
+/** The page's import map with every address in it (each scope's own included) made absolute against `baseURI`; one that will not resolve is kept as it is. */
 function resolveImportMap(importMap: any, baseURI: string) {
+  const resolve = (address: string, what: string) => {
+    try {
+      return new URL(address, baseURI).href;
+    } catch (e) {
+      console.warn(`failed to resolve ${what}`, e);
+      return address;
+    }
+  };
+  const resolveAll = (map: any, entry: (key: string) => string) =>
+    Object.fromEntries(Object.entries(map).map(([key, value]) => [key, resolve(value as any, `${entry(key)}: ${value}`)]));
   const resolvedImportMap: any = {};
 
   if (importMap.imports) {
-    resolvedImportMap.imports = {};
-    for (const [key, value] of Object.entries(importMap.imports)) {
-      try {
-        resolvedImportMap.imports[key] = new URL(value as any, baseURI).href;
-      } catch (e) {
-        console.warn(`failed to resolve import map entry ${key}: ${value}`, e);
-        resolvedImportMap.imports[key] = value;
-      }
-    }
+    resolvedImportMap.imports = resolveAll(importMap.imports, (key) => `import map entry ${key}`);
   }
 
   if (importMap.scopes) {
     resolvedImportMap.scopes = {};
     for (const [scopeKey, scopeMap] of Object.entries(importMap.scopes)) {
-      let resolvedScopeKey;
-      try {
-        resolvedScopeKey = new URL(scopeKey, baseURI).href;
-      } catch (e) {
-        console.warn(`failed to resolve scope key ${scopeKey}`, e);
-        resolvedScopeKey = scopeKey;
-      }
-
-      resolvedImportMap.scopes[resolvedScopeKey] = {};
-      for (const [key, value] of Object.entries(scopeMap as any)) {
-        try {
-          resolvedImportMap.scopes[resolvedScopeKey][key] = new URL(value as any, baseURI).href;
-        } catch (e) {
-          console.warn(`failed to resolve scope entry ${scopeKey}[${key}]: ${value}`, e);
-          resolvedImportMap.scopes[resolvedScopeKey][key] = value;
-        }
-      }
+      resolvedImportMap.scopes[resolve(scopeKey, `scope key ${scopeKey}`)] = resolveAll(scopeMap, (key) => `scope entry ${scopeKey}[${key}]`);
     }
   }
 
@@ -133,19 +119,21 @@ function resolveImportMap(importMap: any, baseURI: string) {
  * Repo what another machine would be.
  */
 export async function getRepo(peerId: string, link: MessagePort, _place?: PlaceSettings) {
-  if (!importMapReady) {
-    throw new Error('Import map must be configured before creating a worker repo');
-  }
-
-  const { Repo, MessageChannelNetworkAdapter, initializeWasm, initSubductionSync } = await getRepoModules();
+  // its modules, resolved by the import map, which its callers have set up first (setUpImportMap)
+  const [automerge, { Repo }, { MessageChannelNetworkAdapter }, subduction] = await Promise.all([
+    (self as any).importShim('@automerge/automerge/slim'),
+    (self as any).importShim('@automerge/automerge-repo/slim'),
+    (self as any).importShim('@automerge/automerge-repo-network-messagechannel'),
+    (self as any).importShim('@automerge/automerge-subduction/slim'),
+  ]);
 
   const [automergeWasm, subductionWasm] = await Promise.all([
     fetch('/automerge.wasm').then((r) => r.arrayBuffer()),
     fetch('/subduction.wasm').then((r) => r.arrayBuffer()),
   ]);
 
-  initSubductionSync(new Uint8Array(subductionWasm));
-  await initializeWasm(new Uint8Array(automergeWasm));
+  subduction.initSync(new Uint8Array(subductionWasm));
+  await automerge.initializeWasm(new Uint8Array(automergeWasm));
   console.log('Automerge & Subduction WASM initialized');
 
   const repo: Repo = new Repo({
@@ -157,28 +145,4 @@ export async function getRepo(peerId: string, link: MessagePort, _place?: PlaceS
   (globalThis as any).repo = repo;
 
   return repo;
-}
-
-async function getRepoModules() {
-  if (!repoModulesReady) {
-    repoModulesReady = (async () => {
-      await importMapReady;
-
-      const [automerge, repo, channel, subduction] = await Promise.all([
-        (self as any).importShim('@automerge/automerge/slim'),
-        (self as any).importShim('@automerge/automerge-repo/slim'),
-        (self as any).importShim('@automerge/automerge-repo-network-messagechannel'),
-        (self as any).importShim('@automerge/automerge-subduction/slim'),
-      ]);
-
-      return {
-        Repo: repo.Repo,
-        MessageChannelNetworkAdapter: channel.MessageChannelNetworkAdapter,
-        initializeWasm: automerge.initializeWasm,
-        initSubductionSync: subduction.initSync,
-      };
-    })();
-  }
-
-  return repoModulesReady;
 }

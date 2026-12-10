@@ -13,7 +13,7 @@ export const TASKS_LIBRARY = "tasks-next";
 export interface TaskClient {
   doWork(
     repo: Repo,
-    request: { importUrl: string; input: unknown; key: string; needs?: string[] },
+    request: { importUrl: string; input: unknown; key: string; needs?: string[]; atOnce?: number },
     options?: { signal?: AbortSignal }
   ): Promise<unknown>;
   inSamePackage(fromUrl: string, path: string): string | null;
@@ -50,16 +50,11 @@ export function travelling(tasks: TaskClient, importUrl: string): string {
   return tasks.inSamePackage(importUrl, pathname.slice(slash + 1)) ?? importUrl;
 }
 
-// One ask out at a time from this page, whichever engine asks: the pool runs a
-// task in an idle worker if it has one, so the model loads in one worker only.
-let tail: Promise<unknown> = Promise.resolve();
-function inTurn<T>(fn: () => Promise<T>): Promise<T> {
-  const next = tail.then(fn, fn);
-  tail = next.catch(() => undefined);
-  return next;
-}
-
-/** A RunTask that asks the Tasks package as the person in `repo`. */
+/**
+ * A RunTask that asks the Tasks package as the person in `repo`. Asks go out
+ * as they come: an ask says itself how many runs of its code one machine may
+ * have at once (`atOnce`), and the pools hold the rest until one ends.
+ */
 export function taskRunner(
   repo: Repo,
   client: () => Promise<TaskClient | undefined> = taskClient
@@ -67,13 +62,12 @@ export function taskRunner(
   return async (ask: TaskAsk) => {
     const tasks = await client();
     if (!tasks) throw new Error(NO_TASKS);
-    return inTurn(() =>
-      tasks.doWork(repo, {
-        importUrl: travelling(tasks, ask.importUrl),
-        input: ask.input,
-        key: ask.key,
-        needs: ask.needs,
-      })
-    );
+    return tasks.doWork(repo, {
+      importUrl: travelling(tasks, ask.importUrl),
+      input: ask.input,
+      key: ask.key,
+      needs: ask.needs,
+      atOnce: ask.atOnce,
+    });
   };
 }

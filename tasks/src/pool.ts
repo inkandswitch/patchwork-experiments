@@ -5,16 +5,19 @@
 // Every decision is a rule in task-rules.js; this file only applies them to
 // the documents and to what has been heard.
 //
-// It takes only work it has what for (`has`, see `satisfies`), and of what it
-// may take, it takes its turn (task-advice.js): it hears the other pools
-// serving each queue (their `serving`, within the lapse), and ranks those
-// that are taking once, when it first sees a task listed that it may take
-// (as the entry says, before the task's document is here), with itself as it
-// last said it was, never as it is this instant: every pool then ranks from
-// the same words. The pools take turns at the task, a HOLD_MS each, round
-// the order, and a pool takes the task when it is its turn and it has a free
-// slot; the turn of a pool that has said it is full for a HOLD_MS, or is no
-// longer heard, passes to the next. The ranking is kept while the task stays
+// It takes only work it has what for (`has`, see `satisfies`), and no more
+// runs of one code at once than its tasks say (`atOnce`, see `roomFor`); the
+// next run of a code goes to the idle worker that last ran it, which still
+// holds whatever the code loaded. Of what it may take, it takes its turn
+// (task-advice.js): it hears the other pools serving each queue (their
+// `serving`, within the lapse), and ranks those that are taking once, when it
+// first sees a task listed that it may take (as the entry says, before the
+// task's document is here), with itself as it last said it was, never as it
+// is this instant: every pool then ranks from the same words. The pools
+// take turns at the task, a HOLD_MS each, round the order, and a pool takes
+// the task when it is its turn and it has a free slot; the turn of a pool
+// that has said it is full for a HOLD_MS, or is no longer heard, passes to
+// the next. The ranking is kept while the task stays
 // takeable, and made anew when the pools taking change: one in the order
 // says it has no slots, or one outside it says it has some. Until it has
 // listened to a queue for LISTEN_MS it does not know who else serves it:
@@ -43,6 +46,7 @@ import * as channel from './messages.js';
 import type { RunProgressMessage, ServingMessage } from './messages.js';
 import {
   BEAT_MS,
+  byAsk,
   claimRun,
   delistTask,
   endRun,
@@ -59,6 +63,7 @@ import {
   orphans,
   RULES,
   rulesLabels,
+  roomFor,
   satisfies,
   settles,
   stopReason,
@@ -219,6 +224,11 @@ interface Followed<T> {
   unhold?: () => void;
 }
 
+/** A document as it is now: nothing for one not found yet or deleted. */
+function read<T>(handle: Handle<T> | undefined): T | undefined {
+  return !handle || handle.isDeleted?.() ? undefined : handle.doc();
+}
+
 /** Lets go of a followed document: nothing it listens to calls the pool again. */
 function letGo(followed: Followed<unknown>) {
   followed.stop?.();
@@ -237,6 +247,12 @@ interface FollowedTask extends Followed<Task> {
   hearing: Hearing;
   /** How this pool ranked the pools for the task, and when; kept until the task is found not takeable, or a pool `ahead` says it has no slots. */
   firstSight?: Sight;
+}
+
+/** Forgets how the pools were ranked for a task, and the timer set to look at it again. */
+function unrank(followed: FollowedTask) {
+  followed.firstSight = undefined;
+  followed.unhold?.();
 }
 
 /**
@@ -276,16 +292,34 @@ interface Served extends Followed<Queue> {
   said?: { slots: number; busy: number };
 }
 
+/** A task a served queue lists: its entry, as `waitingWork` reads it, and the queue it is on. */
+interface Listing {
+  work: Work;
+  queue: Handle<Queue>;
+  served: Served;
+}
+
 interface Slot {
   worker: RunWorker;
   run: Running | null;
+  /** The code it was last handed, which it may still hold (a model it loaded, say). */
+  code?: string;
   /** Terminated or exited: it says nothing more that counts, and is never handed a job. */
   gone: boolean;
+}
+
+/** A run in one of a pool's slots, as people are shown it. */
+export interface RunHere {
+  queue: AutomergeUrl;
+  task: AutomergeUrl;
+  since?: number;
 }
 
 interface Running {
   id: string;
   key: string;
+  /** Its task's code, as read when it was taken. */
+  code: string;
   task: Handle<Task>;
   queue: Handle<Queue>;
   /** Null until the run's start is saved and its job handed over. */
@@ -335,9 +369,7 @@ export class Pool {
     // The beat: says the pool serves, and looks again, so that a run gone
     // unheard is noticed without anything changing.
     this.tick = this.clock.setInterval(() => {
-      for (const queue of this.queues.values()) {
-        this.sayServing(queue);
-      }
+      this.sayServingEverywhere();
       this.review();
     }, BEAT_MS);
     this.serve(options.queues ?? []);
@@ -346,6 +378,15 @@ export class Pool {
   /** How many slots have a run in them, from the moment it is taken until its end is saved. */
   get busy() {
     return this.runs.size;
+  }
+
+  /** The runs in its slots, for people: what is being run here, for which queue, and since when (on this pool's clock, once its start is saved). */
+  get running(): RunHere[] {
+    return [...this.runs.values()].map((run) => ({
+      queue: run.queue.url,
+      task: run.task.url,
+      ...(run.heldSince === undefined ? {} : { since: run.heldSince }),
+    }));
   }
 
   /**
@@ -360,12 +401,7 @@ export class Pool {
 
   /** Whether a pool on newer rules than this one's is heard serving the queue. */
   private outdatedOn(served: Served, now: number) {
-    for (const pool of served.heard.values()) {
-      if (pool.rules > RULES && now - pool.at < LAPSE_MS) {
-        return true;
-      }
-    }
-    return false;
+    return [...served.heard.values()].some((pool) => pool.rules > RULES && now - pool.at < LAPSE_MS);
   }
 
   /**
@@ -410,9 +446,7 @@ export class Pool {
       return;
     }
     this.has = next;
-    for (const queue of this.queues.values()) {
-      this.sayServing(queue);
-    }
+    this.sayServingEverywhere();
     this.review();
   }
 
@@ -428,9 +462,7 @@ export class Pool {
       return;
     }
     this.paused = !on;
-    for (const queue of this.queues.values()) {
-      this.sayServing(queue);
-    }
+    this.sayServingEverywhere();
     this.review();
   }
 
@@ -483,27 +515,37 @@ export class Pool {
   // work is looked at on its own (`attempt`): one that throws spoils only its
   // own part of the pass.
   private reviewOnce() {
-    const { id, slots } = this.options;
     const now = this.clock.now();
+    const listed = this.listedWork();
+    this.followTasks(listed, now);
+    this.reviewRuns(now);
+    for (const listing of listed) {
+      attempt('looking at a task its queue lists', () => this.consider(listing, now));
+    }
+  }
 
-    // What the served queues list, in the order to take it. A queue whose document is gone lists nothing.
-    const listed: { work: Work; queue: Handle<Queue>; served: Served }[] = [];
+  /** What the served queues list, in the order to take it (`byAsk`). A queue whose document is gone lists nothing. */
+  private listedWork(): Listing[] {
+    const listed: Listing[] = [];
     for (const [url, served] of this.queues) {
       if (!served.handle) {
-        this.load(url, served, () => this.queues.get(url) === served, false);
+        this.load(url, served, () => this.queues.get(url) === served, (handle) => {
+          const unlisten = this.ears.listen(handle, (message) => this.onQueueMessage(served, handle, message));
+          this.startListening(served);
+          return unlisten;
+        });
         continue;
       }
-      for (const work of waitingWork(served.handle.isDeleted?.() ? undefined : served.handle.doc())) {
+      for (const work of waitingWork(read(served.handle))) {
         listed.push({ work, queue: served.handle, served });
       }
     }
-    // waitingWork's order, across queues
-    listed.sort(
-      ({ work: a }, { work: b }) =>
-        (Number(a.askedAt) || 0) - (Number(b.askedAt) || 0) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
-    );
+    return listed.sort((a, b) => byAsk(a.work, b.work));
+  }
 
-    // Follow every task listed and every task this pool has a run of; let go of the rest.
+  /** Follows every task listed and every task this pool has a run of, and lets go of the rest. */
+  private followTasks(listed: Listing[], now: number) {
+    const { id } = this.options;
     const wanted = new Set<AutomergeUrl>(listed.map(({ work }) => work.taskUrl as AutomergeUrl));
     for (const run of this.runs.values()) {
       wanted.add(run.task.url);
@@ -519,13 +561,15 @@ export class Pool {
         this.tasks.delete(url);
         continue;
       }
-      if (!followed.handle) {
-        this.load(url, followed, () => this.tasks.get(url) === followed, true);
+      const handle = followed.handle;
+      if (!handle) {
+        this.load(url, followed, () => this.tasks.get(url) === followed, (handle) =>
+          this.ears.listen(handle, (message) => this.onTaskMessage(url, message)),
+        );
         continue;
       }
-      const handle = followed.handle;
       attempt('reading a task', () => {
-        const task = handle.isDeleted?.() ? undefined : handle.doc();
+        const task = read(handle);
         followed.hearing.saw(task?.runs);
         // Its own past: runs the pool that had this id before started and
         // never completed, because it crashed (`gone`) or was ended on
@@ -541,7 +585,10 @@ export class Pool {
         }
       });
     }
+  }
 
+  /** Stops each run that must stop, and tells each that has settled so. */
+  private reviewRuns(now: number) {
     for (const run of this.runs.values()) {
       if (!run.stopping && !run.over) {
         attempt('deciding whether to stop a run', () => {
@@ -555,52 +602,52 @@ export class Pool {
         attempt('deciding whether a run has settled', () => this.settleIfDue(run, now));
       }
     }
+  }
 
-    for (const { work, queue, served } of listed) {
-      const followed = this.tasks.get(work.taskUrl as AutomergeUrl);
-      if (!followed) {
-        continue;
-      }
-      attempt('looking at a task its queue lists', () => {
-        // What it needs is asked of the entry first and of the task last (see `mayClaim`).
-        // (not from a queue a pool on newer rules serves: the two would read its tasks differently)
-        if (this.stopped || this.paused || this.outdatedOn(served, now) || !satisfies(this.has, work.needs)) {
-          followed.firstSight = undefined;
-          followed.unhold?.();
-          return;
-        }
-        // The pool ranks as soon as the entry says it may take the task,
-        // before the task's document is here: by the time that has been
-        // fetched, the preferred pool may have taken the task and said it is
-        // full, and a pool that ranked then would read that as room left for it.
-        // Not while it is still listening: it has said it has no slots and
-        // has not heard who else serves the queue, and a ranking made then
-        // would stand once it was done (the listening's end looks again).
-        if (!this.listening(served, now)) {
-          followed.firstSight ??= this.rank(work, queue.url, served, now);
-        }
-        const handle = followed.handle;
-        const task = !handle || handle.isDeleted?.() ? undefined : handle.doc();
-        if (!handle || !task) {
-          return;
-        }
-        const is = named(queue.doc(), work.key, work.taskUrl);
-        const heard = this.heardOf(work.taskUrl as AutomergeUrl);
-        if (mayDelist(task, is)) {
-          queue.change((doc) => delistTask(doc, work.key, work.taskUrl));
-        }
-        // A task that has ended is not wanted, so `mayClaim` refuses one just let go above.
-        const takeable = mayClaim(task, id, is, heard) && satisfies(this.has, task.needs);
-        if (!takeable) {
-          followed.firstSight = undefined;
-          followed.unhold?.();
-          return;
-        }
-        // A pool still listening says it is not taking, has ranked nothing, and takes nothing.
-        if (this.runs.size < slots && followed.firstSight && this.mayTakeNow(followed, served, work, now)) {
-          this.claim(work, queue, handle, task);
-        }
-      });
+  /** Looks at one task a served queue lists: lets its entry go if it has ended, and takes it if this pool may and it is its turn. */
+  private consider({ work, queue, served }: Listing, now: number) {
+    const followed = this.tasks.get(work.taskUrl as AutomergeUrl);
+    if (!followed) {
+      return;
+    }
+    // What it needs is asked of the entry first and of the task last (see `mayClaim`).
+    // (not from a queue a pool on newer rules serves: the two would read its tasks differently)
+    if (this.stopped || this.paused || this.outdatedOn(served, now) || !satisfies(this.has, work.needs)) {
+      unrank(followed);
+      return;
+    }
+    // The pool ranks as soon as the entry says it may take the task,
+    // before the task's document is here: by the time that has been
+    // fetched, the preferred pool may have taken the task and said it is
+    // full, and a pool that ranked then would read that as room left for it.
+    // Not while it is still listening: it has said it has no slots and
+    // has not heard who else serves the queue, and a ranking made then
+    // would stand once it was done (the listening's end looks again).
+    if (!this.listening(served, now)) {
+      followed.firstSight ??= this.rank(work, queue.url, served, now);
+    }
+    const handle = followed.handle;
+    const task = read(handle);
+    if (!handle || !task) {
+      return;
+    }
+    const is = named(queue.doc(), work.key, work.taskUrl);
+    if (mayDelist(task, is)) {
+      queue.change((doc) => delistTask(doc, work.key, work.taskUrl));
+    }
+    // A task that has ended is not wanted, so `mayClaim` refuses one just let go above.
+    if (!mayClaim(task, this.options.id, is, this.heardOf(work.taskUrl as AutomergeUrl)) || !satisfies(this.has, task.needs)) {
+      unrank(followed);
+      return;
+    }
+    // A pool still listening says it is not taking, has ranked nothing, and takes nothing.
+    if (
+      this.runs.size < this.options.slots &&
+      roomFor(task, this.runsOf(task.importUrl)) &&
+      followed.firstSight &&
+      this.mayTakeNow(followed, served, now)
+    ) {
+      this.claim(work, queue, handle, task);
     }
   }
 
@@ -642,7 +689,7 @@ export class Pool {
    * look again when the next turn begins, or when a pool before it will have
    * been full that long.
    */
-  private mayTakeNow(followed: FollowedTask, served: Served, _work: Work, now: number): boolean {
+  private mayTakeNow(followed: FollowedTask, served: Served, now: number): boolean {
     const { at, order, fullThen, fullMyself } = followed.firstSight!;
     const { id } = this.options;
     const waited = now - at;
@@ -693,9 +740,10 @@ export class Pool {
 
   /**
    * Finds a document, unless that is under way, or it failed less than a beat
-   * ago and the Repo has not said since that it has arrived.
+   * ago and the Repo has not said since that it has arrived. Once it is found,
+   * `listen` begins listening to its channel and returns how to stop.
    */
-  private load<T>(url: AutomergeUrl, followed: Followed<T>, still: () => boolean, isTask: boolean) {
+  private load<T>(url: AutomergeUrl, followed: Followed<T>, still: () => boolean, listen: (handle: Handle<T>) => () => void) {
     if (this.stopped || followed.loading || this.clock.now() < (followed.retryAt ?? 0)) {
       return;
     }
@@ -712,17 +760,12 @@ export class Pool {
         const onChange = () => this.review();
         handle.on('change', onChange);
         handle.on('delete', onChange);
-        const unlisten = isTask
-          ? this.ears.listen(handle, (message) => this.onTaskMessage(url, message))
-          : this.ears.listen(handle, (message) => this.onQueueMessage(followed as unknown as Served, handle as Handle<any>, message));
+        const unlisten = listen(handle);
         followed.stop = () => {
           handle.off('change', onChange);
           handle.off('delete', onChange);
           unlisten?.();
         };
-        if (!isTask) {
-          this.startListening(followed as unknown as Served);
-        }
         this.review();
       },
       () => {
@@ -792,19 +835,21 @@ export class Pool {
     if (this.queues.get(handle.url) !== served) {
       return; // a queue no longer served
     }
+    const now = this.clock.now();
     const slots = Number(message.slots) || 0;
-    const wasOutdated = this.outdatedOn(served, this.clock.now());
+    const busy = Number(message.busy) || 0;
+    const wasOutdated = this.outdatedOn(served, now);
     const before = served.heard.get(message.pool);
-    const wasTaking = !!before && before.slots > 0 && this.clock.now() - before.at < LAPSE_MS;
+    const wasTaking = !!before && before.slots > 0 && now - before.at < LAPSE_MS;
     served.heard.set(message.pool, {
       has: Array.isArray(message.has) ? message.has.filter((label): label is string => typeof label === 'string') : [],
       slots,
-      busy: Number(message.busy) || 0,
+      busy,
       rules: Number(message.rules) || 1,
-      at: this.clock.now(),
-      ...((Number(message.busy) || 0) >= slots ? { fullSince: before?.fullSince ?? this.clock.now() } : {}),
+      at: now,
+      ...(busy >= slots ? { fullSince: before?.fullSince ?? now } : {}),
     });
-    if (!wasOutdated && this.outdatedOn(served, this.clock.now())) {
+    if (!wasOutdated && this.outdatedOn(served, now)) {
       // a pool on newer rules has come: this one says at once that it is not taking here
       this.sayServing(served);
     }
@@ -813,8 +858,7 @@ export class Pool {
       // was not now wants some. What this pool has not taken is ranked anew, as the others rank it.
       for (const task of this.tasks.values()) {
         if (task.firstSight?.queue === handle.url && task.firstSight.order.includes(message.pool) !== slots > 0) {
-          task.firstSight = undefined;
-          task.unhold?.();
+          unrank(task);
         }
       }
     }
@@ -845,14 +889,15 @@ export class Pool {
     };
   }
 
+  /** A run's task as it is now, and what its key names on its queue. */
+  private docsOf(run: Running) {
+    return { task: read(run.task), is: named(read(run.queue), run.key, run.task.url) };
+  }
+
   /** Why a run of this pool's must stop, or null. A task whose document is gone is wanted by nobody. */
   private stopFor(run: Running): StopReason | null {
-    const task = run.task.isDeleted?.() ? undefined : run.task.doc();
-    if (!task) {
-      return 'cancelled';
-    }
-    const queue = run.queue.isDeleted?.() ? undefined : run.queue.doc();
-    return stopReason(task, run.id, named(queue, run.key, run.task.url), this.heardOf(run.task.url));
+    const { task, is } = this.docsOf(run);
+    return task ? stopReason(task, run.id, is, this.heardOf(run.task.url)) : 'cancelled';
   }
 
   /**
@@ -862,15 +907,13 @@ export class Pool {
    * is read by). Only for a run with a worker that is not being stopped.
    */
   private settleIfDue(run: Running, now: number) {
-    const task = run.task.isDeleted?.() ? undefined : run.task.doc();
+    const { task, is } = this.docsOf(run);
     if (!task || run.heldSince === undefined) {
       return;
     }
-    const queue = run.queue.isDeleted?.() ? undefined : run.queue.doc();
-    if (settles(task, run.id, named(queue, run.key, run.task.url), this.heardOf(run.task.url), run.heldSince, now)) {
+    if (settles(task, run.id, is, this.heardOf(run.task.url), run.heldSince, now)) {
       run.settled = true;
-      this.clock.clearTimeout(run.settleTimer);
-      run.settleTimer = undefined;
+      this.stopLookingWhenHeld(run);
       const worker = run.slot!.worker;
       attempt('telling a run it has settled', () => worker.settle(run.id));
     } else if (run.settleTimer === undefined && now - run.heldSince < BEAT_MS) {
@@ -886,14 +929,18 @@ export class Pool {
     }, ms);
   }
 
+  private stopLookingWhenHeld(run: Running) {
+    this.clock.clearTimeout(run.settleTimer);
+    run.settleTimer = undefined;
+  }
+
   /** What a stopped run is recorded as: its reason, and for a pool that is itself stopping, a run it ended on purpose (see `interrupted`). */
   private statusOf(run: Running, reason: StopReason): RunStatus {
     if (reason !== 'stopping') {
       return reason;
     }
-    const task = run.task.isDeleted?.() ? undefined : run.task.doc();
-    const queue = run.queue.isDeleted?.() ? undefined : run.queue.doc();
-    return task ? interrupted(task, run.id, named(queue, run.key, run.task.url)) : 'interrupted';
+    const { task, is } = this.docsOf(run);
+    return task ? interrupted(task, run.id, is) : 'interrupted';
   }
 
   /**
@@ -903,9 +950,8 @@ export class Pool {
    * may have, its log says so.
    */
   private lostAs(run: Running): RunStatus {
-    const task = run.task.isDeleted?.() ? undefined : run.task.doc();
-    const queue = run.queue.isDeleted?.() ? undefined : run.queue.doc();
-    const status = task ? gone(task, run.id, named(queue, run.key, run.task.url)) : 'lost';
+    const { task, is } = this.docsOf(run);
+    const status = task ? gone(task, run.id, is) : 'lost';
     if (status === 'failed') {
       this.log(run, LOST_TOO_OFTEN);
     }
@@ -921,6 +967,7 @@ export class Pool {
     const run: Running = {
       id: crypto.randomUUID(),
       key: work.key,
+      code: read.importUrl,
       task,
       queue,
       slot: null,
@@ -938,7 +985,7 @@ export class Pool {
     // The run is counted only once it is appended: a change that throws takes nothing.
     task.change((doc) => claimRun(doc, { id: run.id, pool: this.options.id, start: this.clock.now() }));
     this.runs.set(run.id, run);
-    this.sayBusy();
+    this.sayServingEverywhere();
     this.options.repo.flush([task.documentId]).then(
       () => this.begin(run, job),
       (error) => {
@@ -959,13 +1006,14 @@ export class Pool {
     }
     let slot: Slot;
     try {
-      slot = this.idle.pop() ?? this.startWorker();
+      slot = this.idleFor(job.importUrl) ?? this.startWorker();
     } catch (error) {
       this.log(run, `a worker could not be started: ${(error as Error)?.message ?? error}`);
       this.complete(run, { status: this.lostAs(run) });
       return;
     }
     slot.run = run;
+    slot.code = job.importUrl;
     run.slot = slot;
     // Held from now: its start is saved, and its code is about to be called.
     run.heldSince = this.clock.now();
@@ -982,6 +1030,17 @@ export class Pool {
     }
   }
 
+  /** How many of its runs, going on or not yet saved as over, are of this code. */
+  private runsOf(code: string) {
+    return [...this.runs.values()].filter((run) => run.code === code).length;
+  }
+
+  /** An idle worker for a run of `code`: the one that last ran it if there is one, which may still hold what it loaded, else the last to go idle. */
+  private idleFor(code: string): Slot | undefined {
+    const at = this.idle.findLastIndex((slot) => slot.code === code);
+    return this.idle.splice(at < 0 ? this.idle.length - 1 : at, 1)[0];
+  }
+
   private startWorker(): Slot {
     const slot = { run: null, gone: false } as unknown as Slot;
     // What a worker says counts only while it is handed a run and has not been ended.
@@ -992,10 +1051,12 @@ export class Pool {
           fn(slot.run, ...args);
         }
       };
-    const fail = (run: Running, message: string) => {
-      this.log(run, message);
-      this.ended(run, { status: 'failed' });
-    };
+    // Its code ended with a message to log: it threw, or declined.
+    const endWith = (status: RunStatus) =>
+      forRun((run, message: string) => {
+        this.log(run, message);
+        this.ended(run, { status });
+      });
     slot.worker = this.options.executor.start({
       log: forRun((run, message: string) => this.log(run, message)),
       progress: forRun((run, value: unknown) => {
@@ -1004,12 +1065,9 @@ export class Pool {
         this.saySoon(run);
       }),
       done: forRun((run, result: unknown) => this.ended(run, { status: 'succeeded', result })),
-      threw: forRun(fail),
+      threw: endWith('failed'),
       // Not the task's failing: this machine is the wrong one for its code. The worker is kept.
-      declined: forRun((run, message: string) => {
-        this.log(run, message);
-        this.ended(run, { status: 'declined' });
-      }),
+      declined: endWith('declined'),
       exit: () => {
         const run = slot.gone ? null : slot.run;
         slot.gone = true;
@@ -1044,8 +1102,7 @@ export class Pool {
     }
     run.stopping = reason;
     // A run being stopped never settles.
-    this.clock.clearTimeout(run.settleTimer);
-    run.settleTimer = undefined;
+    this.stopLookingWhenHeld(run);
     if (!run.slot) {
       return; // not started: `begin` records it once the start is saved
     }
@@ -1081,8 +1138,7 @@ export class Pool {
     this.clock.clearInterval(run.beat);
     this.clock.clearTimeout(run.sayTimer);
     this.clock.clearTimeout(run.kill);
-    this.clock.clearTimeout(run.settleTimer);
-    run.settleTimer = undefined;
+    this.stopLookingWhenHeld(run);
     const end = this.clock.now();
     try {
       run.task.change((doc) => endRun(doc, run.id, { status: how.status, result: how.result, logs: run.logs, end }));
@@ -1094,16 +1150,15 @@ export class Pool {
       .catch((error) => console.error('pool: saving the end of a run failed', error))
       .then(() => {
         try {
-          const queue = run.queue.isDeleted?.() ? undefined : run.queue.doc();
-          const is = named(queue, run.key, run.task.url);
-          if (mayDelist(run.task.doc(), is)) {
+          const { task, is } = this.docsOf(run);
+          if (mayDelist(task, is)) {
             run.queue.change((doc) => delistTask(doc, run.key, run.task.url));
           }
         } catch (error) {
           console.error('pool: letting an entry go failed', error);
         }
         this.runs.delete(run.id);
-        this.sayBusy();
+        this.sayServingEverywhere();
         run.finish();
         this.review();
       });
@@ -1145,12 +1200,13 @@ export class Pool {
   }
 
   /**
-   * Says it serves, on every queue it serves, as soon as how many of its
-   * slots are busy changes: every pool, itself included, ranks pools by the
-   * free slots they last said they had, and a count a beat old would have
-   * them hold back for a pool that cannot take the task.
+   * Says it serves, on every queue it serves: every beat, and at once when
+   * what it says changes (its labels, whether it is taking, how many of its
+   * slots are busy). Every pool, itself included, ranks pools by the free
+   * slots they last said they had, and a count a beat old would have them
+   * hold back for a pool that cannot take the task.
    */
-  private sayBusy() {
+  private sayServingEverywhere() {
     if (!this.stopped) {
       for (const queue of this.queues.values()) {
         this.sayServing(queue);

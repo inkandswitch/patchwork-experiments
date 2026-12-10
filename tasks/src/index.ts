@@ -10,6 +10,14 @@ import {
   TRAY_COMPONENT_ID,
 } from './ids';
 
+// Threepane mounts neither the pool's background component nor, unless its
+// config lists it, the tray badge: in a threepane page, Tasks fits itself in
+// (threepane-fit.ts). Only in the top page of a browser, never in a worker,
+// a sandboxed frame or Node.
+if (typeof window !== 'undefined' && window.top === window) {
+  void import('./threepane-fit').then(({ fitIntoThreepane }) => fitIntoThreepane());
+}
+
 export const plugins: Plugin<any>[] = [
   {
     type: 'patchwork:datatype',

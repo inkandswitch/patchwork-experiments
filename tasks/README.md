@@ -65,7 +65,7 @@ Everything an asker needs is in `src/task-client.js`, with the rules it applies 
 Using it from another package). Each function takes a Repo that can reach the queue: in a page
 the site's Repo, in Node one of your own.
 
-- `run(repo, queueUrl, { importUrl, input, key, needs, near })` asks and waits: it resolves to
+- `run(repo, queueUrl, { importUrl, input, key, needs, near, atOnce })` asks and waits: it resolves to
   the result, and rejects with the error when the task fails or is cancelled. An optional fourth
   argument hears every change on the way.
 - `ask(repo, queueUrl, ask)` lists a task and returns `{ key, taskUrl }` without waiting. Asking
@@ -75,7 +75,12 @@ the site's Repo, in Node one of your own.
   earlier task and holds what it left on its disk); until a pool that has them serves the queue,
   the task waits. `near` is the id of a pool the asker would rather it ran on (its own browser's,
   or the one that ran a predecessor): that pool takes it at once when it can, and the others hold
-  back for it. Both are copied onto the queue's entry.
+  back for it. Both are copied onto the queue's entry. `atOnce` is how many runs of this code one
+  machine may have going on at once: 1 for code that loads something heavy, such as a model, so
+  that a machine loads it once. The rest wait for one to end, or are taken by another machine, and
+  a pool hands the next run of a code to the idle worker that last ran it, which still holds what
+  it loaded. Left out, a machine runs as many as it has slots for. It is written on the task, not
+  the entry.
 - `watch(repo, queueUrl, key, onChange)` follows the key and calls `onChange` with its state
   (`waiting`, `running`, `stalled`, `stopping`, `succeeded`, `failed`, `cancelled`), progress,
   log lines, result and error. It returns how to stop watching.
