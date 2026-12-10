@@ -182,7 +182,9 @@ plain data (`src/model/pieces.ts`). No piece lists scenarios. A piece is the she
 and then either a seed and a count (and for a search the filters), or a **pattern** that
 its scenarios fit. `src/model/piece-task.ts` is the code a Tasks worker runs: it compiles
 the sheet for itself, works the piece out, and returns the url of a document holding the
-scenarios it found, packed (or, for a count, just its two numbers). The page's own pool
+scenarios it found, packed (or, for a count, just its two numbers). That document is the
+asker's cache, not part of the sheet, so it says `'@patchwork': { draftContent: false }`: it is
+not draft content, so drafts leave it alone. The page's own pool
 runs the same pieces in `src/model/worker.ts`. Nothing in amb-engine knows about any of
 this.
 

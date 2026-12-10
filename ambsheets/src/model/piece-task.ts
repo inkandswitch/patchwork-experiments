@@ -7,13 +7,19 @@
 
 import { PieceWork, pack, type Piece } from './pieces';
 
+/**
+ * The document a piece's scenarios go in: the asker's computed cache, which belongs to them and
+ * not to the sheet, so it says it is not draft content, and drafts leave it alone.
+ */
+export type FoundDoc = { '@patchwork': { draftContent: false }; found: Uint8Array };
+
 /** As much of a task's context as is used here. */
 interface Context {
   signal: AbortSignal;
   progress(value: unknown): void;
   /** Set where Tasks shows `{ fraction, says }` as its parts; an older Tasks would show it as text. */
   progressReports?: boolean;
-  repo: { create(doc: { found: Uint8Array }): { url: string } };
+  repo: { create(doc: FoundDoc): { url: string } };
 }
 
 /**
@@ -41,5 +47,5 @@ export default async function pieceTask(piece: Piece, { signal, progress, repo, 
   if (found.matching !== undefined) return { n: found.n, matching: found.matching };
   // The scenarios go in a document of their own, as bytes: a task's result is kept in its
   // task's document value by value, which is far too slow for a hundred thousand numbers.
-  return { n: found.n, found: repo.create({ found: await pack(found) }).url };
+  return { n: found.n, found: repo.create({ '@patchwork': { draftContent: false }, found: await pack(found) }).url };
 }
