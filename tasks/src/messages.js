@@ -49,7 +49,7 @@ const localListeners = new Set();
 /** @returns {BroadcastChannel} */
 function localChannel() {
   if (!local && typeof BroadcastChannel === 'undefined') {
-    // a place with nothing beside it to tell (a Cloudflare Durable Object): only the far route
+    // a place with nothing beside it to tell (no BroadcastChannel there): only the far route
     local = /** @type {any} */ ({ postMessage() {} });
   }
   if (!local) {
