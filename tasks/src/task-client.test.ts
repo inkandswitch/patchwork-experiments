@@ -28,6 +28,8 @@ import {
   leaveQueue,
   lend,
   makeQueue,
+  markQueueFor,
+  queueFor,
   LEND_LOCK,
   NOT_WAITED_FOR,
   findWhenThere,
@@ -228,6 +230,56 @@ describe('ask', () => {
     expect((await repo.find<Task>(one.taskUrl as AutomergeUrl)).doc()!.atOnce).toBe(1);
     expect('atOnce' in (await repo.find<Task>(none.taskUrl as AutomergeUrl)).doc()!).toBe(false);
     expect('atOnce' in entryOf(queue, 'model')).toBe(false);
+  });
+
+  it('writes a title on the task when it is given, trimmed and cut to 200 characters; a blank or missing one, or one that is not a string, is left out', async () => {
+    const { repo, queue } = world();
+    const titleOf = async (key: string, title?: unknown) =>
+      (await repo.find<Task>((await ask(repo, queue.url, { importUrl: CODE, key, title: title as never })).taskUrl as AutomergeUrl)).doc()!;
+    expect((await titleOf('a', 'Count block 3 of 10')).title).toBe('Count block 3 of 10');
+    expect((await titleOf('b', '  Count block 4 of 10 \n')).title).toBe('Count block 4 of 10');
+    expect((await titleOf('c', 'x'.repeat(500))).title).toBe('x'.repeat(200));
+    expect((await titleOf('d', `${'y'.repeat(199)} and more`)).title).toBe('y'.repeat(199));
+    for (const [key, title] of [['e', undefined], ['f', ''], ['g', '   '], ['h', 7], ['i', null], ['j', { says: 'no' }]] as const) {
+      expect('title' in (await titleOf(key, title)), key).toBe(false);
+    }
+    // the title is the task's alone: the queue's entry is as it was
+    expect(Object.keys(entryOf(queue, 'a')).sort()).toEqual(['askedAt', 'needs', 'taskUrl']);
+  });
+
+  it("a watcher's view carries the task's title, or null where it has none", async () => {
+    const { repo, queue } = world();
+    await ask(repo, queue.url, { importUrl: CODE, key: 'titled', title: 'Count block 3 of 10' });
+    await ask(repo, queue.url, { importUrl: CODE, key: 'plain' });
+    const titled = follow(repo, queue.url, 'titled');
+    const plain = follow(repo, queue.url, 'plain');
+    await settle();
+    expect(titled.last.title).toBe('Count block 3 of 10');
+    expect(plain.last.title).toBeNull();
+    titled.stop();
+    plain.stop();
+  });
+
+  it('asked again under a key whose task is wanted, the task keeps the title it was first asked with (or none)', async () => {
+    const { repo, queue } = world();
+    const first = await ask(repo, queue.url, { importUrl: CODE, key: 'k', title: 'First' });
+    const again = await ask(repo, queue.url, { importUrl: CODE, key: 'k', title: 'Second' });
+    expect(again.taskUrl).toBe(first.taskUrl);
+    expect((await repo.find<Task>(first.taskUrl as AutomergeUrl)).doc()!.title).toBe('First');
+    const untitled = await ask(repo, queue.url, { importUrl: CODE, key: 'plain' });
+    await ask(repo, queue.url, { importUrl: CODE, key: 'plain', title: 'Late' });
+    expect('title' in (await repo.find<Task>(untitled.taskUrl as AutomergeUrl)).doc()!).toBe(false);
+  });
+
+  it('asked again under a key whose task has ended, the new task has the new title', async () => {
+    const { repo, queue } = world();
+    const first = await ask(repo, queue.url, { importUrl: CODE, key: 'k', title: 'First' });
+    const task = await repo.find<Task>(first.taskUrl as AutomergeUrl);
+    take(task, 'r');
+    complete(task, 'r', 'succeeded');
+    const again = await ask(repo, queue.url, { importUrl: CODE, key: 'k', title: 'Second' });
+    expect(again.taskUrl).not.toBe(first.taskUrl);
+    expect((await repo.find<Task>(again.taskUrl as AutomergeUrl)).doc()!.title).toBe('Second');
   });
 
   it('refuses an atOnce that is not a whole number above 0, writing nothing', async () => {
@@ -988,6 +1040,18 @@ describe('run', () => {
     return { repo, queue, task, views, settled, promise };
   }
 
+  it('asks with the title it is given', async () => {
+    const { repo, queue } = world();
+    const stop = new AbortController();
+    const asked = run(repo, queue.url, { importUrl: CODE, key: 'k', title: 'Count block 3 of 10' }, undefined, stop.signal).catch((error: Error) => error);
+    await settle();
+    const task = await repo.find<Task>(entryOf(queue, 'k').taskUrl as AutomergeUrl);
+    expect(task.doc()!.title).toBe('Count block 3 of 10');
+    stop.abort();
+    await settle();
+    expect(((await asked) as Error).message).toBe(CANCELLED);
+  });
+
   it('resolves with the result of a succeeded task', async () => {
     const { queue, task, views, settled, promise } = await started();
     take(task, 'r');
@@ -1152,6 +1216,38 @@ describe('served', () => {
     expect(reports.at(-1)).toEqual([{ pool: 'B', name: 'pool B', slots: 2, busy: 1, has: [] }]);
     serving(queue, 'A');
     expect(reports.at(-1)?.map((it) => it.pool)).toEqual(['A', 'B']);
+    stop();
+  });
+
+  it('lists a pool that takes no more but is finishing some of the queue’s tasks only when asked to, with no slots', async () => {
+    const { repo, queue } = world();
+    const plain = hear(repo, queue);
+    const finishing: Serving[][] = [];
+    const stop = served(repo, queue.url, (pools) => finishing.push(pools), { finishing: true });
+    await settle();
+    serving(queue, 'A', { slots: 0, busy: 2, running: 2 });
+    expect(plain.reports.at(-1)).toEqual([]);
+    expect(finishing.at(-1)).toMatchObject([{ pool: 'A', slots: 0, running: 2 }]);
+    // and once it has finished them, or says nothing of them, it is gone
+    serving(queue, 'A', { slots: 0, busy: 0, running: 0 });
+    expect(finishing.at(-1)).toEqual([]);
+    serving(queue, 'A', { slots: 0, busy: 2, running: 2 });
+    serving(queue, 'A', { slots: 0, busy: 2 });
+    expect(finishing.at(-1)).toEqual([]);
+    plain.stop();
+    stop();
+  });
+
+  it("reports how many of the queue's tasks a pool runs, when it says, and nothing when it says something else", async () => {
+    const { repo, queue } = world();
+    const { reports, stop } = hear(repo, queue);
+    await settle();
+    serving(queue, 'A', { busy: 3, running: 2 });
+    expect(reports.at(-1)?.[0]).toMatchObject({ busy: 3, running: 2 });
+    for (const running of [-1, 1.5, '2', null]) {
+      serving(queue, 'A', { running });
+      expect(reports.at(-1)?.[0], String(running)).not.toHaveProperty('running');
+    }
     stop();
   });
 
@@ -2141,6 +2237,28 @@ describe('doWork', () => {
     expect(() => lend('https://example.invalid/queue')).toThrow(/not a queue's automerge: url/);
   });
 
+  it('asks with the title it is given, for code that travels and for code that stays here alike', async () => {
+    const { repo, queue } = page('an own queue');
+    g.localStorage = { getItem: (key: string) => (key === POOL_ID_KEY ? 'this-browser' : null), setItem: () => {} };
+    await settle();
+    g.__work = vi.fn();
+    const stop = new AbortController();
+    const asked = [
+      doWork(repo, { importUrl: WORK, key: 'travels', title: 'Count block 3 of 10' }, { signal: stop.signal }).catch((error: Error) => error),
+      doWork(repo, { importUrl: 'http://localhost:5173/task.js', key: 'stays', title: 'Count block 4 of 10' }, { signal: stop.signal }).catch((error: Error) => error),
+    ];
+    await until(() => !!queue!.doc()!.jobs.travels && !!queue!.doc()!.jobs.stays);
+    for (const [key, title] of [['travels', 'Count block 3 of 10'], ['stays', 'Count block 4 of 10']]) {
+      const task = await repo.find<Task>(queue!.doc()!.jobs[key].taskUrl as AutomergeUrl);
+      expect(task.doc()!.title, key).toBe(title);
+    }
+    stop.abort();
+    for (const error of await Promise.all(asked)) {
+      expect((error as Error).message).toBe(CANCELLED);
+    }
+    expect(g.__work).not.toHaveBeenCalled();
+  });
+
   it('makeQueue: a queue of the given title that nothing serves and nothing names, which work can be asked of', async () => {
     const { repo } = page('an own queue');
     const storage = await repo.find<any>(storageUrlOf(g.accountDocHandle.doc()) as AutomergeUrl);
@@ -2151,6 +2269,59 @@ describe('doWork', () => {
     expect(JSON.stringify(storage.doc())).toBe(before);
     const asked = await ask(repo, url, { importUrl: 'data:text/javascript,export default () => 1', key: 'one' });
     expect(queue.doc()!.jobs.one.taskUrl).toBe(asked.taskUrl);
+  });
+
+  it('makeQueue with `for`: the queue names the document its work is for; one that is not a document\'s url is left out', async () => {
+    const { repo } = page('an own queue');
+    const sheet = repo.create<any>({ title: 'A sheet' });
+    const url = await makeQueue(repo, 'Work on a sheet', { for: sheet.url });
+    const queue = await repo.find<any>(url as AutomergeUrl);
+    expect(queue.doc()).toEqual({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title: 'Work on a sheet', for: sheet.url, jobs: {} });
+    expect(queueFor(queue.doc())).toBe(sheet.url);
+    for (const bad of ['', 'https://example.invalid/sheet', `${sheet.url}#heads`, 'automerge:nope', 7, null]) {
+      const plain = await repo.find<any>((await makeQueue(repo, 'Plain', { for: bad as never })) as AutomergeUrl);
+      expect('for' in plain.doc(), String(bad)).toBe(false);
+      expect(queueFor(plain.doc())).toBeNull();
+    }
+    // with no options, as before
+    const before = await repo.find<any>((await makeQueue(repo, 'Old')) as AutomergeUrl);
+    expect(Object.keys(before.doc()).sort()).toEqual(['@patchwork', 'jobs', 'title']);
+  });
+
+  it('queueFor: the document a queue is for, or null where it names none or something that is no document\'s url', () => {
+    const doc = generateAutomergeUrl();
+    expect(queueFor({ title: 'q', jobs: {}, for: doc })).toBe(doc);
+    for (const queue of [{ title: 'q', jobs: {} }, { jobs: {}, for: 'a sheet' }, { jobs: {}, for: 7 }, { jobs: {}, for: `${doc}#heads` }, null, undefined, 'automerge:x']) {
+      expect(queueFor(queue), JSON.stringify(queue)).toBeNull();
+    }
+  });
+
+  it('markQueueFor: writes `for` on a queue that names no document, keeps one that does, and refuses a url that is no document\'s, writing nothing', async () => {
+    const { repo } = page('an own queue');
+    const first = repo.create<any>({ title: 'A sheet' });
+    const second = repo.create<any>({ title: 'Another sheet' });
+    // an old queue, made before queues could say it
+    const old = repo.create<any>({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title: 'Work on a sheet', jobs: {} });
+    await markQueueFor(repo, old.url, first.url);
+    expect(queueFor(old.doc())).toBe(first.url);
+    await markQueueFor(repo, old.url, second.url);
+    expect(queueFor(old.doc())).toBe(first.url);
+    // one made with `for` keeps it
+    const made = await repo.find<any>((await makeQueue(repo, 'Made', { for: first.url })) as AutomergeUrl);
+    await markQueueFor(repo, made.url, second.url);
+    expect(queueFor(made.doc())).toBe(first.url);
+    // one that names something that is no document's url names none, and is written over
+    const odd = repo.create<any>({ title: 'Odd', jobs: {}, for: 'a sheet' });
+    await markQueueFor(repo, odd.url, second.url);
+    expect(odd.doc().for).toBe(second.url);
+    // refused before the queue is looked for
+    const plain = repo.create<any>({ title: 'Plain', jobs: {} });
+    const heads = A.getHeads(plain.doc());
+    for (const bad of ['', 'https://example.invalid/sheet', `${first.url}#heads`, 7, undefined]) {
+      await expect(markQueueFor(repo, plain.url, bad as never), String(bad)).rejects.toThrow(/not a document's automerge: url/);
+    }
+    expect(A.getHeads(plain.doc())).toEqual(heads);
+    expect('for' in plain.doc()).toBe(false);
   });
 
   const REFUSED: [Setup, string][] = [
@@ -2550,7 +2721,7 @@ function followWork(repo: Repo, key = 'k') {
   };
 }
 
-const MISSING: TaskView = { key: 'k', state: 'missing', taskUrl: null, importUrl: null, input: undefined, progress: null, logs: [], result: undefined, error: null, runs: [] };
+const MISSING: TaskView = { key: 'k', state: 'missing', taskUrl: null, importUrl: null, title: null, input: undefined, progress: null, logs: [], result: undefined, error: null, runs: [] };
 
 describe('watchWork', () => {
   afterEach(() => {

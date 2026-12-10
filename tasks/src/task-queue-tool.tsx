@@ -1,4 +1,5 @@
 import { createSignal, ErrorBoundary, For, onCleanup, Show } from 'solid-js';
+import { failedView } from './failed-view';
 import { render } from 'solid-js/web';
 import './index.css';
 import type { AutomergeUrl, DocHandle, Repo } from '@automerge/automerge-repo/slim';
@@ -17,6 +18,7 @@ import { readBrowserPoolId } from './browser/pool-id';
 import { NOT_STARTED, watchPoolHost, type PoolHostStatus } from './browser/pool-host';
 import { poolWords } from './pool-words';
 import { HostManners } from './availability-view';
+import { useQueueName } from './doc-title';
 
 // A queue, as a person sees it: what it lists, how each task stands, which
 // pools are heard serving it (this browser's marked) and what each has, what
@@ -26,10 +28,12 @@ import { HostManners } from './availability-view';
 //
 export const TaskQueueTool = (handle: DocHandle<Queue>, element: HTMLElement) => {
   const hostRepo: Repo = (element as any).repo;
+  // (made once: what it said last is kept across its tries)
+  const failed = failedView('this queue');
   return render(
     () => (
       <RepoContext.Provider value={hostRepo}>
-        <ErrorBoundary fallback={(_, reset) => (setTimeout(reset, 2000), null)}>
+        <ErrorBoundary fallback={failed}>
           <TaskQueueBrowser handle={handle} hostRepo={hostRepo} element={element} />
         </ErrorBoundary>
       </RepoContext.Provider>
@@ -99,33 +103,63 @@ function useMembership(queueUrl: AutomergeUrl, hostRepo: Repo, element: HTMLElem
 type Work = 'join' | 'leave';
 
 const TaskQueueBrowser = (props: { handle: DocHandle<Queue>; hostRepo: Repo; element: HTMLElement }) => {
+  const queue = makeDocSignal(props.handle) as () => Queue | undefined;
+  // A queue not yet here (a frame can hand over a handle whose document is
+  // still on its way) is said to be on its way, not shown as nothing.
+  return (
+    <Show when={queue()} fallback={<div class="tq tq-loading">Finding this queue…</div>}>
+      <QueuePage handle={props.handle} hostRepo={props.hostRepo} element={props.element} queue={queue as () => Queue} />
+    </Show>
+  );
+};
+
+const QueuePage = (props: { handle: DocHandle<Queue>; hostRepo: Repo; element: HTMLElement; queue: () => Queue }) => {
   const repo = useRepo();
-  const queue = makeDocSignal(props.handle) as () => Queue;
+  const queue = props.queue;
+  const name = useQueueName(repo, queue);
   const membership = useMembership(props.handle.url, props.hostRepo, props.element);
   const [pools, setPools] = createSignal<Serving[]>([]);
-  onCleanup(served(repo, props.handle.url, setPools));
+  // (with those that take no more but are finishing some of its tasks, to say who runs them)
+  onCleanup(served(repo, props.handle.url, setPools, { finishing: true }));
+  const taking = () => pools().filter((pool) => pool.slots > 0);
   // What this browser's pool is doing in this page, and its id: read again
   // as that changes, since the id is made when a pool first starts.
   const [here, setHere] = createSignal<PoolHostStatus>(NOT_STARTED);
   onCleanup(watchPoolHost(setHere));
   const mine = () => here().id ?? readBrowserPoolId();
+  /** True while a page of this browser lends it this browser's pool, and the account doesn't list it. */
+  const lent = () => !membership.joined() && (here().work?.serving.includes(props.handle.url) ?? false);
+  const what = () => (name().kind ? `the ${name().kind!.toLowerCase()}` : 'the document');
+  const openFor = () => {
+    const url = name().for;
+    if (url) props.element.dispatchEvent(openDocumentEvent(url));
+  };
 
   return (
     <div class="tq">
       <div class="tq-page">
         <header class="tq-header">
           <h1 class="tq-title">
-            {queue().title ?? 'Task queue'}
+            {name().title}
             <Show when={membership.own()}>
               {' '}
               <span class="tq-tag tq-own">your queue</span>
             </Show>
           </h1>
           <div class="tq-stats">
-            <Stat value={waitingWork(queue()).length} label="listed" />
-            <Stat value={pools().length} label={pools().length === 1 ? 'pool' : 'pools'} />
+            <Stat value={waitingWork(queue()).length} label="to do" />
+            <Stat value={taking().length} label={taking().length === 1 ? 'pool' : 'pools'} />
           </div>
         </header>
+
+        <Show when={name().for}>
+          <p class="tq-choice-note tq-for">
+            The work of {what()} “{name().title}”.{' '}
+            <button class="tq-link" onClick={openFor}>
+              Open it
+            </button>
+          </p>
+        </Show>
 
         <Show when={membership.own()}>
           <p class="tq-choice-note tq-whose">
@@ -135,14 +169,61 @@ const TaskQueueBrowser = (props: { handle: DocHandle<Queue>; hostRepo: Repo; ele
           </p>
         </Show>
 
+        <Show when={membership.problem()}>
+          <p class="tq-error">{membership.problem()}</p>
+        </Show>
+
+        <Show when={membership.known()}>
+          <Show
+            when={membership.joined()}
+            fallback={
+              <Show
+                when={lent()}
+                fallback={
+                  <div class="tq-callout">
+                    <div class="tq-callout-text">
+                      <strong>This browser doesn't serve this queue.</strong>
+                      <span>Joining lends the queue this browser's pool.</span>
+                    </div>
+                    <button class="tq-button" disabled={!!membership.working()} onClick={membership.join}>
+                      {membership.working() === 'join' ? 'Joining…' : 'Join queue'}
+                    </button>
+                  </div>
+                }
+              >
+                <p class="tq-choice-note tq-lent">
+                  {name().for
+                    ? `This browser works on it while ${what()} is open in one of its tabs.`
+                    : 'This browser works on it while the page that lent it this browser stays open.'}{' '}
+                  <button class="tq-link" disabled={!!membership.working()} onClick={membership.join}>
+                    {membership.working() === 'join' ? 'Joining…' : 'Keep serving it after that'}
+                  </button>
+                </p>
+              </Show>
+            }
+          >
+            <p class="tq-choice-note">
+              <button class="tq-link" disabled={!!membership.working()} onClick={membership.leave}>
+                {membership.working() === 'leave' ? 'Leaving…' : 'Leave this queue'}
+              </button>
+            </p>
+          </Show>
+        </Show>
+
+        <JobsSection handle={props.handle} queue={queue()} pools={pools()} mine={mine()} />
+
         <section class="tq-section">
           <h2 class="tq-section-title">
-            Serving it <span class="tq-count">{pools().length}</span>
+            Serving it <span class="tq-count">{taking().length}</span>
           </h2>
-          <Show
-            when={pools().length > 0}
-            fallback={<p class="tq-empty">No pool is heard serving this queue: what is asked of it waits.</p>}
-          >
+          <Show when={taking().length === 0}>
+            <p class="tq-empty">
+              {pools().length === 0
+                ? 'No pool is heard serving this queue: what is asked of it waits.'
+                : 'No pool is taking new tasks from this queue just now: what is asked of it waits.'}
+            </p>
+          </Show>
+          <Show when={pools().length > 0}>
             <ul class="tq-runs">
               <For each={pools()}>
                 {(pool) => (
@@ -159,7 +240,10 @@ const TaskQueueBrowser = (props: { handle: DocHandle<Queue>; hostRepo: Repo; ele
                       <span class="tq-tag">this browser</span>
                     </Show>
                     <span class="tq-muted">
-                      {pool.busy} of {pool.slots} slot{pool.slots === 1 ? '' : 's'} busy
+                      <Show when={pool.running}>{(n) => `running ${n()} of its tasks · `}</Show>
+                      {pool.slots > 0
+                        ? `${pool.busy} of ${pool.slots} slot${pool.slots === 1 ? '' : 's'} busy`
+                        : 'taking no more just now'}
                     </span>
                     <Show when={labelsOf(pool).length > 0}>
                       <span class="tq-muted tq-has">has {labelsOf(pool).join(', ')}</span>
@@ -175,39 +259,15 @@ const TaskQueueBrowser = (props: { handle: DocHandle<Queue>; hostRepo: Repo; ele
         </section>
 
         <HostManners />
-
-        <Show when={membership.problem()}>
-          <p class="tq-error">{membership.problem()}</p>
-        </Show>
-
-        <Show when={membership.known()}>
-          <Show
-            when={membership.joined()}
-            fallback={
-              <div class="tq-callout">
-                <div class="tq-callout-text">
-                  <strong>This browser doesn't serve this queue.</strong>
-                  <span>Joining lends the queue this browser's pool.</span>
-                </div>
-                <button class="tq-button" disabled={!!membership.working()} onClick={membership.join}>
-                  {membership.working() === 'join' ? 'Joining…' : 'Join queue'}
-                </button>
-              </div>
-            }
-          >
-            <p class="tq-choice-note">
-              <button class="tq-link" disabled={!!membership.working()} onClick={membership.leave}>
-                {membership.working() === 'leave' ? 'Leaving…' : 'Leave this queue'}
-              </button>
-            </p>
-          </Show>
-        </Show>
-
-        <JobsSection handle={props.handle} queue={queue()} pools={pools()} mine={mine()} />
       </div>
     </div>
   );
 };
+
+/** Asks the frame to open a document with whatever tool it opens it with. */
+function openDocumentEvent(url: string) {
+  return new CustomEvent('patchwork:open-document', { detail: { url }, bubbles: true, composed: true });
+}
 
 /** What a pool says it has, less its own `pool:<id>`: the list already names it. */
 const labelsOf = (pool: Serving) => {

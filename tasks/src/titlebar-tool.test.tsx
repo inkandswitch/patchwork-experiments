@@ -7,7 +7,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import type { AutomergeUrl } from '@automerge/automerge-repo/slim';
-import type { PoolHostState, PoolHostStatus } from './browser/pool-host';
+import type { BrowserWork, PoolHostState, PoolHostStatus } from './browser/pool-host';
 import { poolWords } from './pool-words';
 
 const QUEUE = 'automerge:2XzPUSj52GAd1wnWv1vR5JXH94VZ';
@@ -79,9 +79,19 @@ docs[TASK] = { title: 'Render frame 12', importUrl: 'https://example.com/render.
 const RUN = {
   queue: QUEUE as AutomergeUrl,
   task: TASK as AutomergeUrl,
+  run: 'run-1',
+  key: 'a',
   since: Date.now() - 12_000,
 };
-const work = (runs = [RUN]) => ({ name: 'Chrome on this Mac', slots: 2, runs, serving: [QUEUE] });
+const work = (runs = [RUN], more: Partial<BrowserWork> = {}): BrowserWork => ({
+  name: 'Chrome on this Mac',
+  slots: 2,
+  runs,
+  done: [],
+  paused: false,
+  serving: [QUEUE],
+  ...more,
+});
 
 describe('the badge', () => {
   const square = (element: HTMLElement) =>
@@ -220,16 +230,34 @@ describe('the popover', () => {
     await Promise.resolve();
     expect(document.activeElement).toBe(popover);
     expect(popover.querySelector('.tq-overview-lede')!.textContent).toBe(
-      'Running 1 task for one queue.',
+      'Working on 1 task for “My tasks”.',
     );
     const rows = [...popover.querySelectorAll('.tq-overview-row')].map((row) => row.textContent);
-    expect(rows[0]).toMatch(/^Render frame 12for My tasks12 s$/);
+    // (the lede names the one queue it works for: the row does not say it again)
+    expect(rows[0]).toMatch(/^Render frame 1212 s$/);
     expect(rows[1]).toMatch(
       /^My tasksyours2 to do, 1 of them running here · served by this browser/,
     );
 
     button.click();
     expect(document.querySelector('.tq-popover')).toBeNull();
+    dispose();
+    element.remove();
+    setStatus({ state: 'not started', work: undefined });
+  });
+
+  it("keeps each row across the pool's statuses, each a fresh copy, so what a row has heard (a run's progress) stays", () => {
+    setStatus({ state: 'running', work: work() });
+    const element = document.createElement('div');
+    document.body.append(element);
+    const dispose = TaskTray(element, {} as any);
+    const popover = open(element)!;
+    const rowsNow = () => [...popover.querySelectorAll('.tq-overview-row')];
+    const before = rowsNow();
+    setStatus({ state: 'running', work: structuredClone(work()) });
+    const after = rowsNow();
+    expect(after.length).toBe(before.length);
+    after.forEach((row, i) => expect(row, `row ${i}`).toBe(before[i]));
     dispose();
     element.remove();
     setStatus({ state: 'not started', work: undefined });
@@ -258,6 +286,58 @@ describe('the popover', () => {
     expect(document.querySelector('.tq-popover')).toBeNull();
     dispose();
     element.remove();
+  });
+
+  it('shows what it finished lately, so that a burst of short tasks can be seen once it is over', () => {
+    const ended = Date.now() - 12_000;
+    setStatus({
+      state: 'running',
+      work: work([], { done: [{ ...RUN, since: ended - 800, ended, status: 'succeeded' }] }),
+    });
+    const element = document.createElement('div');
+    document.body.append(element);
+    const dispose = TaskTray(element, {} as any);
+    const popover = open(element)!;
+    const finished = popover.querySelector('[aria-label="Just finished"]')!;
+    expect(finished.textContent).toMatch(/Render frame 12took 0\.8 s · My tasks1[12] s ago/);
+    expect(finished.querySelector<HTMLElement>('.tq-overview-mark')!.dataset.mark).toBe('ok');
+    dispose();
+    element.remove();
+    setStatus({ state: 'not started', work: undefined });
+  });
+
+  it("counts what a lent queue has to do, and names it as the document it works for is named now", async () => {
+    const LENT = 'automerge:2BqWW8BBkZ6cxLaWqjzy1WpaubBH';
+    const SHEET = 'automerge:pZnhRiBbnexSWKH4m4Z2vLHy1dG';
+    docs[LENT] = {
+      title: 'Work on “Untitled Ambsheet”',
+      for: SHEET,
+      jobs: { x: { taskUrl: 'automerge:t3', askedAt: 3 }, y: { taskUrl: 'automerge:t4', askedAt: 4 } },
+    };
+    docs[SHEET] = { title: 'Poker hands' };
+    const changes = new Set<() => void>();
+    const repo = {
+      find: async (url: string) => ({ doc: () => docs[url], on: (_: string, f: () => void) => changes.add(f), off: (_: string, f: () => void) => changes.delete(f) }),
+    };
+    setStatus({ state: 'running', work: work([], { serving: [QUEUE, LENT] }) });
+    const element = document.createElement('div');
+    document.body.append(element);
+    const dispose = TaskTray(element, repo as any);
+    expect(element.querySelector('.task-titlebar-words')!.textContent).toBe('Tasks: nothing running here · 4 to do');
+    const popover = open(element)!;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const rows = () => [...popover.querySelectorAll('[aria-label="Queues"] .tq-overview-row')].map((row) => row.textContent);
+    expect(rows()[1]).toMatch(/^Poker handslent while open2 to do · served by this browser/);
+    // renamed: the line follows
+    docs[SHEET] = { title: 'Royal flush odds' };
+    for (const change of changes) change();
+    expect(rows()[1]).toMatch(/^Royal flush oddslent while open/);
+    dispose();
+    element.remove();
+    delete docs[LENT];
+    delete docs[SHEET];
+    setStatus({ state: 'not started', work: undefined });
   });
 
   it('with no pool running in this browser, says so and why', () => {

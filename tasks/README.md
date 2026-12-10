@@ -65,7 +65,7 @@ Everything an asker needs is in `src/task-client.js`, with the rules it applies 
 Using it from another package). Each function takes a Repo that can reach the queue: in a page
 the site's Repo, in Node one of your own.
 
-- `run(repo, queueUrl, { importUrl, input, key, needs, near, atOnce })` asks and waits: it resolves to
+- `run(repo, queueUrl, { importUrl, input, key, needs, near, atOnce, title })` asks and waits: it resolves to
   the result, and rejects with the error when the task fails or is cancelled. An optional fourth
   argument hears every change on the way.
 - `ask(repo, queueUrl, ask)` lists a task and returns `{ key, taskUrl }` without waiting. Asking
@@ -80,7 +80,10 @@ the site's Repo, in Node one of your own.
   that a machine loads it once. The rest wait for one to end, or are taken by another machine, and
   a pool hands the next run of a code to the idle worker that last ran it, which still holds what
   it loaded. Left out, a machine runs as many as it has slots for. It is written on the task, not
-  the entry.
+  the entry. `title` is a few words a person can read, saying what this task does ("Count block 3
+  of 10"): the queue browser and the badge show it in place of the code's name. It is written on
+  the task (trimmed, at most 200 characters; a blank one is left out), and no rule reads it. Like
+  needs and `atOnce`, a task keeps the title it was first asked with.
 - `watch(repo, queueUrl, key, onChange)` follows the key and calls `onChange` with its state
   (`waiting`, `running`, `stalled`, `stopping`, `succeeded`, `failed`, `cancelled`), progress,
   log lines, result and error. It returns how to stop watching.
@@ -120,7 +123,16 @@ A task's code is a module whose default export is `async (input, ctx) => result`
 the task returns. `ctx` holds:
 
 - `log(...)`: a line for the run's log, heard at once by watchers; the last 200 are kept.
-- `progress(value)`: how far along it is, heard by watchers, not kept.
+- `progress(value)`: how far along it is, heard by watchers, not kept. Views understand three
+  shapes: a fraction done, from 0 to 1 (`ctx.progress(0.3)`); a sentence saying what it is doing
+  (`ctx.progress('Sampling scenario 40')`); or both, `{ fraction, says }` (either may be left
+  out), or as steps, `{ step: 3, of: 10 }`, which is the fraction 0.3 and the sentence "3 of 10"
+  unless it says one. A view shows the sentence, and a bar for the fraction. `progressParts(value)`
+  (`src/progress.js`, in the client) reads any reported value as `{ fraction?, says? }`, leaving
+  out what it cannot read, so a view need not know the shapes.
+- `progressReports`: `true`, from the Tasks whose views read `{ fraction, says }` and steps. An
+  older Tasks has none, and shows anything but a number as text, so code that may still be run
+  by one reports only the fraction (or only the sentence) where this is missing.
 - `signal`: aborted when the run must stop, with `signal.reason` `'cancelled'` (someone stopped
   the task), `'yielded'` (another run has the task, or has ended it) or `'stopping'` (the
   machine's pool is shutting down, and the task will be taken again). Code holding something
@@ -227,7 +239,7 @@ A tool in a page needs three functions of the client (`tasks`, from the registry
 site's Repo. They ask the person's own queue; given `{ queue }` as an option, each asks that queue
 in its place (see Sharing work, below):
 
-- `doWork(repo, { importUrl, input, key, needs }, { onProgress, signal })` has the work done by
+- `doWork(repo, { importUrl, input, key, needs, title }, { onProgress, signal })` has the work done by
   asking the person's own queue: `ownQueue` gives it, making it if they have none, and the page
   is put in its browser's pool if nothing has put it there (`joinPool`: it appends the package's
   background component, `task-pool-next`, inside the frame's tool-storage provider). The task is
@@ -248,7 +260,10 @@ in its place (see Sharing work, below):
   that cannot travel is refused where this browser can keep no pool id. `poolHere()` says whether
   this page takes part in its browser's pool (the tasks package has put a pool host in it), so
   that a tool can say why work waits: where it is false, the tasks package is not installed in
-  this browser, and the work waits for the person's other machines.
+  this browser, and the work waits for the person's other machines. `poolIdHere()` is this
+  browser's pool id, for a view that marks this browser's pool among those serving a queue: null
+  before any pool has started here, and wherever there is no browser to have one (Node, a
+  worker). It only reads, and never throws.
 - `watchWork(repo, key, onChange)` follows the work under the key on the person's queues (own),
   so that a page opened later, or another tab, shows work already
   going on instead of offering it again. It follows them as they change, makes nothing, and
@@ -317,12 +332,22 @@ and stops by itself when its page goes. The page holds a shared Web Lock named f
 which the tab that runs the pool reads (and looks for again every lapse, since a closed tab says
 nothing), so it works from any tab, writes nothing to any document, and leaves the person's
 other browsers alone. This is for work that the people who have one document open want done
-together: the document keeps a queue's url (`makeQueue(repo, title)` makes one, which nothing
-serves or names until someone does), each page asks that queue
+together: the document keeps a queue's url (`makeQueue(repo, title, { for: docUrl })` makes one,
+which nothing serves or names until someone does), each page asks that queue
 (`doWork(repo, request, { queue })`, with `watchWork` and `stopWork` given the same option) and
 lends while it is shown, once its person has said yes. Whichever pool has a free slot takes the
 next piece, so nothing is divided among people ahead of time, and a key that is the same for
 everyone makes a piece asked by five pages run once.
+
+A queue made for a document says so: `for` is that document's automerge url, written by
+`makeQueue` when it is given one (and left out when it is not a document's url). It is advice for
+people, which no rule reads: the queue browser and the badge name such a queue by its document
+as it is titled now, and not by the title it was made with, which goes stale when the document is
+renamed. `queueFor(queueDoc)` reads it (null where a queue names none). A queue made before
+queues could say it is told with `markQueueFor(repo, queueUrl, docUrl)`, which finds the queue
+and writes `for` only if it names no document yet; it rejects, writing nothing, for a `docUrl`
+that is not a document's url. A tool that keeps a queue's url in its document calls it once it
+has the queue, and harms nothing by calling it again.
 
 `doWork` and `run` also take `until`, a signal that stops the waiting and nothing else: the task
 goes on, and can be followed again under its key.
@@ -561,8 +586,9 @@ it. What none of them shows yet is said at the end of Tests and probes.
 
 A package never imports this one and carries no copy of its files: it asks the plugin registry
 for the library `tasks-next` (type `patchwork:library`; `TASKS_LIBRARY` in `src/ids.ts`). Its
-module, `src/client.js`, is everything `src/task-client.js`, `src/task-rules.js` and
-`src/task-runs.js` export. The lookup is in the realm's own registry and crosses no network. It is not pinned: it
+module, `src/client.js`, is everything `src/task-client.js`, `src/task-rules.js`,
+`src/task-advice.js`, `src/messages.js`, `src/task-runs.js` and `src/progress.js` export, and
+`poolIdHere()`. The lookup is in the realm's own registry and crosses no network. It is not pinned: it
 gives whichever package registered `tasks-next`, in the version installed where the code runs.
 
 A tool in a page gets the module as it mounts and keeps it until it closes. Where the tasks

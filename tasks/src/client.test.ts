@@ -26,6 +26,7 @@ import * as rules from './task-rules.js';
 import * as advice from './task-advice.js';
 import * as messages from './messages.js';
 import * as runs from './task-runs.js';
+import * as progress from './progress.js';
 import { POOL_COMPONENT_ID, QUEUE_DATATYPE_ID, TASKS_LIBRARY, TASKS_STORAGE_ID } from './ids';
 import { plugins } from './index';
 import { mirror, type Description } from './registry-snapshot';
@@ -39,9 +40,9 @@ vi.mock('./node/task-imports', async (original) => ({
 }));
 
 describe('the task client as a library', () => {
-  it('gives every name the five files export, each the same value', () => {
-    const given: Record<string, unknown> = { ...rules, ...advice, ...asking, ...messages, ...runs };
-    expect(Object.keys(client).sort()).toEqual(Object.keys(given).sort());
+  it('gives every name the six files export, each the same value, and poolIdHere', () => {
+    const given: Record<string, unknown> = { ...rules, ...advice, ...asking, ...messages, ...runs, ...progress };
+    expect(Object.keys(client).sort()).toEqual([...Object.keys(given), 'poolIdHere'].sort());
     for (const [name, value] of Object.entries(given)) {
       expect((client as Record<string, unknown>)[name], name).toBe(value);
     }
@@ -94,6 +95,54 @@ describe('the task client as a library', () => {
 
   it("the ids the package's own plugins use are the library's", () => {
     expect([POOL_COMPONENT_ID, QUEUE_DATATYPE_ID, TASKS_STORAGE_ID]).toEqual([client.POOL_COMPONENT_ID, client.QUEUE_DATATYPE_ID, client.TASKS_STORAGE_ID]);
+  });
+});
+
+describe('poolIdHere', () => {
+  const g = globalThis as any;
+  afterEach(() => {
+    delete g.localStorage;
+  });
+  const storage = (items: Record<string, string>) => ({ getItem: (key: string) => items[key] ?? null, setItem: vi.fn(), removeItem: vi.fn() });
+
+  // The pool host's own fallback id (pool-id.ts), made where localStorage cannot be used, is module state: each case has a fresh module.
+  async function fresh() {
+    vi.resetModules();
+    return {
+      client: (await import('./client.js')) as typeof client,
+      poolId: await import('./browser/pool-id'),
+    };
+  }
+
+  it("is this browser's pool id, as the pool host keeps it, and writes nothing", async () => {
+    const { client } = await fresh();
+    g.localStorage = storage({ [client.POOL_ID_KEY]: 'this-browser' });
+    expect(client.poolIdHere()).toBe('this-browser');
+    expect(g.localStorage.setItem).not.toHaveBeenCalled();
+  });
+
+  it('is the id the pool host made where it could not keep one, in the same page', async () => {
+    const { client, poolId } = await fresh();
+    expect(client.poolIdHere()).toBeNull();
+    const made = poolId.browserPoolId(); // no localStorage: the host makes one for this page alone
+    expect(client.poolIdHere()).toBe(made);
+  });
+
+  it('is null, and never throws, where there is none: no pool yet, no localStorage (Node, a worker), one that refuses, or an empty id', async () => {
+    const { client } = await fresh();
+    expect(client.poolIdHere()).toBeNull();
+    g.localStorage = storage({});
+    expect(client.poolIdHere()).toBeNull();
+    g.localStorage = storage({ [client.POOL_ID_KEY]: '' });
+    expect(client.poolIdHere()).toBeNull();
+    g.localStorage = {
+      getItem: () => {
+        throw new Error('blocked');
+      },
+    };
+    expect(client.poolIdHere()).toBeNull();
+    g.localStorage = 'not a storage';
+    expect(client.poolIdHere()).toBeNull();
   });
 });
 

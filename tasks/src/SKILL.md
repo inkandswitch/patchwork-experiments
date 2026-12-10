@@ -84,9 +84,12 @@ tool already had an in-page path.
 
 Use three functions. Each takes the page's Repo, `window.repo`:
 
-- `tasks.doWork(repo, { importUrl, input, key, needs }, { onProgress, signal })`
+- `tasks.doWork(repo, { importUrl, input, key, needs, title }, { onProgress, signal })`
   asks the person's own queue and resolves to what the task returned. It
   rejects with what the task threw, or with "The task was cancelled".
+  Give every task a `title`: a few words a person can read, saying what this
+  task does, e.g. "Count block 3 of 10". The Tasks badge and queue browser show
+  it; without one they can only show the code's file name.
 - `tasks.watchWork(repo, key, onChange)` follows the work under a key, including
   work asked by another tab, another device, or before this page opened. It
   returns how to stop following. Its state is one of `missing`, `waiting`,
@@ -123,9 +126,10 @@ A complete tool, in plain JavaScript:
         button.textContent = busy ? "Stop" : "Count words"
         button.onclick = () => busy ? tasks.stopWork(repo, key) : start()
         const status = document.createElement("div")
+        const { fraction, says } = tasks.progressParts(view.progress)
         status.textContent = view.state === "succeeded" ? `Words: ${view.result}`
           : view.state === "failed" ? `Failed: ${view.error}`
-          : busy ? `${view.state}${view.progress != null ? ` (${Math.round(view.progress * 100)}%)` : ""}` : ""
+          : busy ? [view.state, says, fraction != null && `${Math.round(fraction * 100)}%`].filter(Boolean).join(" · ") : ""
         root.append(button, status)
       }
 
@@ -134,6 +138,7 @@ A complete tool, in plain JavaScript:
           importUrl: tasks.inSamePackage(import.meta.url, "task.js"),
           input: { docUrl: handle.url },   // urls and small values; never the document's contents
           key,
+          title: "Count the words",
         }).catch(() => {})   // the outcome arrives through watchWork too
       }
 
@@ -173,7 +178,7 @@ under the key runs the work again.
       let words = 0
       const parts = text.split(/\s+/)
       for (let i = 0; i < parts.length; i++) {
-        if (i % 10000 === 0) { ctx.signal.throwIfAborted(); ctx.progress(i / parts.length) }
+        if (i % 10000 === 0) { ctx.signal.throwIfAborted(); ctx.progress({ step: i, of: parts.length }) }
         if (parts[i]) words++
       }
       return words
@@ -186,7 +191,13 @@ under the key runs the work again.
   - `repo`: the worker's own Repo. Its `find` waits up to about 30 s for a
     document made elsewhere a moment ago.
   - `log(...)`: lines watchers see. The last 200 are kept.
-  - `progress(value)`: a number from 0 to 1, or any small value. Not kept.
+  - `progress(value)`: how far along it is. Not kept. Give a fraction from 0 to
+    1 (`ctx.progress(0.3)`), a sentence (`ctx.progress("Sampling scenario 40")`),
+    both (`{ fraction: 0.3, says: "Sampling scenario 40" }`), or steps
+    (`{ step: 3, of: 10 }`, shown as "3 of 10" and a bar at 30%). Views show the
+    sentence, and a bar for the fraction. A tool showing progress itself reads
+    any of these with `tasks.progressParts(view.progress)`, which gives
+    `{ fraction?, says? }`.
   - `signal`: aborted with `reason` `cancelled`, `yielded` or `stopping`. Check it
     in loops (`ctx.signal.throwIfAborted()`). Five seconds after an abort, the
     worker is ended.
@@ -249,8 +260,12 @@ under the key runs the work again.
 
 Work that several people want done together (every scenario of a model, each
 person's machine computing some) goes to a queue of its own, whose url the
-shared document keeps. Each page showing the document asks that queue, and
-lends its browser to it while it is open:
+shared document keeps. Make it with
+`tasks.makeQueue(repo, title, { for: handle.url })`: `for` names the document
+the work is for, so the Tasks views name the queue by that document as it is
+titled now. For a queue made without it, `tasks.markQueueFor(repo, queueUrl, handle.url)`
+writes it once (it keeps one already there). Each page showing the document
+asks that queue, and lends its browser to it while it is open:
 
     const stopLending = tasks.lend(queueUrl)       // this browser serves the queue from now on
     tasks.doWork(repo, request, { queue: queueUrl })

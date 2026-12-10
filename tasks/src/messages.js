@@ -38,7 +38,8 @@ export const LOCAL_MESSAGES_CHANNEL = 'patchwork-tasks-messages';
  * waits; pools read it to hold back for the pool a task prefers.
  * It also says the number of the rules it goes by (`RULES` in task-rules.js; one that says none goes by the first).
  * And, where it knows, whose machine it is: the url of that person's contact document (`contact`). For people; no rule reads it.
- * @typedef {{ type: 'serving', pool: string, name: string, slots: number, busy: number, has: string[], rules?: number, contact?: string, from: string, seq: number }} ServingMessage
+ * And how many of its runs are this queue's (`running`; `busy` counts its runs for every queue it serves). For people; no rule reads it, and a pool too old to say it says nothing.
+ * @typedef {{ type: 'serving', pool: string, name: string, slots: number, busy: number, running?: number, has: string[], rules?: number, contact?: string, from: string, seq: number }} ServingMessage
  */
 
 /** @type {BroadcastChannel | undefined} */

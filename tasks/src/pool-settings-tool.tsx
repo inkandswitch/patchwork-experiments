@@ -1,4 +1,5 @@
 import { createSignal, ErrorBoundary, For, Show } from 'solid-js';
+import { failedView } from './failed-view';
 import { render } from 'solid-js/web';
 import './index.css';
 import type { AutomergeUrl, DocHandle, Repo } from '@automerge/automerge-repo/slim';
@@ -15,10 +16,12 @@ import { isQueueUrl, queuesOf, setServing, type PoolSettings } from './pool-sett
 
 export const PoolSettingsTool = (handle: DocHandle<PoolSettings>, element: HTMLElement) => {
   const repo: Repo = (element as any).repo;
+  // (made once: what it said last is kept across its tries)
+  const failed = failedView("this pool's settings");
   return render(
     () => (
       <RepoContext.Provider value={repo}>
-        <ErrorBoundary fallback={(_, reset) => (setTimeout(reset, 2000), null)}>
+        <ErrorBoundary fallback={failed}>
           <PoolSettingsView handle={handle} repo={repo} />
         </ErrorBoundary>
       </RepoContext.Provider>

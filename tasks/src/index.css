@@ -794,6 +794,50 @@ button.task-titlebar:focus-visible {
   background: var(--tq-busy);
 }
 
+.tq-overview-mark[data-mark='ok'] {
+  background: var(--tq-ok);
+}
+
+.tq-overview-mark[data-mark='failed'] {
+  background: var(--tq-bad);
+}
+
+.tq-overview-mark[data-mark='stopped'] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--tq-muted);
+}
+
+/* why the pool takes nothing new: said in the head, where the sentence is */
+.tq-overview-held {
+  color: color-mix(in oklch, var(--tq-warn) 70%, var(--tq-fg));
+}
+
+/* how far along a run is: a hairline under its words, filling as its code says */
+.tq-bar {
+  display: block;
+  height: 2px;
+  margin-top: 0.25rem;
+  border-radius: 1px;
+  background: var(--tq-border);
+  overflow: hidden;
+}
+
+.tq-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--tq-busy);
+  transition: inline-size
+    max(1ms, calc(200ms * var(--studio-motion-scale, 1) * var(--studio-motion-preference, 1)))
+    var(--studio-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tq-bar-fill {
+    transition: none;
+  }
+}
+
 .tq-overview-main {
   display: flex;
   flex-direction: column;
@@ -810,9 +854,13 @@ button.task-titlebar:focus-visible {
 }
 
 .tq-overview-name-text {
+  /* two lines: a task's title often tells itself apart only at its end */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .tq-overview-detail {
@@ -938,4 +986,63 @@ button.task-titlebar:focus-visible {
 .tq-whose-pool {
   display: inline-flex;
   align-items: center;
+}
+
+/* ── what a view says when it could not be shown ───────────────────────── */
+
+.tq.tq-failed {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  height: auto;
+  padding: 1.25rem;
+}
+
+.tq-failed p {
+  margin: 0;
+}
+
+.tq-failed-what {
+  font-weight: 600;
+}
+
+.tq-failed-why {
+  color: var(--tq-bad);
+  font-family: var(--tq-family-code);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+/* ── a task named in words, and one running ────────────────────────────── */
+
+.tq-task-input.tq-task-title {
+  max-width: 55%;
+  font-weight: 500;
+  /* two lines, as in the popover: titles differ at their ends */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.tq-running {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tq-running > .tq-busy {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.tq-running > .tq-bar {
+  max-width: 16rem;
+  margin-top: 0.1875rem;
 }

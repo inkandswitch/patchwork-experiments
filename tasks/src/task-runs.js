@@ -199,6 +199,8 @@ export async function askRun(repo, queueUrl, runHandle, importUrl, options) {
     importUrl,
     input: { run: runHandle.url },
     key: runHandle.url,
+    // named as the run document is, so that people see what it is
+    ...(typeof runHandle.doc()?.title === 'string' ? { title: runHandle.doc().title } : {}),
   });
   runHandle.change((/** @type {RunDoc} */ doc) => {
     doc.task = taskUrl;

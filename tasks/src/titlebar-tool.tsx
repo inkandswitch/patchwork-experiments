@@ -12,6 +12,7 @@ import { useDocSignal } from '@automerge/automerge-repo-solid-primitives';
 import { waitingWork } from './task-rules.js';
 import { watchPoolHost, NOT_STARTED, type PoolHostStatus } from './browser/pool-host';
 import { poolWords } from './pool-words';
+import { RETRY_MS, sayingOnce } from './failed-view';
 
 // The badge: one small square in the tray, as each of the frame's other tray
 // tools has, for what this person's tasks have this computer doing. It reads
@@ -44,8 +45,25 @@ function mountTaskStatus(element: HTMLElement, hostRepo: Repo) {
     const [pool, setPool] = createSignal<PoolHostStatus>(NOT_STARTED);
     onCleanup(watchPoolHost(setPool));
     // A document not yet found is asked for again every 2 s, as it was before.
+    const news = sayingOnce();
     return (
-      <ErrorBoundary fallback={(_, reset) => (setTimeout(reset, 2000), null)}>
+      <ErrorBoundary
+        fallback={(error, reset) => {
+          // Mostly a document not yet arrived, which a moment mends: said as
+          // waiting, with what went wrong, and in the console (once, not at every try).
+          const message = error instanceof Error ? error.message : String(error);
+          if (news(message)) console.warn('tasks: showing the tray square failed; trying again', error);
+          const timer = setTimeout(reset, RETRY_MS);
+          onCleanup(() => clearTimeout(timer));
+          return (
+            <TraySquare
+              kind="waiting"
+              role="status"
+              words={`Tasks is still reading what it needs (${message}). Trying again.`}
+            />
+          );
+        }}
+      >
         <TaskStatus element={element} hostRepo={hostRepo} pool={pool()} />
       </ErrorBoundary>
     );
@@ -78,9 +96,12 @@ const TaskStatus = (props: { element: HTMLElement; hostRepo: Repo; pool: PoolHos
   const waitingWords = () =>
     known() && storage() && !own() ? 'Making your queue…' : 'Finding your task queues…';
 
-  // what each served queue lists and has not finished, added up for the words
+  // what each queue this browser serves lists and has not finished, added up
+  // for the words: those the account lists, and those pages lend it to
+  const counted = () =>
+    [...new Set([...queueUrls(), ...((props.pool.work?.serving ?? []) as AutomergeUrl[])])];
   const [listed, setListed] = createSignal<Record<string, number>>({});
-  const toDo = () => queueUrls().reduce((sum, url) => sum + (listed()[url] ?? 0), 0);
+  const toDo = () => counted().reduce((sum, url) => sum + (listed()[url] ?? 0), 0);
 
   return (
     <div class="task-titlebar-list">
@@ -107,7 +128,7 @@ const TaskStatus = (props: { element: HTMLElement; hostRepo: Repo; pool: PoolHos
           />
         </Show>
       </Show>
-      <For each={queueUrls()}>
+      <For each={counted()}>
         {(url) => (
           <Listed
             url={url}

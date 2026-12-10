@@ -102,12 +102,12 @@ afterEach(() => {
 // A page's side
 
 describe('askRun', () => {
-  it("lists a task keyed by the run document's url, with { run } for its input and the code named; the run document keeps the task's url, in a change with the options given", async () => {
+  it("lists a task keyed by the run document's url, with { run } for its input, the code named, and the run's title; the run document keeps the task's url, in a change with the options given", async () => {
     const { repo, queue, run } = world();
     const taskUrl = await askRun(repo, queue.url, run, CODE, { message: 'asked by Ann' });
     expect(Object.keys(queue.doc().jobs)).toEqual([run.url]);
     expect(queue.doc().jobs[run.url]).toMatchObject({ taskUrl });
-    expect((await repo.find<Task>(taskUrl as any)).doc()).toEqual({ importUrl: CODE, input: { run: run.url }, key: run.url, runs: [] });
+    expect((await repo.find<Task>(taskUrl as any)).doc()).toEqual({ importUrl: CODE, input: { run: run.url }, key: run.url, title: 'a run', runs: [] });
     expect(run.doc().task).toBe(taskUrl);
     expect(A.getHistory(run.doc()).at(-1)?.change.message).toBe('asked by Ann');
   });

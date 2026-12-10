@@ -48,7 +48,7 @@ export function describeAvailability(status: AvailabilityStatus | undefined): st
 }
 
 /** What this browser's pool last decided, once it has said; it is asked as the view mounts. */
-function useAvailabilityStatus() {
+export function useAvailabilityStatus() {
   const [status, setStatus] = createSignal<AvailabilityStatus | undefined>(undefined, {
     equals: (a, b) => a?.available === b?.available && a?.reason === b?.reason && a?.mode === b?.mode,
   });
