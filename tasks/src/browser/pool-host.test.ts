@@ -854,6 +854,15 @@ describe("what this browser's pool is doing, said between its tabs", () => {
     p.unwatch();
   });
 
+  it('asked by a tab that has just opened, a tab that does not run the pool says nothing, so what the others heard stands', async () => {
+    const p = await page({});
+    const before = SayingChannel.said(WORK).length;
+    SayingChannel.hear(WORK, { type: 'ask' });
+    expect(SayingChannel.said(WORK).length).toBe(before);
+    p.release();
+    p.unwatch();
+  });
+
   it('not running the pool, a tab shows what the tab that runs it says, until that tab says it stopped or goes quiet', async () => {
     const p = await page({});
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

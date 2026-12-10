@@ -404,8 +404,12 @@ class BrowserPoolHost implements PoolHost {
     // a tab that has just opened asks it at once rather than wait for that.
     this.work.onmessage = ({ data }) => {
       if (data?.type === 'ask') {
-        this.said = 'asked';
-        this.show();
+        // only the tab that runs the pool answers: another's "nothing" would
+        // blank what the rest heard from that tab
+        if (this.held?.ready) {
+          this.said = 'asked';
+          this.show();
+        }
       } else if (data?.type === 'work' && !this.held) {
         this.heard = data.work ?? null;
         clearTimeout(this.heardFor);
