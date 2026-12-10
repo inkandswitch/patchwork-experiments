@@ -276,8 +276,8 @@ be the body, by one of three paths, tried in this order:
    by its heads. The chip says **GLB file**. A file that isn't a readable GLB
    gives no body, the same on every peer.
 3. **source**: any other doc some `scene:source` provider can build (a camber
-   hull, an OpenSCAD part, an STL file through the scene's `file-stl`, an
-   implicit body…). The most specific provider wins, as in the scene host
+   hull, an OpenSCAD part, an STL file through the scene's `file-stl`…). The
+   most specific provider wins, as in the scene host
    (datatype and extension, then datatype, then a wildcard), never one of the
    flow field's own. The doc is built in memory with the provider's
    **default** params (nothing is stored), and its GLB is sliced. If a
@@ -344,8 +344,7 @@ The caveats of a source-doc body, all of which linking its render avoids:
   version, its params, the source's `fingerprint()` (or its heads, if the
   provider has none) and the heads of the docs the provider says it reads, so
   the slice and the streamlines (and the editor) share one build per edit.
-  It is still a full build (a remesh, for an implicit body) on the main
-  thread.
+  It is still a full build on the main thread.
 - Dependencies are transitive only after the fact. `dependencies(doc)` is
   synchronous and can't load the source, so the flow lists what its provider
   said it reads (`dependencies(sourceDoc)`) the last time this peer acquired
