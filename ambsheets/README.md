@@ -221,7 +221,7 @@ Pieces only add to it (`src/model/share.ts`):
 - A piece of a search is a whole search with a small population (250 instead of 2,000),
   which homes in about eight times sooner. Several of these run side by side, one per
   worker, each from its own seed and needing nothing from the others. What they find is
-  shown as it arrives ("1,960 found by others"), and their estimates of how rare matching
+  shown as it arrives ("1,960 found by others sharing"), and their estimates of how rare matching
   is are averaged until the full search here has its own.
 - Pieces are named by what they are, so several people asking for the same piece of the
   same sheet have it worked out once.
@@ -233,6 +233,22 @@ Pieces only add to it (`src/model/share.ts`):
   the ones being worked on, and pieces of the new one are asked for. When the page simply
   has enough, pieces still waiting are cancelled and the ones under way are left for
   whoever else wanted them.
+- What is credited to others is what another machine did. This browser lends itself to the
+  queue too, and is the pool its own pieces are asked nearest to, so it often does them
+  itself: those are credited to this computer's cores, like the page's own pool's.
+
+The Tasks package's pages (its tray popover, the queue's page) show what a shared sheet's
+work is, as it goes on. The queue says which sheet it is for (`for`, given when it is made,
+and told once to a queue made before that), so it is named by the sheet as the sheet is
+called now. Each piece's task has a title saying what it does, without the sheet's name:
+"Search for 2,000 scenarios where Straight flush? is true (island 1)", "Count scenarios
+839,809–1,679,616 where High? is true", "Draw 8,333 scenarios at random (lot 3)" (see
+`src/model/piece-words.ts`). And a piece says how far along it is as it goes: "Checked
+410,000 of 839,808 scenarios", "Found 340 of 2,000 matching scenarios", or, while a
+search is still finding its way, "Homing in on matches: step 12, 0.31 away", with no
+fraction, since how many steps that takes can't be known. All of this is only used where
+the Tasks package installed has it: an older one shares as before, and is told only how far
+along a piece is, as a fraction (or, with none, the sentence), which is what it can show.
 
 Some of the examples ask about something rare, to try this with: **Ten dice** (a total of
 54 or more), **Poker hands** (a straight flush), **Will the money last?** (broke by 80 on

@@ -13,17 +13,17 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** Shared work with a clock that is set by hand, and pieces that come back when told to. */
 function setup(slots = 4) {
-  const asked: { piece: Piece; dropped: 'stale' | 'unwanted' | null; give(found: Found | null): void; fail(): void }[] = [];
+  const asked: { piece: Piece; k?: number; dropped: 'stale' | 'unwanted' | null; give(found: Found | null): void; fail(): void }[] = [];
   const added: Found[] = [];
   const clock = { now: 0, slots };
   const work = new SharedWork(
     {
       now: () => clock.now,
       slots: () => clock.slots,
-      ask(piece): Asked {
+      ask(piece, k): Asked {
         let give!: (found: Found | null) => void;
         let fail!: () => void;
-        const entry = { piece, dropped: null as 'stale' | 'unwanted' | null, give: (f: Found | null) => give(f), fail: () => fail() };
+        const entry = { piece, k, dropped: null as 'stale' | 'unwanted' | null, give: (f: Found | null) => give(f), fail: () => fail() };
         asked.push(entry);
         return {
           found: new Promise((resolve, reject) => ([give, fail] = [resolve, () => reject(new Error('it threw'))])),
@@ -62,6 +62,8 @@ describe('asking for pieces', () => {
     at(0, 0);
     at(WAIT_MS, 500); // (a piece would take two seconds here)
     expect(asked.map(({ piece }) => piece)).toEqual([0, 1, 2].map((k) => samplePiece(CELLS, 0.5, k, SIZE)));
+    // (each is asked for as which of the work's pieces it is: that is said to whoever does it)
+    expect(asked.map(({ k }) => k)).toEqual([0, 1, 2]);
     at(WAIT_MS + 100, 550);
     expect(asked.length).toBe(3);
   });
@@ -258,12 +260,43 @@ describe('asking the Tasks package', () => {
 
   test('a piece is asked of the queue as a task named for the piece, and what it found is read from its document', async () => {
     const { client, calls, docs } = tasks();
-    const asked = asker(client, 'the repo', 'automerge:queue', CODE)(piece);
-    expect(calls[0].request).toEqual({ importUrl: CODE, input: piece, key: pieceName(piece, CODE) });
+    const asked = asker(client, 'the repo', 'automerge:queue', CODE)(piece, 2);
+    expect(calls[0].request).toEqual({
+      importUrl: CODE,
+      input: piece,
+      key: pieceName(piece, CODE),
+      title: 'Draw 200 scenarios at random (lot 3)',
+    });
     expect(calls[0].options.queue).toBe('automerge:queue');
     docs.set('automerge:found', { found: await pack(workOut(piece)) });
     calls[0].resolve({ n: 200, found: 'automerge:found' });
-    expect(await asked.found).toEqual(workOut(piece));
+    expect(await asked.found).toEqual({ ...workOut(piece), by: 'others' });
+  });
+
+  test("what this browser's own pool did is this machine's work, and what another pool did is the others'", async () => {
+    const { client, calls, docs } = tasks();
+    const ask = asker(client, 'the repo', 'automerge:queue', CODE, () => 'pool-here');
+    const done = (by: string) => ({ state: 'succeeded', runs: [{ pool: 'pool-gone', status: 'lost' }, { pool: by, status: 'succeeded' }] });
+    docs.set('automerge:found', { found: await pack(workOut(piece)) });
+
+    const mine = ask(piece);
+    calls[0].options.onProgress(done('pool-here'));
+    calls[0].resolve({ n: 200, found: 'automerge:found' });
+    expect(await mine.found).toEqual(workOut(piece));
+
+    const theirs = ask(piece);
+    calls[1].options.onProgress(done('pool-there'));
+    calls[1].resolve({ n: 200, found: 'automerge:found' });
+    expect((await theirs.found)?.by).toBe('others');
+
+    // (where it can't be told who did it, or which pool is this browser's, it is the others')
+    const unheard = ask(piece);
+    calls[2].resolve({ n: 200, found: 'automerge:found' });
+    expect((await unheard.found)?.by).toBe('others');
+    const nobody = asker(client, 'the repo', 'automerge:queue', CODE, () => null)(piece);
+    calls[3].options.onProgress(done('pool-here'));
+    calls[3].resolve({ n: 200, matching: 4 });
+    expect(await nobody.found).toEqual({ n: 200, rows: {}, matching: 4, by: 'others' });
   });
 
   test('dropped before anyone has started on it, a piece is taken back; once it is being worked on, it is only no longer waited for, unless it is stale', async () => {
@@ -312,6 +345,6 @@ describe('asking the Tasks package', () => {
     const asked = asker(client, 'the repo', 'automerge:queue', CODE)(count);
     expect(calls[0].request.key).toBe(pieceName(count, CODE));
     calls[0].resolve({ n: 250_000, matching: 12 });
-    expect(await asked.found).toEqual({ n: 250_000, rows: {}, matching: 12 });
+    expect(await asked.found).toEqual({ n: 250_000, rows: {}, matching: 12, by: 'others' });
   });
 });

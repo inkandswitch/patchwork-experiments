@@ -119,18 +119,26 @@ window.probe = {
     close = null;
   },
 
-  /** What the status bar says, the sharing control's words (null where there is none), and the document's queue. */
+  /**
+   * What the sheet shows: the answer above the grid (its words, and what kind it is), the
+   * status bar's story and who it credits, the sharing control's words (null where there
+   * is none), and what the document holds: its queue, and the answers it keeps.
+   */
   shown() {
-    const status = document.querySelector('#sheet footer.status');
+    const sheet = document.querySelector('#sheet');
+    const status = sheet?.querySelector('footer.status');
+    const answer = sheet?.querySelector('.answer');
+    const kind = answer?.dataset.kind ?? null;
     return {
       summary: status?.querySelector('.summary')?.textContent ?? null,
-      matching: status?.querySelector('.matching')?.textContent ?? null,
-      busy: !!status?.querySelector('.progress') || !!status?.querySelector('.matching[data-searching]'),
+      answer: answer?.querySelector('.answer-text')?.textContent ?? null,
+      kind,
+      busy: !!status?.querySelector('.story .progress') || kind === 'searching' || !!answer?.querySelector('.progress.counting'),
       sharing: status?.querySelector('.sharing')?.textContent ?? null,
+      // who is credited with what came from pieces: this computer's other cores, or the others sharing
+      byCores: status?.querySelector('.story .credit')?.textContent ?? null,
+      byOthers: status?.querySelector('.credit.by-others')?.textContent ?? null,
       queue: handle?.doc()?.taskQueue ?? null,
-      // the exact count, who helped with it (in its tooltip), and what the document keeps of it
-      exactly: status?.querySelector('.exactly')?.textContent ?? null,
-      exactlyHelp: status?.querySelector('.exactly')?.title ?? null,
       answers: JSON.parse(JSON.stringify(handle?.doc()?.answers ?? null)),
     };
   },
@@ -169,4 +177,76 @@ window.probe = {
     const url = handle?.doc()?.taskQueue;
     return url ? Object.keys((await repo.find(url)).doc()?.jobs ?? {}) : [];
   },
+
+  /** How many pools serve the sheet's queue now (this browser's, once it has joined). */
+  async serving() {
+    const url = handle?.doc()?.taskQueue;
+    if (!url) return 0;
+    const tasks = await library();
+    return new Promise((resolve) => {
+      let heard = 0;
+      const stop = tasks.served(repo, url, (pools) => (heard = pools.length) > 0 && resolve(heard));
+      // (what was last heard, if nobody is heard for a while)
+      setTimeout(() => (stop(), resolve(heard)), 1_000);
+    });
+  },
+
+  /**
+   * Starts keeping every task that the sheet's queue lists from now on (a piece's task is
+   * listed only until it ends, which can be soon), and what is heard of how far along each
+   * one is, as the Tasks package's pages would hear it.
+   */
+  async watchTasks() {
+    seen?.stop();
+    const url = handle?.doc()?.taskQueue;
+    if (!url) return false;
+    const tasks = await library();
+    const queue = await repo.find(url);
+    const kept = new Map();
+    const unwatch = [];
+    const look = () => {
+      for (const [key, entry] of Object.entries(queue.doc()?.jobs ?? {})) {
+        if (kept.has(entry.taskUrl)) continue;
+        const task = { key, taskUrl: entry.taskUrl, progress: [] };
+        kept.set(entry.taskUrl, task);
+        const hear = (view) => {
+          if (view.progress === null || view.progress === undefined) return;
+          const said = JSON.stringify(tasks.progressParts ? tasks.progressParts(view.progress) : view.progress);
+          if (task.progress.at(-1) !== said && task.progress.length < 40) task.progress.push(said);
+        };
+        unwatch.push(tasks.watch(repo, url, key, hear, { from: entry.taskUrl, only: true }));
+      }
+    };
+    queue.on('change', look);
+    look();
+    seen = { url, kept, stop: () => (queue.off('change', look), unwatch.forEach((stop) => stop())) };
+    return true;
+  },
+
+  /**
+   * The tasks kept since watchTasks: each one's title, the pools that did it, and what was
+   * heard of how far along it was; and which document the queue says its work is for, and
+   * which pool is this browser's.
+   */
+  async seenTasks() {
+    if (!seen) return null;
+    seen.stop();
+    const tasks = await library();
+    const found = [];
+    for (const { taskUrl, progress } of seen.kept.values()) {
+      const doc = (await repo.find(taskUrl)).doc();
+      const runs = doc?.runs ?? [];
+      found.push({
+        title: doc?.title ?? null,
+        doneBy: runs.filter((run) => run.status === 'succeeded').map((run) => run.pool),
+        progress,
+      });
+    }
+    return { for: (await repo.find(seen.url)).doc()?.for ?? null, here: tasks.poolIdHere?.() ?? null, tasks: found };
+  },
 };
+
+/** The tasks being kept (see watchTasks). */
+let seen = null;
+/** The Tasks package's library, once it is installed. */
+const library = async () => (await getRegistry('patchwork:library').loadWhenReady('tasks-next')).module;

@@ -6,13 +6,16 @@
 //   1  with no Tasks package: the sheet works as it always did, and nothing offers to share
 //   2  the Tasks package arrives: the tool offers to share; nothing is shared until asked
 //   3  shared: the sheet's document names a queue, this browser's pool serves it, pieces
-//      of the search are run by the pool's workers, and what they find is in the result
+//      of the search are run by the pool's workers, and what they find is in the result,
+//      credited to this computer (it is this browser's own pool that did them, not others)
 //   4  the sheet is edited mid-search: the old search's pieces are stopped, and the new
 //      sheet's search is shared in turn
 //   5  the sheet is closed: nothing is left listed on the queue
 //   6  another sheet, with 1.7 million scenarios: they are counted exactly, in blocks that
 //      the pool's workers count (each block one line: a pattern), and the answer is kept
 //      in the document, so that asking again takes no counting
+//   7  what the Tasks package's pages are told: the queue is for the sheet, each piece's
+//      task has a title that says what it does, and says how far along it is as it goes
 //
 // It prints how long the search took alone and shared. One browser stands in for
 // several people here: its pool has as many workers as the machine has cores to spare,
@@ -149,39 +152,60 @@ if (named > 0) {
 
 // ── the checks ──
 
-const b = await browser({ root, port: 47921, cdp: 47922, page: '/probe/index.html', show: process.argv.includes('--show') });
+const b = await browser({ root, port: 47921, cdp: 47922, page: '/probe/index.html', show: process.argv.includes('--show'), timeout: 600_000 });
 const probe = (expr) => b.js(`(async () => window.probe.${expr})()`);
 const shown = () => probe('shown()');
-/** Waits until a search has come to its end; how long that took, and what is shown. */
+/**
+ * Waits until a search has come to its end (or a count, which an example's question can
+ * have instead); how long that took, and what is shown. An answer counts once it has
+ * stood for a second: a search, or a count, begins a moment after the question is asked.
+ */
 async function searched(since, ms = 120_000) {
   let last;
+  let settled = null;
   while (Date.now() - since < ms) {
     last = await shown();
-    if (last.matching?.startsWith('About') && !last.busy) return { ms: Date.now() - since, ...last };
+    const answered = (last.kind === 'estimate' && last.answer?.startsWith('About')) || last.kind === 'exact';
+    if (!answered || last.busy) settled = null;
+    else if ((settled ??= Date.now()) <= Date.now() - 1_000) return { ms: settled - since, ...last };
     await sleep(50);
   }
   return { ms: null, ...last };
 }
 /**
- * Has the sheet's question asked afresh; when that was. The stand-in sheet is sampled
- * again with its filter in force. An example is asked as someone trying it would: the
- * sample is there already, and the filter is put on.
+ * Has the sheet's question asked afresh, as someone would: the filter is taken off, and
+ * once the sample is there, put on again. When it was put on. (A count that the document
+ * keeps from before is forgotten, so that it is counted again.)
  */
 async function ask() {
-  if (named < 0) {
-    await probe(`press('Resample')`);
-    await sleep(300);
-    return Date.now() - 300;
-  }
   await probe('setFilters({})');
+  await probe('forget()');
   for (const until = Date.now() + 120_000; Date.now() < until; await sleep(100)) {
     const now = await shown();
-    if (now.summary && !now.busy && !now.matching) break;
+    if (now.summary && !now.busy && !now.answer) break;
   }
   const t = Date.now();
   await probe(`setFilters(${J(FILTERS)})`);
   return t;
 }
+/** Shares the open sheet's work, as someone would: the switch, and yes to its question. Whether it is shared. */
+async function share() {
+  await b.waitFor(`document.querySelector('#sheet .sharing')?.textContent === 'Share the work'`, 20_000);
+  await probe(`press('Share the work')`);
+  await b.waitFor(`[...document.querySelectorAll('#sheet button')].some((b) => b.textContent.startsWith('Share while'))`, 5_000);
+  await probe(`press('Share while')`);
+  const on = await b.waitFor(`/^Sharing/.test(document.querySelector('#sheet .sharing')?.textContent ?? '')`, 30_000);
+  // (and once this browser's pool serves the sheet's queue, there is someone to do pieces)
+  return on && b.waitFor(`window.probe.serving().then((n) => n > 0)`, 30_000);
+}
+/** The answer an exact count came to, once it has. */
+const exactly = `document.querySelector('#sheet .answer[data-kind="exact"] .answer-text')?.textContent.startsWith('Exactly')`;
+/** What was done of the tasks watched (see page.js's watchTasks), in a line. */
+const told = (seen) =>
+  `${seen?.tasks.length} tasks, e.g. ${J(seen?.tasks[0]?.title)} saying ${seen?.tasks.find((t) => t.progress.length > 1)?.progress.slice(0, 3).join(' then ') ?? seen?.tasks[0]?.progress[0] ?? 'nothing'}`;
+/** Whether every task watched has a title, and was done by this browser's own pool. */
+const titledAndMine = (seen) =>
+  !!seen && seen.tasks.length > 0 && seen.tasks.every((t) => t.title?.trim() && t.doneBy.every((pool) => pool === seen.here));
 const results = [];
 const check = (n, what, ok, detail) => {
   results.push(ok);
@@ -199,12 +223,12 @@ async function timeCounts() {
   if (at('--cores') > 0) await probe(`cores(${Number(process.argv[at('--cores') + 1])})`);
   await probe(`open(${J(await probe(`makeSheet(${J(dice)}, null)`))})`);
   const counted = async (how) => {
-    await b.waitFor(`!!document.querySelector('#sheet footer.status .summary') && !document.querySelector('#sheet footer.status .progress')`, 60_000);
+    await b.waitFor(`!!document.querySelector('#sheet footer.status .summary') && !document.querySelector('#sheet footer.status .story .progress')`, 60_000);
     const t = Date.now();
     await probe(`setFilters(${J({ C1: { kind: 'values', keys: ['true'] } })})`);
-    const done = await b.waitFor(`document.querySelector('#sheet .exactly')?.textContent.startsWith('Exactly')`, 300_000);
+    const done = await b.waitFor(exactly, 300_000);
     const now = await shown();
-    console.log(`${how}: ${done ? Date.now() - t + ' ms' : 'NOT COUNTED'}; ${J(now.exactly)}; ${(now.exactlyHelp ?? '').match(/\(.*\)/)?.[0] ?? 'no help'}`);
+    console.log(`${how}: ${done ? Date.now() - t + ' ms' : 'NOT COUNTED'}; ${J(now.answer)}; ${now.byCores ?? ''}${now.byOthers ? ' ' + now.byOthers : ''}${now.byCores || now.byOthers ? '' : 'no help'}`);
   };
   await counted(`${n} dice${d5 ? ' and a d5' : ''}, ${at('--cores') > 0 ? process.argv[at('--cores') + 1] + ' cores' : 'the page’s pool'}`);
   if (at('--cores') > 0) return;
@@ -212,11 +236,11 @@ async function timeCounts() {
   await sleep(1_000);
   await probe('forget()');
   await probe('installTasks()');
-  await b.waitFor(`document.querySelector('#sheet .sharing')?.textContent === 'Share the work'`, 20_000);
-  await probe(`press('Share the work')`);
-  await b.waitFor(`/Sharing the work · \\d+ machine/.test(document.querySelector('#sheet .sharing')?.textContent ?? '')`, 30_000);
+  await share();
   await sleep(1_000);
+  await probe('watchTasks()');
   await counted(`${n} dice${d5 ? ' and a d5' : ''}, through Tasks (${(await shown()).sharing})`);
+  console.log(`  ${told(await probe('seenTasks()'))}`);
 }
 
 try {
@@ -229,11 +253,10 @@ try {
   const url = await probe(`makeSheet(${J(cells)}, ${J(named < 0 ? FILTERS : null)})`);
 
   // 1: no Tasks package
-  let t = Date.now();
   await probe(`open(${J(url)})`);
-  if (named > 0) t = await ask();
+  let t = await ask();
   const alone = await searched(t);
-  check(1, 'with no Tasks package the sheet is searched as it always was, and nothing offers to share', alone.ms !== null && alone.sharing === null && alone.queue === null && !/others/.test(alone.matching), `${alone.ms} ms; ${J(alone.matching)}; sharing ${J(alone.sharing)}`);
+  check(1, 'with no Tasks package the sheet is searched as it always was, and nothing offers to share', alone.ms !== null && alone.sharing === null && alone.queue === null && alone.byOthers === null, `${alone.ms} ms; ${J(alone.answer)}; sharing ${J(alone.sharing)}`);
 
   // 2: the package arrives
   const installed = await probe('installTasks()');
@@ -242,12 +265,17 @@ try {
   check(2, 'once the Tasks package is installed the tool offers to share, and shares nothing until asked', installed && offered.sharing === 'Share the work' && offered.queue === null, `sharing ${J(offered.sharing)}; queue ${J(offered.queue)}`);
 
   // 3: shared
-  await probe(`press('Share the work')`);
-  const serving = await b.waitFor(`/Sharing the work · \\d+ machine/.test(document.querySelector('#sheet .sharing')?.textContent ?? '')`, 30_000);
+  const serving = await share();
   const on = await shown();
+  await probe('watchTasks()');
   t = await ask();
   const shared = await searched(t);
-  check(3, "shared: the sheet names a queue, this browser's pool serves it, and the search's result has scenarios its workers found", !!serving && /^automerge:/.test(on.queue ?? '') && shared.ms !== null && /found by others/.test(shared.matching ?? ''), `${J(on.sharing)}; ${shared.ms} ms (alone: ${alone.ms} ms); ${J(shared.matching)}`);
+  const pieces = await probe('seenTasks()');
+  // (one browser stands in for several people here: every piece is done by its own pool, which is this computer)
+  check(3, "shared: the sheet names a queue, this browser's pool serves it, and the search's result has scenarios its workers found, credited to this computer", !!serving && /^automerge:/.test(on.queue ?? '') && shared.ms !== null && /(found|checked) by this computer/.test(shared.byCores ?? '') && shared.byOthers === null && pieces?.tasks.length > 0, `${J(on.sharing)}; ${shared.ms} ms (alone: ${alone.ms} ms); ${J(shared.answer)}; ${J(shared.byCores)}; by others ${J(shared.byOthers)}`);
+
+  // 7 (of the search): what the Tasks package's pages are told
+  check(7, "the queue is for the sheet, and each of the search's pieces is a task with a title, done by this browser's pool, that said how far along it was", pieces?.for === url && titledAndMine(pieces) && pieces.tasks.some((task) => task.progress.length > 0), `for ${pieces?.for === url ? 'the sheet' : J(pieces?.for)}; ${told(pieces)}`);
 
   // 4: an edit mid-search
   await ask();
@@ -258,7 +286,7 @@ try {
   await sleep(300);
   const edited = await searched(t);
   const after = await probe('listed()');
-  check(4, "an edit mid-search: the old sheet's pieces were listed, and the new sheet's search is shared in turn, with none of the old left", during.length > 0 && edited.ms !== null && /found by others/.test(edited.matching ?? '') && !after.some((key) => during.includes(key)), `${during.length} listed before the edit; ${edited.ms} ms; ${J(edited.matching)}; ${after.length} listed after`);
+  check(4, "an edit mid-search: the old sheet's pieces were listed, and the new sheet's search is shared in turn, with none of the old left", during.length > 0 && edited.ms !== null && /(found|checked) by this computer/.test(edited.byCores ?? '') && !after.some((key) => during.includes(key)), `${during.length} listed before the edit; ${edited.ms} ms; ${J(edited.answer)}; ${J(edited.byCores)}; ${after.length} listed after`);
 
   // 5: closed
   await ask();
@@ -276,22 +304,26 @@ try {
   const dice = { B1: 'total = SUM(A3:A10)', C1: '=total >= 44' };
   for (let r = 3; r <= 10; r++) dice[`A${r}`] = '{1 to 6}';
   const rare = { C1: { kind: 'values', keys: ['true'] } };
-  await probe(`open(${J(await probe(`makeSheet(${J(dice)}, null)`))})`);
-  await b.waitFor(`document.querySelector('#sheet .sharing')?.textContent === 'Share the work'`, 20_000);
-  await probe(`press('Share the work')`);
-  await b.waitFor(`/Sharing the work · \\d+ machine/.test(document.querySelector('#sheet .sharing')?.textContent ?? '')`, 30_000);
+  const diceUrl = await probe(`makeSheet(${J(dice)}, null)`);
+  await probe(`open(${J(diceUrl)})`);
+  await share();
+  await probe('watchTasks()');
   /** Puts the filter on, and waits for the exact count; how long that took, and what is shown. */
   const counted = async () => {
     const t = Date.now();
     await probe(`setFilters(${J(rare)})`);
-    await b.waitFor(`document.querySelector('#sheet .exactly')?.textContent.startsWith('Exactly')`, 180_000);
+    await b.waitFor(exactly, 180_000);
     return { ms: Date.now() - t, ...(await shown()) };
   };
   const first = await counted();
+  const blocks = await probe('seenTasks()');
   await probe('setFilters({})');
   await sleep(1_000);
   const again = await counted();
-  check(6, 'a sheet\'s scenarios are counted exactly, some of them by the pool in blocks, and the answer is kept in the document for next time', /495 of 1,679,616/.test(first.exactly ?? '') && /checked by others/.test(first.exactlyHelp ?? '') && Object.keys(first.answers?.exact ?? {}).length === 1 && /495 of 1,679,616/.test(again.exactly ?? '') && again.ms < 2_000, `${first.ms} ms; ${J(first.exactly)}; ${(first.exactlyHelp ?? '').match(/\(.*\)/)?.[0]}; kept ${J(first.answers?.exact)}; asked again: ${again.ms} ms`);
+  check(6, "a sheet's scenarios are counted exactly, some of them by the pool in blocks, and the answer is kept in the document for next time", /^Exactly 495 of 1\.7M/.test(first.answer ?? '') && /checked by this computer/.test(first.byCores ?? '') && first.byOthers === null && Object.keys(first.answers?.exact ?? {}).length === 1 && /^Exactly 495 of 1\.7M/.test(again.answer ?? '') && again.ms < 2_000, `${first.ms} ms; ${J(first.answer)}; ${J(first.byCores)}; kept ${J(first.answers?.exact)}; asked again: ${again.ms} ms`);
+
+  // 7 (of the count)
+  check(7, "the count's queue is for its sheet, and its blocks are tasks titled with which scenarios they count, done by this browser's pool", blocks?.for === diceUrl && titledAndMine(blocks) && blocks.tasks.some((task) => /^Count scenarios [\d,]+–[\d,]+ where C1 is true$/.test(task.title)), `for ${blocks?.for === diceUrl ? 'the sheet' : J(blocks?.for)}; ${told({ ...blocks, tasks: blocks?.tasks.filter((task) => task.title?.startsWith('Count')) ?? [] })}; besides: ${J([...new Set(blocks?.tasks.map((task) => task.title.replace(/[\d,]+/g, 'N')))])}`);
   await probe('close()');
 } catch (error) {
   console.log('FAIL', error?.stack ?? error);

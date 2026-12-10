@@ -11,6 +11,8 @@ import { PieceWork, pack, type Piece } from './pieces';
 interface Context {
   signal: AbortSignal;
   progress(value: unknown): void;
+  /** Set where Tasks shows `{ fraction, says }` as its parts; an older Tasks would show it as text. */
+  progressReports?: boolean;
   repo: { create(doc: { found: Uint8Array }): { url: string } };
 }
 
@@ -22,11 +24,14 @@ export type PieceTaskResult = { n: number; found: string } | { n: number; matchi
 
 const SLICE_MS = 50;
 
-export default async function pieceTask(piece: Piece, { signal, progress, repo }: Context): Promise<PieceTaskResult> {
+export default async function pieceTask(piece: Piece, { signal, progress, repo, progressReports }: Context): Promise<PieceTaskResult> {
   const work = new PieceWork(piece);
   while (!work.done) {
     work.advance(SLICE_MS);
-    progress(work.progress);
+    // (how far along it is, as a fraction where that can be told, and in words: see piece-words.ts;
+    // to an older Tasks, which would show both as text, the fraction alone, else the words)
+    const now = work.progress;
+    progress(progressReports ? now : (now.fraction ?? now.says));
     // a breath between slices, so that being told to stop can be heard
     await new Promise((resolve) => setTimeout(resolve, 0));
     signal.throwIfAborted();

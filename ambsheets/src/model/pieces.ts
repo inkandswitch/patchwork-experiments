@@ -36,6 +36,7 @@ import { compileSheet } from './compile';
 import { ExactEvaluation } from './exact';
 import { FocusEvaluation } from './focus';
 import type { Pattern } from './patterns';
+import { drawnOrChecked, searched, type PieceProgress } from './piece-words';
 import { sendAnalysis, slice, type Found } from './remote';
 import { Evaluation } from './run';
 import { decodeFilters, encodeFilters, type SavedFilters } from './savedFilters';
@@ -168,10 +169,15 @@ export class PieceWork {
     return this.state.done;
   }
 
-  /** How far along it is, from 0 to 1. */
-  get progress(): number {
-    const { n, target } = this.state;
-    return target > 0 ? Math.min(1, n / target) : 1;
+  /**
+   * How far along it is, for whoever is watching its task: the fraction done (where that
+   * can be told), and in words (see piece-words.ts).
+   */
+  get progress(): PieceProgress {
+    const { work, piece } = this;
+    if (work instanceof FocusEvaluation) return searched(work.focus);
+    const { n, target, done } = this.state;
+    return drawnOrChecked(piece.kind === 'sample' ? 'sample' : 'count', n, target, done);
   }
 
   found(): Found {

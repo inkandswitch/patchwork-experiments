@@ -65,7 +65,7 @@ export function StatusBar() {
       title:
         `Of the scenarios ${verb} for this, ${printNumber(helped)} were ${verb} elsewhere: ` +
         [
-          cores > 0 ? `${printNumber(cores)} by this computer's other cores (that needs no sharing: nothing leaves this computer)` : null,
+          cores > 0 ? `${printNumber(cores)} by this computer's other cores` : null,
           others > 0 ? `${printNumber(others)} by the people this sheet's work is shared with` : null,
         ]
           .filter(Boolean)

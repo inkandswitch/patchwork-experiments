@@ -196,10 +196,11 @@ describe('counting in blocks', () => {
     const [a, b] = halves(compileSheet(data)).map((block) => countPiece(cellsOf(data), filters, block));
     expect(pieceName(a, 'code')).toBe(pieceName(structuredClone(a), 'code'));
     expect(pieceName(a, 'code')).not.toBe(pieceName(b, 'code'));
-    const progress: number[] = [];
+    const progress: { fraction?: number; says?: string }[] = [];
     const result = await pieceTask(a, {
       signal: new AbortController().signal,
-      progress: (value) => progress.push(value as number),
+      progressReports: true,
+      progress: (value) => progress.push(value as { fraction?: number; says?: string }),
       repo: {
         create() {
           throw new Error('a count has no scenarios to carry');
@@ -207,7 +208,8 @@ describe('counting in blocks', () => {
       },
     });
     expect(result).toEqual({ n: workOut(a).n, matching: workOut(a).matching });
-    expect(progress.at(-1)).toBe(1);
+    expect(progress.at(-1)?.fraction).toBe(1);
+    expect(progress.at(-1)?.says).toMatch(/^Checked [\d,]+ of [\d,]+ scenarios$/);
   });
 
   test('in a worker: blocks that arrive are added, and a count that they finish says that it is done', async () => {

@@ -12,6 +12,7 @@
 
 import type { Piece } from './pieces';
 import { pieceName, unpack } from './pieces';
+import { pieceTitle } from './piece-words';
 import type { PieceTaskResult } from './piece-task';
 import type { Found } from './remote';
 
@@ -28,7 +29,8 @@ export interface Asked {
 }
 
 export interface ShareEnv {
-  ask(piece: Piece): Asked;
+  /** Asks for a piece: the `k`-th of its work (the first is 0), which is said to whoever does it. */
+  ask(piece: Piece, k?: number): Asked;
   /** How many pieces can be worked on at once by whoever is there to do them (0: nobody is). */
   slots(): number;
   now?(): number;
@@ -155,7 +157,7 @@ export class SharedWork {
 
   private ask(piece: Piece, k: number): void {
     const work = this.work;
-    const asked = this.env.ask(piece);
+    const asked = this.env.ask(piece, k);
     this.out.add(asked);
     asked.found.then(
       (found) => {
@@ -177,16 +179,24 @@ export class SharedWork {
 
 // --- asking the Tasks package ---
 
+/** How a task stands, as the Tasks package tells it: as much of it as is read here. */
+interface TaskView {
+  state: string;
+  /** Its runs: which pool took each, and how each went. (Not told by every Tasks package.) */
+  runs?: { pool?: string; status?: string }[];
+}
+
 /** As much of the Tasks package's client as is used to ask for a piece. */
 export interface PieceTasks {
   doWork(
     repo: unknown,
-    request: { importUrl: string; input: unknown; key: string },
+    /** (A Tasks package from before titles leaves `title` out of the task.) */
+    request: { importUrl: string; input: unknown; key: string; title?: string },
     options: {
       queue: string;
       signal: AbortSignal;
       until: AbortSignal;
-      onProgress(view: { state: string }): void;
+      onProgress(view: TaskView): void;
     },
   ): Promise<unknown>;
   findWhenThere(repo: unknown, url: string): Promise<{ doc(): { found?: Uint8Array } | undefined }>;
@@ -194,9 +204,23 @@ export interface PieceTasks {
   NOT_WAITED_FOR: string;
 }
 
+/** The pool whose run of a task did it, by the last that was heard of the task (null: not known). */
+function doneBy(view: TaskView | null): string | null {
+  const runs = Array.isArray(view?.runs) ? view.runs : [];
+  const run = runs.findLast((run) => run?.status === 'succeeded');
+  return typeof run?.pool === 'string' ? run.pool : null;
+}
+
 /**
  * An `ask` that has a piece done as a task on `queue`, by the code at `code` (which is
- * piece-task.ts, built).
+ * piece-task.ts, built). The task is titled with what the piece does (piece-words.ts),
+ * for the people who look at the queue.
+ *
+ * What a piece found is marked `by: 'others'` when another machine did it. This browser
+ * does pieces for the queue too, and usually its own, since it is the pool they are asked
+ * nearest to: what it did is this machine's work, like what its other cores do, and is not
+ * marked. `here` says which pool is this browser's (null where that can't be told: then
+ * whatever comes back is taken to be the others').
  *
  * Everyone who has the sheet open asks for the same pieces under the same names, and a
  * piece that several ask for at once is worked out once, for all of them. That is also
@@ -206,25 +230,33 @@ export interface PieceTasks {
  * and one that is being worked on is left to finish, since someone else may be waiting
  * for it: this page just stops waiting.
  */
-export function asker(tasks: PieceTasks, repo: unknown, queue: string, code: string): ShareEnv['ask'] {
-  return (piece) => {
+export function asker(
+  tasks: PieceTasks,
+  repo: unknown,
+  queue: string,
+  code: string,
+  here: () => string | null = () => null,
+): ShareEnv['ask'] {
+  return (piece, k) => {
     const [stop, leave] = [new AbortController(), new AbortController()];
-    let state = 'waiting';
+    let last: TaskView | null = null;
     const found = tasks
       .doWork(
         repo,
-        { importUrl: code, input: piece, key: pieceName(piece, code) },
-        { queue, signal: stop.signal, until: leave.signal, onProgress: (view) => (state = view.state) },
+        { importUrl: code, input: piece, key: pieceName(piece, code), title: pieceTitle(piece, k) },
+        { queue, signal: stop.signal, until: leave.signal, onProgress: (view) => (last = view) },
       )
       .then(
-        async (result) => {
+        async (result): Promise<Found> => {
           const given = (result ?? {}) as Partial<{ n: number; found: string; matching: number }> satisfies Partial<PieceTaskResult>;
-          if (typeof given.matching === 'number') return { n: Number(given.n), rows: {}, matching: given.matching };
+          const mine = doneBy(last) !== null && doneBy(last) === here();
+          const by = mine ? {} : { by: 'others' as const };
+          if (typeof given.matching === 'number') return { n: Number(given.n), rows: {}, matching: given.matching, ...by };
           const where = given.found;
           if (typeof where !== 'string') throw new Error('The piece came back without its scenarios.');
           const bytes = (await tasks.findWhenThere(repo, where)).doc()?.found;
           if (!(bytes instanceof Uint8Array)) throw new Error('The document of scenarios has none in it.');
-          return unpack(bytes);
+          return { ...(await unpack(bytes)), ...by };
         },
         (error: unknown) => {
           const message = error instanceof Error ? error.message : String(error);
@@ -232,6 +264,7 @@ export function asker(tasks: PieceTasks, repo: unknown, queue: string, code: str
           throw error;
         },
       );
-    return { found, drop: (stale) => (stale || state === 'waiting' ? stop : leave).abort() };
+    const waiting = () => (last?.state ?? 'waiting') === 'waiting';
+    return { found, drop: (stale) => (stale || waiting() ? stop : leave).abort() };
   };
 }

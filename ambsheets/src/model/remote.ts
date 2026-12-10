@@ -57,7 +57,10 @@ export interface Found {
   analysis?: WireAnalysis;
   status?: ConditionedStatus;
   matching?: number;
-  /** Set on what other people did (through the Tasks package), as opposed to this machine's other cores. */
+  /**
+   * Set on what other people's machines did (through the Tasks package), as opposed to this
+   * machine's other cores (which include this browser's own pool, where it did a piece).
+   */
   by?: 'others';
 }
 

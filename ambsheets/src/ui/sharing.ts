@@ -33,12 +33,19 @@ interface Serving {
 
 /** As much of the Tasks package's client as is used here. */
 interface Tasks extends PieceTasks {
-  makeQueue(repo: unknown, title: string): Promise<string>;
+  /** (`for`, the document the queue's work is for, is left out by a Tasks package from before it.) */
+  makeQueue(repo: unknown, title: string, options?: { for?: string }): Promise<string>;
   lend(queueUrl: string): () => void;
   served(repo: unknown, queueUrl: string, onChange: (pools: Serving[]) => void): () => void;
   inSamePackage(fromUrl: string, path: string): string | null;
+  // What a newer Tasks package has besides, and is used where it is there:
+  /** Says, on a queue made before queues could say it, which document its work is for. */
+  markQueueFor?(repo: unknown, queueUrl: string, docUrl: string): Promise<void>;
+  /** This browser's pool, by its id (null: it has none yet). */
+  poolIdHere?(): string | null;
 }
 
+/** What the Tasks package must have for the work to be shared: an older one, without the rest, will do. */
 const USED = ['doWork', 'findWhenThere', 'makeQueue', 'lend', 'served', 'inSamePackage'] as const;
 
 /** The Tasks package's client, once it is installed here. Never, where there is no registry, or it is too old. */
@@ -132,6 +139,19 @@ export function createSharing(handle: AmbsheetHandle, repo: unknown, doc: Access
       setWanted(false);
     }
   });
+  // The queue says which document its work is for, so that the Tasks package can name it
+  // by the sheet (by its title as it is now, not as it was when the queue was made). A
+  // queue made before queues could say so is told, once, by whoever shares it next.
+  const marked = new Set<string>();
+  createEffect(() => {
+    const [client, url, sheet] = [tasks(), queue(), handle.url];
+    if (!client || !url || !sheet || !on() || typeof client.markQueueFor !== 'function' || marked.has(url)) return;
+    marked.add(url);
+    // (it is only a name: if it can't be said now, it is said next time)
+    Promise.resolve()
+      .then(() => client.markQueueFor!(repo, url, sheet))
+      .catch(() => {});
+  });
 
   async function turnOn() {
     const client = tasks();
@@ -139,7 +159,8 @@ export function createSharing(handle: AmbsheetHandle, repo: unknown, doc: Access
     setProblem(null);
     try {
       if (queue() === null) {
-        const made = await client.makeQueue(repo, `Work on “${untrack(doc)?.title || 'an ambsheet'}”`);
+        // (the title is what the queue is called where the sheet can't be read)
+        const made = await client.makeQueue(repo, `Work on “${untrack(doc)?.title || 'an ambsheet'}”`, { for: handle.url });
         // (if someone else turned sharing on in the meantime, theirs is the sheet's queue)
         handle.change((d) => {
           if (typeof d.taskQueue !== 'string') d.taskQueue = made;
@@ -161,18 +182,22 @@ export function createSharing(handle: AmbsheetHandle, repo: unknown, doc: Access
   // browser is then one of the machines that do pieces, so its cores are not left out),
   // and until then the other cores of this machine. (Read outside of any tracking: it is
   // called from callbacks, whenever the evaluation has something new to say.)
+  //
+  // What comes back is credited to the others only when another machine did it: a piece
+  // this browser's own pool did is this machine's work (see asker). Where the Tasks
+  // package can't say which pool is this browser's, all of it is the others'.
   const others: ShareEnv = {
     slots: () => untrack(pools).reduce((sum, pool) => sum + pool.slots, 0),
-    ask: (piece) => {
+    ask: (piece, k) => {
       const client = untrack(tasks)!;
-      const asked = asker(client, repo, untrack(queue)!, pieceCode(client))(piece);
-      return { ...asked, found: asked.found.then((found) => found && { ...found, by: 'others' as const }) };
+      const here = () => (typeof client.poolIdHere === 'function' ? client.poolIdHere() : null);
+      return asker(client, repo, untrack(queue)!, pieceCode(client), here)(piece, k);
     },
   };
   const cores = pagePool();
   const env: ShareEnv = {
     slots: () => (untrack(on) ? others : cores).slots(),
-    ask: (piece) => (untrack(on) ? others : cores).ask(piece),
+    ask: (piece, k) => (untrack(on) ? others : cores).ask(piece, k),
   };
 
   return {
