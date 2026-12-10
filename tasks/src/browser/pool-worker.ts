@@ -34,7 +34,7 @@
 // other's live runs as its own lost ones.
 
 import type { AutomergeUrl } from '@automerge/automerge-repo/slim';
-import { Pool, type Docs } from '../pool';
+import { Pool, type Docs, type RunHere } from '../pool';
 import type { Snapshot } from '../registry-snapshot';
 import { getRepo, setUpImportMap } from '../webworker-lib';
 import { WORKER_PEER } from '../ids';
@@ -87,8 +87,8 @@ export type ToPoolWorker =
 export type FromPoolWorker =
   | { type: 'ready' }
   | { type: 'failed'; message: string }
-  /** How many of its slots are busy, and how many of its queues it takes nothing from because a pool on newer rules serves them. */
-  | { type: 'status'; busy: number; outdated: number }
+  /** How many of its slots are busy, and with what; and how many of its queues it takes nothing from because a pool on newer rules serves them. */
+  | { type: 'status'; busy: number; outdated: number; runs: RunHere[] }
   | { type: 'stopped' }
   /** The page's end of a new run worker's pipe to the site's Repo, `id` naming it among this pool's pipes. */
   | { type: 'link'; id: number; port: MessagePort }
@@ -153,7 +153,7 @@ scope.onmessage = ({ data }) => {
       executor?.plugins.set({ snapshot: plugins });
       break;
     case 'status':
-      void (pool ?? Promise.resolve(null)).then((it) => say({ type: 'status', busy: it?.busy ?? 0, outdated: it?.outdated.length ?? 0 }));
+      void (pool ?? Promise.resolve(null)).then((it) => say({ type: 'status', busy: it?.busy ?? 0, outdated: it?.outdated.length ?? 0, runs: it?.running ?? [] }));
       break;
     case 'stop':
       stopping = true;

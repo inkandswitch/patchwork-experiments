@@ -308,6 +308,13 @@ interface Slot {
   gone: boolean;
 }
 
+/** A run in one of a pool's slots, as people are shown it. */
+export interface RunHere {
+  queue: AutomergeUrl;
+  task: AutomergeUrl;
+  since?: number;
+}
+
 interface Running {
   id: string;
   key: string;
@@ -371,6 +378,15 @@ export class Pool {
   /** How many slots have a run in them, from the moment it is taken until its end is saved. */
   get busy() {
     return this.runs.size;
+  }
+
+  /** The runs in its slots, for people: what is being run here, for which queue, and since when (on this pool's clock, once its start is saved). */
+  get running(): RunHere[] {
+    return [...this.runs.values()].map((run) => ({
+      queue: run.queue.url,
+      task: run.task.url,
+      ...(run.heldSince === undefined ? {} : { since: run.heldSince }),
+    }));
   }
 
   /**

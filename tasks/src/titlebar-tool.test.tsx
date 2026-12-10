@@ -1,10 +1,12 @@
-// The badge is a view of the pool: mounting it starts no pool, and for each
-// served queue it says how many tasks are listed and what this browser's pool
-// is doing, with the reason, for every state of the page's pool host. Mounted,
-// it asks for the person's own queue, which makes it if there is none; until
-// then it says truly whether it is finding the queues or making one.
+// The badge is a view of the pool: mounting it starts no pool. Its square
+// says what this browser runs, what is to do in the served queues, and what the
+// pool is doing, with the reason, for every state of the page's pool host;
+// pressed, it opens a popover whose lines open the queues. Mounted, it asks
+// for the person's own queue, which makes it if there is none; until then it
+// says truly whether it is finding the queues or making one.
 
 import { describe, expect, it, vi } from 'vitest';
+import type { AutomergeUrl } from '@automerge/automerge-repo/slim';
 import type { PoolHostState, PoolHostStatus } from './browser/pool-host';
 import { poolWords } from './pool-words';
 
@@ -42,6 +44,8 @@ let making: { resolve: (url: string) => void; reject: (error: Error) => void } |
 const asked: unknown[][] = [];
 vi.mock('./task-client.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
+  // nobody is heard serving anything here
+  served: () => () => {},
   ownQueue: (...args: unknown[]) => {
     asked.push(args);
     return new Promise<string>((resolve, reject) => (making = { resolve, reject }));
@@ -70,98 +74,104 @@ vi.mock('./browser/pool-host', () => ({
 
 const { TaskTray } = await import('./titlebar-tool');
 
+const TASK = 'automerge:4Kk3cQh2r8x5ZpYp7wQe6tFvUJmB';
+docs[TASK] = { title: 'Render frame 12', importUrl: 'https://example.com/render.js' };
+const RUN = {
+  queue: QUEUE as AutomergeUrl,
+  task: TASK as AutomergeUrl,
+  since: Date.now() - 12_000,
+};
+const work = (runs = [RUN]) => ({ name: 'Chrome on this Mac', slots: 2, runs, serving: [QUEUE] });
+
 describe('the badge', () => {
+  const square = (element: HTMLElement) =>
+    element.querySelector<HTMLButtonElement>('.task-titlebar--tasks');
+
   it('asks again every 2 s for a queue whose document cannot be found yet', () => {
     vi.useFakeTimers();
     notFound = true;
     const element = document.createElement('div');
     const dispose = TaskTray(element, {} as any);
-    expect(element.querySelector('.task-titlebar--queue')).toBeNull();
+    expect(square(element)).toBeNull();
     notFound = false;
     vi.advanceTimersByTime(2000);
-    expect(element.querySelector('.task-titlebar--queue .task-titlebar-count')!.textContent).toBe(
-      '2',
+    expect(square(element)!.querySelector('.task-titlebar-words')!.textContent).toBe(
+      'Tasks: nothing running here · 2 to do',
     );
     dispose();
     vi.useRealTimers();
   });
 
-  it('starts nothing, and says for each pool state what this browser does for the queue and why', () => {
+  it('starts nothing, and says for each pool state what this browser does and why', () => {
     const element = document.createElement('div');
     const dispose = TaskTray(element, {} as any);
-    const badge = () => element.querySelector<HTMLButtonElement>('.task-titlebar--queue')!;
+    const badge = () => square(element)!;
     const line = () => badge().querySelector('.task-titlebar-words')!.textContent;
+    const count = () => badge().querySelector('.task-titlebar-count')?.textContent ?? null;
     const mark = () =>
       badge().querySelector<HTMLElement>('.task-titlebar-mark')?.dataset.mark ?? null;
 
     expect(started).toBe(0);
-    expect(badge().dataset.poolState).toBe('not started');
     expect(badge().tagName).toBe('BUTTON');
-    expect(badge().querySelector('.task-titlebar-count')!.textContent).toBe('2');
-    expect(line()).toBe('My tasks: 2 listed · not running here');
+    expect(badge().dataset.poolState).toBe('not started');
+    expect(line()).toBe('Tasks: nothing running here · 2 to do');
+    expect(count()).toBeNull();
     expect(mark()).toBeNull();
     expect(badge().title).toBe(
-      "My tasks: 2 listed. This page has no part in this browser's pool: nothing on it has started it (a frame's background components do, and so does asking for work).",
+      "Tasks: nothing running here · 2 to do. This page has no part in this browser's pool: nothing on it has started it (a frame's background components do, and so does asking for work).",
     );
 
-    setStatus({ state: 'waiting' });
-    expect(line()).toBe('My tasks: 2 listed · served by another tab');
+    // another tab runs the pool, and says what it runs: the square shows it all the same
+    setStatus({ state: 'waiting', work: work() });
+    expect(line()).toBe('Tasks: 1 running here · 2 to do');
+    expect(count()).toBe('1');
+    expect(mark()).toBe('running');
     expect(badge().title).toMatch(/Another tab of this browser runs its pool/);
 
     setStatus({ state: 'running', id: 'pool-1', name: 'Chrome on this Mac', busy: 1 });
-    expect(line()).toBe('My tasks: 2 listed · 1 running here');
-    expect(mark()).toBe('running');
     expect(badge().title).toMatch(
       /This tab runs this browser's pool \(Chrome on this Mac\): 1 of 2 slots busy/,
     );
 
-    setStatus({ busy: 0 });
-    expect(line()).toBe('My tasks: 2 listed · served here');
+    setStatus({ busy: 0, work: work([]) });
+    expect(line()).toBe('Tasks: nothing running here · 2 to do');
     expect(mark()).toBeNull();
 
     setStatus({ state: 'handing over' });
-    expect(line()).toBe('My tasks: 2 listed · finishing up');
     expect(badge().title).toMatch(
       /A newer version of tasks in another tab wants this browser's pool/,
     );
 
-    setStatus({ state: 'stood down' });
-    expect(line()).toBe('My tasks: 2 listed · not running here');
+    setStatus({ state: 'stood down', work: undefined });
     expect(badge().title).toBe(
-      "My tasks: 2 listed. A newer version of tasks in another tab wants this browser's pool, so this tab stands aside. If that tab goes, this one takes the pool again; reloaded, it has the newer version too.",
+      "Tasks: nothing running here · 2 to do. A newer version of tasks in another tab wants this browser's pool, so this tab stands aside. If that tab goes, this one takes the pool again; reloaded, it has the newer version too.",
     );
 
     setStatus({ state: 'reading' });
-    expect(line()).toBe('My tasks: 2 listed · not running here');
     expect(badge().title).toMatch(/has not yet read which task queues this browser serves/);
 
     setStatus({ state: 'serves nothing' });
-    expect(line()).toBe('My tasks: 2 listed · not running here');
     expect(badge().title).toMatch(
       /This browser serves none of your task queues, so this page runs no pool: your own queue is made when a page first needs it, and served unless you leave it\./,
     );
 
     setStatus({ state: 'winding down' });
-    expect(line()).toBe('My tasks: 2 listed · finishing up');
     expect(badge().title).toMatch(
       /stopped serving its last task queue: this tab's pool finishes what it is running/,
     );
 
     setStatus({ state: 'out of sight' });
-    expect(line()).toBe("My tasks: 2 listed · can't see the pool from here");
     expect(badge().title).toBe(
-      "My tasks: 2 listed. This view is in a frame walled off from the page around it, so it cannot see this browser's pool from here.",
+      "Tasks: nothing running here · 2 to do. This view is in a frame walled off from the page around it, so it cannot see this browser's pool from here.",
     );
 
     setStatus({ state: 'letting go' });
-    expect(line()).toBe('My tasks: 2 listed · finishing up');
     expect(badge().title).toMatch(/This page let go of this browser's pool/);
 
     setStatus({
       state: 'unavailable',
       problem: 'this browser cannot keep its tabs to one pool (it has no Web Locks)',
     });
-    expect(line()).toBe('My tasks: 2 listed · not running here');
     expect(badge().title).toMatch(
       /not running: this browser cannot keep its tabs to one pool \(it has no Web Locks\)\.$/,
     );
@@ -179,10 +189,10 @@ describe('the badge', () => {
       outdated: true,
       retryAt: undefined,
       problem: undefined,
+      work: work([]),
     });
-    expect(line()).toBe('My tasks: 2 listed · needs a newer version');
     expect(mark()).toBe('attention');
-    setStatus({ outdated: false });
+    setStatus({ outdated: false, state: 'not started', work: undefined });
 
     expect(started).toBe(0);
     dispose();
@@ -190,12 +200,82 @@ describe('the badge', () => {
   });
 });
 
-describe('own, from the badge', () => {
-  const element = () => {
-    const it = document.createElement('div');
-    return it;
+describe('the popover', () => {
+  const open = (element: HTMLElement) => {
+    element.querySelector<HTMLButtonElement>('.task-titlebar--tasks')!.click();
+    return document.querySelector<HTMLElement>('.tq-popover');
   };
 
+  it('pressed, the square opens a popover of what this computer runs and every queue it serves, and gives it the focus; pressed again, it closes', async () => {
+    setStatus({ state: 'running', work: work() });
+    const element = document.createElement('div');
+    document.body.append(element);
+    const dispose = TaskTray(element, {} as any);
+    const button = element.querySelector<HTMLButtonElement>('.task-titlebar--tasks')!;
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+
+    const popover = open(element)!;
+    expect(popover.getAttribute('role')).toBe('dialog');
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    await Promise.resolve();
+    expect(document.activeElement).toBe(popover);
+    expect(popover.querySelector('.tq-overview-lede')!.textContent).toBe(
+      'Running 1 task for one queue.',
+    );
+    const rows = [...popover.querySelectorAll('.tq-overview-row')].map((row) => row.textContent);
+    expect(rows[0]).toMatch(/^Render frame 12for My tasks12 s$/);
+    expect(rows[1]).toMatch(
+      /^My tasksyours2 to do, 1 of them running here · served by this browser/,
+    );
+
+    button.click();
+    expect(document.querySelector('.tq-popover')).toBeNull();
+    dispose();
+    element.remove();
+    setStatus({ state: 'not started', work: undefined });
+  });
+
+  it("a queue's line opens that queue's page and closes the popover; so does Escape, and a press elsewhere", () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const opened: unknown[] = [];
+    element.addEventListener('patchwork:open-document', (event) =>
+      opened.push((event as CustomEvent).detail),
+    );
+    const dispose = TaskTray(element, {} as any);
+
+    open(element)!.querySelector<HTMLButtonElement>('.tq-overview-row')!.click();
+    expect(opened).toEqual([{ url: QUEUE, toolId: 'task-queue-next-browser' }]);
+    expect(document.querySelector('.tq-popover')).toBeNull();
+
+    open(element);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(document.querySelector('.tq-popover')).toBeNull();
+    expect(document.activeElement).toBe(element.querySelector('.task-titlebar--tasks'));
+
+    open(element);
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(document.querySelector('.tq-popover')).toBeNull();
+    dispose();
+    element.remove();
+  });
+
+  it('with no pool running in this browser, says so and why', () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const dispose = TaskTray(element, {} as any);
+    const popover = open(element)!;
+    expect(popover.querySelector('.tq-overview-lede')!.textContent).toBe(
+      'This browser isn’t running tasks just now.',
+    );
+    expect(popover.textContent).toMatch(/This page has no part in this browser's pool/);
+    dispose();
+    element.remove();
+  });
+});
+
+describe('own, from the badge', () => {
+  const element = () => document.createElement('div');
   const words = (where: HTMLElement) =>
     where.querySelector('.task-titlebar-words')?.textContent ?? null;
 
@@ -251,21 +331,6 @@ describe('own, from the badge', () => {
     }
   });
 
-  it('while own is being found, shows its queue as opening, never as being made', () => {
-    const where = element();
-    notFound = false;
-    const queue = docs[QUEUE];
-    delete docs[QUEUE];
-    try {
-      const dispose = TaskTray(where, {} as any);
-      expect(words(where)).toBe('Opening a task queue…');
-      expect(where.textContent).not.toMatch(/Making/);
-      dispose();
-    } finally {
-      docs[QUEUE] = queue;
-    }
-  });
-
   it('where the page has nowhere to keep the queues, says so and offers nothing to press', async () => {
     const served = docs[STORAGE];
     docs[STORAGE] = {};
@@ -291,18 +356,19 @@ describe('own, from the badge', () => {
     }
   });
 
-  it('a left own is offered to open, to join again', () => {
+  it('a left own is still the square, and the popover lists it as not served, to open and join again', () => {
     const served = docs[STORAGE];
     docs[STORAGE] = { own: QUEUE };
     try {
       const where = element();
+      document.body.append(where);
       const dispose = TaskTray(where, {} as any);
-      const offer = where.querySelector<HTMLButtonElement>('[data-offer="open"]')!;
-      expect(offer.tagName).toBe('BUTTON');
-      expect(offer.querySelector('.task-titlebar-words')?.textContent).toBe(
-        'My queue: not served here. Open it to join it again.',
+      where.querySelector<HTMLButtonElement>('.task-titlebar--tasks')!.click();
+      expect(document.querySelector('.tq-overview-row')!.textContent).toMatch(
+        /^My tasksyoursnot served/,
       );
       dispose();
+      where.remove();
     } finally {
       docs[STORAGE] = served;
     }

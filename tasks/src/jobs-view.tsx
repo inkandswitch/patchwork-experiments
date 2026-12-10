@@ -447,7 +447,7 @@ function showAll(value: unknown) {
 }
 
 /** A short name for where a task's code is: a file's name, or what kind of URL it is. */
-function codeName(importUrl: string | null) {
+export function codeName(importUrl: string | null) {
   if (!importUrl) {
     return '…';
   }

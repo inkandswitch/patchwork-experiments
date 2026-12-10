@@ -90,6 +90,7 @@ import { getAccountDocUrl, getContactUrl, getTaskQueues } from '../helpers';
 import { browserLabels, onLabelsChange } from './pool-labels';
 import { LEND_CHANNEL, LEND_LOCK, storageUrlOf } from '../task-client.js';
 import { pipe } from '../pipe';
+import type { RunHere } from '../pool';
 import { BEAT_MS, LAPSE_MS } from '../task-rules.js';
 import { browserPoolId, browserPoolName, forgetPoolLeft, notePoolLeft, poolWasLeft } from './pool-id';
 import { AVAILABILITY_CHANNEL } from '../availability';
@@ -214,7 +215,27 @@ export interface PoolHostStatus {
   outdated?: boolean;
   /** How many queues pages of this browser lend its pool to just now, beside those the account lists (`lend` in task-client.js). */
   lent?: number;
+  /**
+   * What this browser's pool is doing, wherever it runs: said by this tab
+   * while it runs the pool, else heard from the tab that does (WORK_CHANNEL).
+   * Absent while no tab is heard running it.
+   */
+  work?: BrowserWork;
 }
+
+/** What a browser's pool is doing, as the tab that runs it says. */
+export interface BrowserWork {
+  /** The pool's name, as other machines hear it. */
+  name: string | null;
+  slots: number;
+  /** The runs in its slots: each one's task and queue, and since when. */
+  runs: RunHere[];
+  /** The queues it serves: those the account lists, and those pages of this browser lend it to. */
+  serving: string[];
+}
+
+/** Where the tab running this browser's pool says what it is doing, and where the others ask it to. */
+const WORK_CHANNEL = 'patchwork-tasks-work';
 
 /** What a page where nothing has started a pool host is. */
 export const NOT_STARTED: PoolHostStatus = { state: 'not started', busy: 0, slots: SLOTS, id: null, name: null };
@@ -327,6 +348,8 @@ interface Held {
   drain: Drain | null;
   /** Runs going on, as the worker last said. */
   busy: number;
+  /** What they are, as the worker last said. */
+  runs: RunHere[];
   /** Whether the pool takes nothing from some queue because a pool on newer rules serves it, as the worker last said. */
   outdated: boolean;
   /** Ends the pool's worker and lets go of the lock, once. */
@@ -364,6 +387,12 @@ class BrowserPoolHost implements PoolHost {
   /** Lets go of this host's word that it wants the pool (its WANTS_LOCK), while it has given it. */
   private unwant: (() => void) | null = null;
   private readonly builds = new BroadcastChannel(BUILD_CHANNEL);
+  private readonly work = new BroadcastChannel(WORK_CHANNEL);
+  /** What the tab running the pool last said it does, while this one doesn't run it; forgotten when that tab goes quiet. */
+  private heard: BrowserWork | null = null;
+  private heardFor: ReturnType<typeof setTimeout> | undefined;
+  /** What this tab last said about its pool, so that it says when it stops. */
+  private said = 'null';
   private retry: ReturnType<typeof setTimeout> | undefined;
   /** The site's Repo, which the pool's workers are piped to (the first given to `followAccount`). */
   private siteRepo: Repo | null = null;
@@ -371,6 +400,20 @@ class BrowserPoolHost implements PoolHost {
   constructor() {
     // Another host's wants have changed: is one of a newer build among them?
     this.builds.onmessage = () => void this.lookForNewer();
+    // The tab that runs the pool says what it does each beat (see `show`);
+    // a tab that has just opened asks it at once rather than wait for that.
+    this.work.onmessage = ({ data }) => {
+      if (data?.type === 'ask') {
+        this.said = 'asked';
+        this.show();
+      } else if (data?.type === 'work' && !this.held) {
+        this.heard = data.work ?? null;
+        clearTimeout(this.heardFor);
+        this.heardFor = this.heard ? setTimeout(() => ((this.heard = null), this.show()), LAPSE_MS) : undefined;
+        this.show();
+      }
+    };
+    this.work.postMessage({ type: 'ask' });
     void this.lookForNewer();
     // A page has begun or stopped lending this browser to a queue.
     new BroadcastChannel(LEND_CHANNEL).onmessage = () => void this.lookForLent();
@@ -617,11 +660,26 @@ class BrowserPoolHost implements PoolHost {
    * pool is not wanted, and a pool is started only when there is none.
    */
   private show() {
+    const mine: BrowserWork | null = this.held?.ready
+      ? {
+          name: this.current.name,
+          slots: this.current.slots,
+          runs: this.held.runs,
+          serving: [...new Set([...this.listed, ...this.lent])].sort(),
+        }
+      : null;
+    // said each beat while it runs (the status poll calls this), and once when it stops
+    const saying = JSON.stringify(mine);
+    if (mine || saying !== this.said) {
+      this.work.postMessage({ type: 'work', work: mine });
+      this.said = saying;
+    }
     this.set({
       state: this.state(),
       busy: this.held?.busy ?? 0,
       outdated: this.held?.outdated ? true : undefined,
       lent: this.lent.length > 0 ? this.lent.length : undefined,
+      work: (this.held ? mine : this.heard) ?? undefined,
       problem: this.failure?.problem,
       retryAt: this.failure?.retryAt,
     });
@@ -726,6 +784,7 @@ class BrowserPoolHost implements PoolHost {
         ready: false,
         drain: null,
         busy: 0,
+        runs: [],
         outdated: false,
         end: () => {
           if (ended) {
@@ -794,6 +853,7 @@ class BrowserPoolHost implements PoolHost {
           case 'status':
             unansweredSince = null;
             held.busy = data.busy;
+            held.runs = data.runs ?? [];
             held.outdated = data.outdated > 0;
             this.show();
             break;
