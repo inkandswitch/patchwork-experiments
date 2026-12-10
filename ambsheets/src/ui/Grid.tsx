@@ -137,6 +137,14 @@ export function Grid() {
       container.focus();
       return;
     }
+    if ((e.target as Element).closest?.('th.corner')) {
+      // the corner above the row numbers selects every cell
+      s.commitEdit();
+      s.selectAll();
+      e.preventDefault();
+      container.focus();
+      return;
+    }
     const header = headerAt(e);
     if (header) {
       // clicking a header selects its whole row or column
@@ -239,6 +247,13 @@ export function Grid() {
         e.preventDefault();
         return;
       }
+    }
+    // Cmd/Ctrl+A selects the sheet's cells, as in other spreadsheets, rather than everything
+    // on the page around them.
+    if (command && !e.altKey && e.key.toLowerCase() === 'a') {
+      s.selectAll();
+      e.preventDefault();
+      return;
     }
     if (command && e.key.toLowerCase() === 'd') {
       s.fillDown();
@@ -411,7 +426,7 @@ export function Grid() {
       <table role="presentation">
         <thead role="rowgroup">
           <tr role="row">
-            <th class="corner" role="columnheader" />
+            <th class="corner" role="columnheader" title="Select every cell (Cmd/Ctrl+A)" />
             <For each={cols()}>
               {(col) => (
                 <th role="columnheader" data-col={col} data-active={s.selection().col === col ? '' : undefined}>

@@ -516,6 +516,9 @@ export function createSheetState(handle: AmbsheetHandle, host: Host, opensAt?: s
     setSelection({ row, col: 0, row2: row, col2: Math.max(0, numCols() - 1), quiet: true });
   const selectCol = (col: number) =>
     setSelection({ row: 0, col, row2: Math.max(0, numRows() - 1), col2: col, quiet: true });
+  /** Every cell of the sheet (Cmd/Ctrl+A, or the corner above the row numbers). */
+  const selectAll = () =>
+    setSelection({ row: 0, col: 0, row2: Math.max(0, numRows() - 1), col2: Math.max(0, numCols() - 1), quiet: true });
 
   const selectedRect = createMemo(() => {
     const s = selection();
@@ -720,6 +723,7 @@ export function createSheetState(handle: AmbsheetHandle, host: Host, opensAt?: s
     fillDown,
     fillRight,
     selectRow,
+    selectAll,
     selectCol,
     menu,
     setMenu,

@@ -17,6 +17,7 @@ const KEYS: [string, string][] = [
   ['Alt+← Alt+→', 'The previous or next scenario, when showing One at a time (Esc goes back to All at once)'],
   ['Ctrl+Space', 'While typing a formula: every suggestion'],
   ['Cmd/Ctrl+Z', 'Undo (with Shift, or Ctrl+Y: redo)'],
+  ['Cmd/Ctrl+A', 'Select every cell'],
   ['Cmd/Ctrl+D', 'Fill down: copy the top of the selection down through it'],
   ['Cmd/Ctrl+C, X, V', 'Copy, cut and paste, as text other spreadsheets read'],
 ];

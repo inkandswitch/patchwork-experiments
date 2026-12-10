@@ -805,7 +805,8 @@
 }
 
 .ambsheet .grid th[data-row],
-.ambsheet .grid th[data-col] {
+.ambsheet .grid th[data-col],
+.ambsheet .grid th.corner {
   cursor: pointer;
 }
 
