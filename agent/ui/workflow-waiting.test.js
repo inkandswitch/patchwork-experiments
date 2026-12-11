@@ -15,7 +15,7 @@ import { makeTurn, textBlock, callBlock } from "../session/blocks.js"
 import { initPlan, PLAN, STEP } from "../workflow/plan.js"
 import { WorkflowDriver, describeProgress, _resetDrivers } from "../workflow/driver.js"
 import { waitingIn } from "../workflow/waiting.js"
-import { workflowAnswer } from "../workflow/tools.js"
+import { workflowAnswer } from "../fixtures/workflow-calls.js"
 import { watchWaiting, renderWaiting } from "./waiting.js"
 import { WorkflowView } from "./workflow-view.js"
 import { _reset as resetRunners } from "../runners/page.js"
@@ -232,7 +232,7 @@ describe("end to end: a step asks, the orchestrator answers", () => {
       d.turns.push(makeTurn("user", [textBlock("research cocktails")]))
     })
     const provider = makeMock([
-      [{ type: "call", id: "s", name: "workflow_start", input: { title: "Cocktails", goal: "Specs for a European bar", steps: [step("research", { title: "Research" })] } }],
+      [{ type: "call", id: "s", name: "workflow_create", input: { title: "Cocktails", goal: "Specs for a European bar", steps: [step("research", { title: "Research" })] } }],
       [{ type: "text", delta: "Started." }],
       // Woken by the question: it is a European bar, so metric.
       [{ type: "call", id: "a", name: "workflow_answer", input: { step: "research", answer: "metric" } }],

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import { Repo, initSubduction } from "@automerge/automerge-repo"
-import { check, create, exportTool, read, set, where } from "./agent-tools.js"
+import { check, create, exportTool, read, set, where } from "./test-calls.js"
 import { registerReads } from "./check.js"
 import { runKeyOf } from "./where.js"
 import { outOfDate } from "./consistency.js"

@@ -51,7 +51,7 @@ try {
 	})()`)
 	const t0 = Date.now()
 	const registered = await b.waitFor(
-		`(async () => { const P = ${REGISTRY}; return P.getRegistry("patchwork:tool").all().some((p) => p.id === "alloy") && P.getRegistry("patchwork:library").all().some((p) => p.id === "tasks-next") && P.getRegistry("agent:tool").all().some((p) => p.id === "alloy_run"); })()`,
+		`(async () => { const P = ${REGISTRY}; return P.getRegistry("patchwork:tool").all().some((p) => p.id === "alloy") && P.getRegistry("patchwork:library").all().some((p) => p.id === "tasks-next") && P.getRegistry("patchwork:skill").all().some((p) => p.id === "alloy" && p.methods?.run); })()`,
 		120_000,
 		500,
 	)
@@ -94,12 +94,13 @@ try {
 	// the agent's tool, loaded as the agent loads it, run against the document
 	const agentText = await js(`(async () => {
 		const P = ${REGISTRY};
-		const plugin = P.getRegistry("agent:tool").all().find((p) => p.id === "alloy_run");
-		const tool = await plugin.load();
-		const out = await tool.execute({url: ${J(docUrl)}, command: "check Upvote_principle_1"}, {repo: window.repo});
+		const plugin = P.getRegistry("patchwork:skill").all().find((p) => p.id === "alloy");
+		const impl = await plugin.load();
+		const handle = await window.repo.find(${J(docUrl)});
+		const out = await impl.methods.run(handle, {command: "check Upvote_principle_1"}, {repo: window.repo, actor: {kind: "person"}});
 		return out.text;
 	})()`)
-	check("the agent tool runs a command of the document", /no counterexample within scope/.test(agentText ?? ""), agentText?.slice(0, 200))
+	check("the run method runs a command of the document", /no counterexample within scope/.test(agentText ?? ""), agentText?.slice(0, 200))
 } catch (err) {
 	check("probe ran", false, String(err?.stack ?? err))
 }

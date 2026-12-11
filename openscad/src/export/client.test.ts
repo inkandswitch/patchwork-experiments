@@ -3,7 +3,7 @@ import {describe, expect, it, vi} from "vitest"
 vi.mock("@inkandswitch/patchwork-plugins", () => ({getRegistry: () => ({has: () => false})}))
 
 import {exportInputFor, exportKey, exportTaskUrl, exportViaTask, NO_TASKS, taskClient, travelling, type TaskClient} from "./client"
-import agentTool from "./agent-tool"
+import {exportModel} from "./agent-tool"
 import type {ExportResult} from "./types"
 
 // what the Tasks client's inSamePackage does with a service-worker url
@@ -72,13 +72,14 @@ describe("exportViaTask", () => {
 	})
 })
 
-describe("openscad_export", () => {
+describe("openscad_export (the interface's export method)", () => {
 	const repo = {find: async () => ({doc: () => ({}), heads: () => ["h"]})}
+	const on = (url: string) => ({url})
 	const result: ExportResult = {url: "automerge:file", name: "Box.stl", format: "stl", bytes: 684, triangles: 12, heads: ["h"], warnings: ["WARNING: something"]}
 
 	it("returns the file document's url, with OpenSCAD's warnings", async () => {
 		const ask = vi.fn(async (_repo: unknown, _input: unknown) => result)
-		const out = await agentTool.execute({url: "automerge:a", format: "STL"}, {repo}, {ask})
+		const out = await exportModel(on("automerge:a"), {format: "STL"}, {repo}, {ask})
 		expect(ask.mock.calls[0][1]).toEqual({docUrl: "automerge:a", format: "stl", heads: ["h"]})
 		expect(out.text).toContain("File document: automerge:file")
 		expect(out.text).toContain("WARNING: something")
@@ -90,15 +91,15 @@ describe("openscad_export", () => {
 			opts.onProgress({state: "waiting"})
 			return new Promise<ExportResult>(() => {})
 		})
-		const out = await agentTool.execute({url: "automerge:a", format: "3mf"}, {repo}, {ask, waitMs: 5})
+		const out = await exportModel(on("automerge:a"), {format: "3mf"}, {repo}, {ask, waitMs: 5})
 		expect(out.text).toMatch(/still waiting/)
 		expect(out.text).toMatch(/Call openscad_export again/)
 	})
 
 	it("throws the task's error, and refuses bad input", async () => {
 		const ask = vi.fn(async () => Promise.reject(new Error("The model is empty")))
-		await expect(agentTool.execute({url: "automerge:a", format: "stl"}, {repo}, {ask})).rejects.toThrow("The model is empty")
-		await expect(agentTool.execute({url: "a", format: "stl"}, {repo}, {ask})).rejects.toThrow(/automerge: url/)
-		await expect(agentTool.execute({url: "automerge:a", format: "obj"}, {repo}, {ask})).rejects.toThrow(/stl, 3mf/)
+		await expect(exportModel(on("automerge:a"), {format: "stl"}, {repo}, {ask})).rejects.toThrow("The model is empty")
+		await expect(exportModel(on("a"), {format: "stl"}, {repo}, {ask})).rejects.toThrow(/automerge: url/)
+		await expect(exportModel(on("automerge:a"), {format: "obj"}, {repo}, {ask})).rejects.toThrow(/stl, 3mf/)
 	})
 })

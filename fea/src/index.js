@@ -3,7 +3,7 @@
 // scene-params.js and agent-meta.js (plain data, themselves import-free).
 
 import { SCENE_PARAMS } from "./scene-params.js";
-import { AGENT_TOOLS } from "./agent-meta.js";
+import { METHODS } from "./agent-meta.js";
 
 /**
  * Bump when the scene build makes different output from the same study and params.
@@ -87,6 +87,20 @@ export const plugins = [
       return (await import("./scene/edit.js")).default;
     },
   },
-  // the same study for an agent: make, set up, run, read results, stop (src/agent-tools.js)
-  ...AGENT_TOOLS,
+  {
+    // The datatypes' interface (agent/INTERFACES.md): the study for an agent, a
+    // panel and code: make, report, link, set up, run, read results, stop.
+    // Methods on a study take the study; results and stop also take a run.
+    type: "patchwork:skill",
+    id: "fea-study",
+    name: "FEA study",
+    description:
+      "A finite element analysis (CalculiX) of one solid part: how much it bends and how hard it is stressed under the loads you put on it, or how it vibrates. Reach for it to check a part you can link: say how it is held and loaded, run it, read the figures. Runs (fea-run documents) are its results.",
+    supportedDatatypes: ["fea-study", "fea-run"],
+    toolPrefix: "fea",
+    methods: METHODS,
+    async load() {
+      return await import("./interface.js");
+    },
+  },
 ];

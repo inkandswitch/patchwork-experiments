@@ -3,7 +3,7 @@
 // scene-params.js and agent-meta.js (plain data, themselves import-free).
 
 import { SCENE_PARAMS } from "./scene-params.js";
-import { AGENT_TOOLS } from "./agent-meta.js";
+import { METHODS } from "./agent-meta.js";
 
 /**
  * Bump when the scene build makes different output from the same run and params.
@@ -78,6 +78,20 @@ export const plugins = [
       return (await import("./scene-source.js")).default;
     },
   },
-  // the same case, for an agent: make, set up, run, read results, stop (src/agent-tools.js)
-  ...AGENT_TOOLS,
+  {
+    // The datatypes' interface (agent/INTERFACES.md): the case for an agent, a
+    // panel and code: make, report, link, set up, run, read results, stop.
+    // Methods on a case take the case; results and stop also take a run.
+    type: "patchwork:skill",
+    id: "openfoam-case",
+    name: "OpenFOAM case",
+    description:
+      "A CFD resistance analysis of a hull in OpenFOAM: a linked hull, the setup of its next run, and its runs. Reach for it to find a hull's resistance at a speed (or a sweep of speeds), double-body or with waves: link the hull, set the speed and how it floats, run it, read R_T and the forces. Runs (openfoam-run documents) are its results.",
+    supportedDatatypes: ["openfoam-case", "openfoam-run"],
+    toolPrefix: "openfoam",
+    methods: METHODS,
+    async load() {
+      return await import("./interface.js");
+    },
+  },
 ];

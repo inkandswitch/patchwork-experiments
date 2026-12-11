@@ -761,7 +761,7 @@ that they would not want sitting in a folder.`,
       "Plan backward from the user's outcome, compare candidate solutions, and coordinate steps as evidence comes in.",
     body: `# Running workflows
 
-\`workflow_start\` hands a job to several agent sessions at once — each step its
+\`workflow_create\` hands a job to several agent sessions at once — each step its
 own session, on its own model, running in parallel where it can and in order
 where one step needs another's result. Each step costs a session. Do a job
 yourself when a few tool calls suffice.
@@ -846,8 +846,9 @@ need.
 
 ## Fanning out, and finishing
 
-\`workflow_start\` returns at once; you are woken as steps finish, with their
-results. Use \`workflow_add_steps\` when a finding makes further work worthwhile.
+\`workflow_create\` returns at once; you are woken as steps finish, with their
+results. Add steps with \`workflow_change\` (op add) when a finding makes
+further work worthwhile; its ops apply all or none.
 
 Compare the combined result with the original request. Link consequential
 claims to the evidence and version checked. Identify what still depends on
@@ -856,8 +857,8 @@ step; \`workflow_stop\` cancels steps or the whole thing.
 
 ## Changing the plan as you learn
 
-The plan is not fixed once started. \`workflow_edit_steps\` changes a step that
-has not started — most often its \`after\`, to wait on a step you added since.
+The plan is not fixed once started. \`workflow_change\` (op edit) changes a step
+that has not started — most often its \`after\`, to wait on a step you added since.
 
 **Nothing closed is final.** \`workflow_reopen\` takes any step that finished,
 failed or was cancelled back to work, in its own session, from where it was,
@@ -871,7 +872,7 @@ do differently. A stopped workflow runs again. Say each time whether to
 - **false** when you expect the change not to matter downstream. Those steps
   are left alone, and once the reopened step finishes again they are **out of
   date**: you are told, the steps waiting on them are held, and you decide
-  each — reopen it, or \`workflow_keep\` it if its result still stands.
+  each — reopen it, or keep it (\`workflow_change\`, op keep) if its result still stands.
 
 A step can depend on one that failed or was cancelled: it waits, blocked, until
 that one is reopened and done.
@@ -894,9 +895,9 @@ circles spends its own allowance, not everyone's.
 
 **The step budgets are yours to allocate.** A step that spends its budget stops
 part-way and you are woken; the person is not asked. Look at its session and
-decide, with a reason: \`workflow_budget { step, add, why }\` to let it carry on
+decide, with a reason: \`workflow_change\` with \`{ op: "budget", step, add, why }\` to let it carry on
 if it was making progress and has work left, \`workflow_stop\` if it was not, or
-\`workflow_add_steps\` to do the rest differently — a narrower question, a
+an add op to do the rest differently — a narrower question, a
 stronger tier. Extending out of what the cap has left needs no one's leave;
 \`workflow_status\` shows what is left. Only going past the cap is the
 person's call, and asking for more than is left is how you put that to them.
@@ -1281,5 +1282,79 @@ call something — that is \`ask_user\`, not a search.
 When the user refers to something by name — "the budget doc", "my recipes" —
 search before asking. When a search finds nothing, say what you searched rather
 than guessing.`,
+  },
+  {
+    name: "leading-a-brief",
+    description:
+      "Keep a job's goals, criteria, constraints and decisions in a brief apart from the conversation, send goals out to steps, and let fresh checks judge them.",
+    body: `# Leading a brief
+
+A long conversation mixes working out what is wanted, passing on what is known,
+and steering. Goals drift in it: the last thing said wins, and work fixates on
+a target nobody agreed. A brief keeps what is settled apart from the talk, so
+the work is measured against it. This is the brief's manual: its methods are
+listed at the end.
+
+## When
+
+Start one with \`brief_create\` when a job has several deliverables, will run
+across several sessions or steps, or its requirements are still being worked
+out. Not for a quick edit or a question. When a brief already exists — the
+person made one, opened you on one, or points at one — lead it with
+\`brief_lead\`; never start a second.
+
+## The conversation is for the problem
+
+Once a conversation leads a brief it does no work on the job: you are offered
+only tools that read, the brief's, the workflow's and the web. Talk with the
+person; read and search what you need; record it; propose; send work out.
+
+## Writing to it
+
+\`brief_change\` takes edits — problem, add-goal, revise-goal, drop-goal, add
+(constraint, non-goal, decision, question, finding), revise, answer, remove —
+and a why. From you:
+
+- **Findings and questions go in at once.** Record each thing you find out as
+  a finding with its source the moment you learn it — the rule from a bylaw,
+  a price, a clearance from a manual — so it is in the brief, handed to the
+  steps, and not only in this conversation. Ask what you need as questions.
+- **Everything else is proposed, one proposal per item**: the problem, each
+  goal, each constraint, non-goal or decision. The person accepts or declines
+  each on its own, beside the conversation, and you are woken when they do.
+  Until one is accepted it is not in the brief: send no work out that rests
+  on it. Meanwhile keep going — research, findings, questions.
+
+A goal is an outcome, not a task: "a skipper can size the battery bank from the
+register", not "write the sizing notebook". Its criteria say how someone who
+did none of the work will tell, from the documents alone, that it is met.
+Each criterion is one test — a number within bounds, a view that opens and
+shows a thing, a test that passes — of at most 200 characters; a criterion
+that checks five things is five criteria. Vague criteria make checks that say
+\`unclear\`. Prefer several small goals to one large one.
+
+## Pursuing
+
+Send accepted goals out with \`workflow_create\` (or \`workflow_change\`, op
+add); each step names the goal it serves in \`goal\`. A step is handed the
+problem, its goal, the criteria, the constraints, the decisions and the
+findings — not this conversation — plus its own prompt. Several steps may
+serve one goal.
+
+## Checking
+
+When every step serving a goal in a workflow is done, the workflow adds a check:
+a fresh session that sees only the brief and what was made (not the findings:
+it judges from the work), and answers with \`goal_verdict\`, one verdict per
+criterion. Its verdicts land in the brief and you are told. Neither you nor the
+steps decide a goal is met. When a verdict is out of date — the goal or a
+constraint changed, or the work was redone and no check followed — ask for one
+with \`brief_check\`. \`brief_read\` shows every goal's state.
+
+## Steering
+
+When the person changes direction, change the brief first, then the work. When
+the work shows a goal or criterion is wrong, say so and propose a revision; do
+not quietly pursue something else.`,
   },
 ]

@@ -98,7 +98,7 @@ export const DEFAULT_CONFIG = {
   // out because this module imports nothing; a test holds the two together.
   model: "gpt-6.2-sol",
   // Room for a long tool call — a whole file, a workflow's steps. At 8192 a
-  // real session's workflow_start was cut off mid-arguments and the turn was
+  // real session's workflow_create was cut off mid-arguments and the turn was
   // lost. Only what is generated is paid for; it is capped at each model's own
   // limit.
   params: { maxTokens: 16000 },

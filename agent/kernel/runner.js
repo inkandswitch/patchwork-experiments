@@ -16,6 +16,7 @@
  * parked call (runners/page.js).
  */
 
+import { subjectInterface } from "../interfaces/discovery.js"
 import { stopOf } from "../session/status.js"
 import { lastTurn } from "../session/blocks.js"
 import { runnableCalls, callsAwaitingApproval, questionsAwaitingAnswer } from "../session/calls.js"
@@ -118,7 +119,10 @@ export async function prepareRun(doc, { ctx, store, fullCtx = null, builtins = [
   const scope = scopeOf(doc)
   await assertScopeAgrees(doc, scope, ctx.repo)
   if (scope) return { toolset: scopedToolset(doc, { builtins, plugins: await plugins() }), ctx: await confine(ctx, scope), privileged: () => null }
-  const toolset = buildToolset ? await buildToolset(doc) : toolsetOf(fullTools(doc, { builtins, plugins: await plugins() }))
+  const built = buildToolset ? await buildToolset(doc) : toolsetOf(fullTools(doc, { builtins, plugins: await plugins() }))
+  // The subject's interface, offered from the first request (interfaces/discovery.js).
+  const met = await subjectInterface(doc, ctx.repo, built)
+  const toolset = met.length ? { ...built, met: new Set(met) } : built
   return {
     toolset,
     ctx: fullCtx ?? fullContext(ctx, store),
@@ -179,6 +183,11 @@ export function fullContext(base, store, { record = null } = {}) {
  *                  drive step sessions
  *   session.write  this conversation's own document, writable
  *   watches        only the `watches` map in it, writable
+ *   briefs         the real repo, for the brief's methods (workflow/
+ *                  brief-interface.js), and `lead`, which makes this
+ *                  conversation lead a brief and nothing more: its `brief`,
+ *                  its subject, its Workflows switch, and a watch on the
+ *                  brief's proposals
  *
  * Only to the run's built-ins, by identity: a plugin cannot take a
  * built-in's id, and a tool that is not one of them gets nothing whatever it
@@ -197,6 +206,21 @@ export function privileges(base, store, { builtins = [], plugins = async () => [
     },
     "session.write": { session: { url: store?.url ?? null, doc: () => store.doc(), change: (fn) => store.change(fn) } },
     watches: { watches: watchesWriter(store) },
+    briefs: {
+      briefs: {
+        repo: base.repo ?? null,
+        lead: (url, { heads = null } = {}) =>
+          store.change((d) => {
+            d.brief = { url }
+            d.subject = url
+            if (!d.config.workflows) d.config.workflows = { enabled: true }
+            else d.config.workflows.enabled = true
+            // Woken when a person decides a proposal (tools/watch.js: the page opens it).
+            if (!d.watches) d.watches = {}
+            d.watches.brief = { url, path: ["proposals"], match: "accepted|declined", label: "the person decided a proposal", heads: heads ? [...heads] : null, at: Date.now() }
+          }),
+      },
+    },
   }
   return (tool) => {
     if (!own.has(tool)) return null

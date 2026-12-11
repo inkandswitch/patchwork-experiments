@@ -81,7 +81,8 @@ describe("what a session's tool list means", () => {
   const ids = async (tools) => (await buildToolset({ config: {}, tools }, { skipPlugins: true })).tools.map((t) => t.id)
   // Everything but the workflow tools (off unless switched on) and what only a
   // research step may have.
-  const everyBuiltin = FULL_TOOLS.map((t) => t.id).filter((id) => !id.startsWith("workflow_") && id !== "finding_write")
+  // Not the workflow's (its switch is off), a lead's or a check's.
+  const everyBuiltin = FULL_TOOLS.filter((t) => !(t.needs ?? []).some((n) => ["workflows", "lead", "check", "step"].includes(n))).map((t) => t.id).filter((id) => id !== "finding_write")
 
   it.each([
     ["no list", undefined, everyBuiltin],

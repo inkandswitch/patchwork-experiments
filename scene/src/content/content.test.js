@@ -229,18 +229,19 @@ describe("content is routed at sync by its provider's kind (STAGE.md, “Views, 
     expect(live.doc().objects.a.renderUrl).toBeFalsy();
   });
 
-  it("the registered placement action uses the editor's provider and protects an occupied ID", async () => {
+  it("the registered placement method uses the editor's provider and protects an occupied ID", async () => {
     s = await mountStage({ repo, extensions: EXTS });
     const file = repo.add({ "@patchwork": { type: "file" }, name: "part.stl", extension: "stl", content: STL });
-    const action = await plugins.find((p) => p.id === "scene_add_object").load();
-    const input = { scene: s.handle.url, source: file.url, id: "part" };
-    const out = await action.execute(input, { repo });
+    const { methods } = await plugins.find((p) => p.type === "patchwork:skill" && p.id === "scene-doc").load();
+    const input = { source: file.url, id: "part" };
+    const call = (args) => methods.add_object(s.handle, args, { repo, actor: { kind: "agent", session: null } });
+    const out = await call(input);
     const placed = s.doc().objects.part;
     expect(placed.providerId).toBe("file-stl");
     expect((await repo.find(placed.renderUrl)).doc().parent).toBe(file.url);
     expect(out.text).toContain(placed.renderUrl);
     const count = repo.created.length;
-    await expect(action.execute(input, { repo })).rejects.toThrow(/already has/);
+    await expect(call(input)).rejects.toThrow(/already has/);
     expect(repo.created).toHaveLength(count);
     expect(s.doc().order).toEqual(["part"]);
   });

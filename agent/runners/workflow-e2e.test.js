@@ -90,7 +90,7 @@ describe("a workflow, end to end", () => {
     // After starting, it answers every wake; it may be woken more than once as
     // steps finish at different times, and only the last carries the end.
     const provider = makeMock([
-      [{ type: "call", id: "c1", name: "workflow_start", input: { title: "Review", goal: "Find what matters", steps: STEPS } }, { type: "stop", reason: "tool_use" }],
+      [{ type: "call", id: "c1", name: "workflow_create", input: { title: "Review", goal: "Find what matters", steps: STEPS } }, { type: "stop", reason: "tool_use" }],
       [{ type: "text", delta: "Started; I will report back." }],
       ...Array.from({ length: 6 }, () => (request) => [
         { type: "text", delta: JSON.stringify(request.messages).includes("The workflow is over") ? "Both problems matter." : "Noted." },
@@ -188,7 +188,7 @@ describe("a workflow, end to end", () => {
       { id: "check", title: "Check", prompt: "Check what was found.", where: "worker", tier: "fast", why: "reading", access: "web", after: ["gather"] },
     ]
     const provider = makeMock([
-      [{ type: "call", id: "c1", name: "workflow_start", input: { title: "Packs", goal: "Choose a pack", steps } }],
+      [{ type: "call", id: "c1", name: "workflow_create", input: { title: "Packs", goal: "Choose a pack", steps } }],
       ...Array.from({ length: 6 }, () => [{ type: "text", delta: "Noted." }]),
     ])
     const events = createEvents(handleStore(orchestrator, A.splice), { policy: { settleMs: 10, maxDelayMs: 50, minGapMs: 0 } })
@@ -224,7 +224,7 @@ describe("a workflow, end to end", () => {
     const repo = new Repo({ network: [] })
     const session = repo.create({})
     session.change((d) => initSession(d, { config: { ...ON_OPENROUTER, workflows: { enabled: false } } }))
-    const { workflowStart } = await import("../workflow/tools.js")
+    const { workflowStart } = await import("../fixtures/workflow-calls.js")
     await expect(workflowStart.execute({ title: "T", goal: "G", steps: STEPS }, { session: { url: session.url, doc: () => session.doc() }, workflows: { repo } })).rejects.toThrow(/switched off/)
   })
 
@@ -232,7 +232,7 @@ describe("a workflow, end to end", () => {
     const repo = new Repo({ network: [] })
     const session = repo.create({})
     session.change((d) => initSession(d, { config: { ...ON_OPENROUTER, workflows: { enabled: true } } }))
-    const { workflowStart } = await import("../workflow/tools.js")
+    const { workflowStart } = await import("../fixtures/workflow-calls.js")
     const circular = [STEPS[0], { ...STEPS[1], after: ["judge"] }, STEPS[2]]
     await expect(workflowStart.execute({ title: "T", goal: "G", steps: circular }, { session: { url: session.url, doc: () => session.doc() }, workflows: { repo } })).rejects.toThrow(/in a circle/)
   })

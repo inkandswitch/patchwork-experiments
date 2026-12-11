@@ -280,7 +280,7 @@ export function createSettingsPanel({ store, onKey = () => {}, onChange = () => 
 
   // ---- workflows ----------------------------------------------------------
   // Off unless switched on here, because one is many sessions and real cost.
-  // The limits and the tier models are what workflow_start copies into each
+  // The limits and the tier models are what workflow_create copies into each
   // plan it makes.
   const workflowsToggle = document.createElement("input")
   workflowsToggle.type = "checkbox"

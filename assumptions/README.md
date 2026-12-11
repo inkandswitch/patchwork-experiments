@@ -22,13 +22,13 @@ are this package's acceptance test (`src/run5.test.js`).
 |---|---|---|
 | datatype | `assumptions` | the register document; `asSource(doc, ext, { for })` gives the export for "py", "scad" or "json", without what the asking document writes |
 | tool | `assumptions` | the view: Needs attention, Entries, Requirements, and the entry panel |
-| skill | `assumptions-register` | when to keep a register and how to work from one |
-| agent:tool | `assumptions_create` | make a register, filed in and scoped to a task folder |
-| agent:tool | `assumptions_read` | summary, judgements to answer, problems, figure lines and cite strings |
-| agent:tool | `assumptions_set` | add or change entries, answer judgements |
-| agent:tool | `assumptions_check` | the before-you-finish call: scan the folder and list everything to act on |
-| agent:tool | `assumptions_where` | where one entry is used, in the register and the folder |
-| agent:tool | `assumptions_export` | JSON / Python / OpenSCAD `id = value` file for models to read |
+| skill (interface) | `assumptions-register` | the datatype's interface: the manual (when to keep a register, how to work from one) and six methods, offered to the agent as the tools below and to people in the Interface panel |
+| method | `assumptions_create` | make a register, filed in and scoped to a task folder (`create`) |
+| method | `assumptions_read` | summary, judgements to answer, problems, figure lines and cite strings (`read`) |
+| method | `assumptions_set` | add or change entries, answer judgements (`change`) |
+| method | `assumptions_check` | the before-you-finish call: scan the folder and list everything to act on (`do`) |
+| method | `assumptions_where` | where one entry is used, in the register and the folder (`do`) |
+| method | `assumptions_export` | JSON / Python / OpenSCAD `id = value` file for models to read (`do`) |
 
 ## The document
 

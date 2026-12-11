@@ -60,6 +60,7 @@ another's that isn't listed here or on those pages.
 | `patchwork:library` | plugin type | Patchwork | a plugin whose `load()` gives a module of functions and constants to call | Patchwork |
 | `tasks-next` | plugin id (`patchwork:library`) | tasks | the task system's client, rules and run helpers as one module, registered by the tasks package and by every pool | tasks/README.md |
 | `agent:tool` | plugin type | agent | a tool the agent may call: its name, input schema, where it runs and what it risks | agent/TOOLS.md |
+| `patchwork:skill` with `methods` | plugin type | agent, people | a datatype's interface: its manual and its methods, offered as agent tools (`scene_add_object`) and in the Interface panel | agent/INTERFACES.md |
 | `text/x-patchwork-dnd`, `text/x-patchwork-urls` | MIME types | Patchwork | documents dragged from Patchwork's sidebar | Patchwork |
 | `patchwork:open-document` | DOM event | Patchwork | `{ url, toolId? }`, bubbling and composed: open a document | Patchwork |
 | `patchwork:subscribe` | DOM event | Patchwork | `{ selector, port }`, bubbling and composed: ask the providers above an element for a value, answered on the port | Patchwork |

@@ -53,7 +53,9 @@ const HOST_STEP = stepDoc(undefined)
 
 /** The rule, written out over the built-ins and the plugins present. */
 function expected(placement, present) {
-  const builtins = FULL_TOOLS.filter((t) => !WORKFLOW_TOOL_IDS.includes(t.id))
+  // A step has what a step has (session/capabilities.js): not the workflow's, the brief's, nor a check's.
+  const has = new Set(["step", "session.write", "watches"])
+  const builtins = FULL_TOOLS.filter((t) => !WORKFLOW_TOOL_IDS.includes(t.id) && (t.needs ?? []).every((n) => has.has(n)))
     .filter((t) => placement !== "worker" || t.where === "worker")
     .map((t) => t.id)
   const plugins = present.filter((id) => placement !== "worker" || declared(id) === "worker")
@@ -140,7 +142,7 @@ describe("a step's prompt, checked before it starts", () => {
     ["a scoped plugin", "Keep the page with scoped_tool.", null, null, null],
     ["a research built-in", "Use web_search and finding_write.", null, null, null],
     ["the step's own tool", "If more is needed, use workflow_request.", null, null, null],
-    ["an orchestrator's tool", "Then call workflow_start.", "fail", "fail", "fail"],
+    ["an orchestrator's tool", "Then call workflow_create.", "fail", "fail", "fail"],
     ["a word that only looks like a tool", "Set cell_capacity and pack_voltage.", null, null, null],
     ["a tool's name inside a longer word", "Write a view_mounting note.", null, null, null],
   ]
@@ -189,7 +191,7 @@ describe("a step's prompt, checked before it starts", () => {
     ["a research step's own built-in", ["finding_write"], "fail", "fail", null],
     ["a research built-in both kinds get", ["web_search"], null, null, null],
     ["the step's own tool", ["workflow_request"], null, null, null],
-    ["an orchestrator's tool", ["workflow_start"], "fail", "fail", "fail"],
+    ["an orchestrator's tool", ["workflow_create"], "fail", "fail", "fail"],
     ["a tool no package provides", ["cell_capacity"], "fail", "fail", "fail"],
     ["an installed tool and a missing one", ["doc_read", "nope_tool"], "fail", "fail", "fail"],
   ]

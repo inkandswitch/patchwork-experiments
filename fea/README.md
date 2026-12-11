@@ -48,7 +48,7 @@ pnpm install && pnpm build && pnpm test
 | `patchwork:datatype` | `fea-part` (unlisted) | the part as a study keeps it: its surface and its faces |
 | `scene:source` | `fea-results` | a study (or a run) as a GLB: the part moved and coloured, its supports and loads marked |
 | `scene:view` | `fea-scene-edit` | *Analyse (FEA)* on an object, and a study's *Open*: its panel over the scene, the part in place |
-| `agent:tool` | `fea_study`, `fea_setup`, `fea_run`, `fea_results`, `fea_stop` | the same study for an agent (below, *For agents*) |
+| `patchwork:skill` | `fea-study` | the study's interface for an agent, a panel and code: `fea_study`, `fea_report`, `fea_link`, `fea_setup`, `fea_run`, `fea_results`, `fea_stop` (below, *For agents*) |
 
 ## The part
 
@@ -305,25 +305,33 @@ stage both implement it, and both draw with `src/view/part-view.js`.
 
 ## For agents
 
-The package registers five `agent:tool` plugins (`src/agent-meta.js` holds
-their descriptions and schemas; `src/agent-tools.js` the executors). They
+The package registers one interface, a `patchwork:skill` for `fea-study` and
+`fea-run` (agent/INTERFACES.md; `toolPrefix: "fea"`, so its methods are the
+tools below). `src/agent-meta.js` holds the methods' descriptions and schemas,
+`src/interface-docs.js` the documentation, `src/interface.js` the code over the
+executors in `src/agent-tools.js`; `src/interface-contract.js` is a copy of the
+agent's contract, which `src/interface.test.js` holds the declaration to. A
+method on a document takes its `url` (the agent defaults it to the session's
+document); `fea_results` and `fea_stop` also take a run. They
 call the same model the study tool's controls call (`src/study-model.js`), so
 an agent never drives the page, and what it can do a person can do in the
 study, and the other way round. Inputs are things other tools produce:
 automerge: URLs, quantities with their units (`"250 N"`,
 `{ "value": 2, "unit": "MPa" }`; a bare number is refused), and the face
-numbers and ids `fea_study` lists. Directions are in the part's frame, where y
+numbers and ids `fea_report` lists. Directions are in the part's frame, where y
 is up. A value out of range or unknown is refused with what's allowed, never
 clamped; a refused call writes nothing. Every write is a change whose message
 names the agent session.
 
 | tool | does | a person does it with |
 |---|---|---|
-| `fea_study` | makes a study (filed in `folder`), links `part` (or unlinks it with null), `reread`s it, sets `server`, `select_run`, `forget_runs`. Every call reports the study: the part's size, volume, mass in the material, whether it is a closed solid and whether the model changed; every face by number with what it is (flat or round, its size, which way it faces, its area and centre; the largest 60, or `faces: "all"`, or those `facing` one way); the material, supports and loads with their ids, the mesh and about how many nodes, the server, and what blocks a run | the Part section (drop or paste a model, Read again, Unlink), pointing at a face, the Server box, the runs list (choose a run, ×) |
+| `fea_study` | *create*: makes a study (filed in `folder`), linking `part` and `server`, and reports it | the new-document menu, then the Part section (drop or paste a model) and the Server box |
+| `fea_report` | *read*: the part's size, volume, mass in the material, whether it is a closed solid and whether the model changed; every face by number with what it is (flat or round, its size, which way it faces, its area and centre; the largest 60, or `faces: "all"`, or those `facing` one way); the material, supports and loads with their ids, the mesh and about how many nodes, the server, and what blocks a run | the study panel itself, pointing at a face |
+| `fea_link` | *change*: links `part` (or unlinks it with null), `reread`s it, sets `server`, `select_run`, `forget_runs`, `title`; then reports as `fea_report` does | the Part section (Read again, Unlink), the Server box, the runs list (choose a run, ×) |
 | `fea_setup` | `analysis`, `modes`, `material` (a list id or E, ν, density, yield with units), `mesh` (`size` a preset or a length, `order`), `add_support` / `update_support` / `remove_support`, `add_load` / `update_load` / `remove_load` on face numbers. Several changes in one call are checked first and written as one change, or not at all | the Material and Analysis sections, Supports and Loads (+ Fixed, + Sliding, + Force, + Pressure, + Gravity, Pick faces, Fix it / Push on it / Pressure on it, ×), the Mesh section |
 | `fea_run` | freezes the setup and the part into a new run in the server's queue | Run |
-| `fea_results` | one Markdown table of `runs` or a `study`'s runs (the latest 40), then each finished run's figures and notes, and why any failed | the Results tab: the runs list, the figures and notes |
-| `fea_stop` | cancels runs that haven't finished | Cancel |
+| `fea_results` | one Markdown table of `runs`, or of the study's runs (the latest 40; called on a run, that run), then each finished run's figures and notes, and why any failed | the Results tab: the runs list, the figures and notes |
+| `fea_stop` | cancels `runs` (or the run it is called on) that haven't finished | Cancel |
 
 **Waiting.** A run's state is the small top-level field `status` of its
 document: `queued` → `meshing` → `solving` → `post` → `done`, or `failed`, or
@@ -334,8 +342,11 @@ exact watch, e.g. `doc_watch { url: "automerge:…", path: ["status"], match: "d
 then `fea_results { runs: [...] }`. It says about how many nodes the mesh will
 be; a run is refused, not queued, while nobody is heard serving the queue.
 
-`fea_study` is `where: "host"` (linking a part can take the page's geometry
-readers); the other four need only documents (`where: "worker"`).
+`fea_study`, `fea_report` and `fea_link` are `where: "host"` (linking a part
+can take the page's geometry readers); the other four need only documents
+(`where: "worker"`). `fea_study`, `fea_report` and `fea_link` are what one
+`fea_study` tool was before the interface: it made a study and changed or
+reported an existing one; a method is one kind, so that is now three.
 
 ## Tests and probes
 

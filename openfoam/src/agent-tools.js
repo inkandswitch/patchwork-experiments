@@ -1,17 +1,19 @@
-// The case, handed to the agent: five `agent:tool` executors over the same
-// model the case tool's buttons use (src/case-model.js), so neither has to
-// drive the other. Their descriptions and schemas are plain JSON in
+// The case interface's executors (src/interface.js is the interface: its
+// methods call these with the case's URL as `case`) over the same model the
+// case tool's buttons use (src/case-model.js), so neither has to drive the
+// other. The methods' descriptions and schemas are plain JSON in
 // src/agent-meta.js (the agent reads them before it loads anything);
 // src/agent-tools.test.js keeps the two in step.
 //
-//   openfoam_case     make a case, or link its hull, parts, bow, server; reports
-//                     what the hull is (every part's extent, closed or not)
-//   openfoam_setup    the analysis, speed with its unit, attitude or a mass to
-//                     float at (with the trim and heel it floats at), mesh, …
-//   openfoam_run      ask for one run or a sweep; says which path to watch
-//   openfoam_results  one table of runs: status, R_T and its parts, F_z
-//                     against weight, convergence, cells
-//   openfoam_stop     cancel, or finish now
+//   caseTool     openfoam_case (create), openfoam_report (read), openfoam_link
+//                (change): make a case, or link its hull, parts, bow, server;
+//                reports what the hull is (every part's extent, closed or not)
+//   setupTool    openfoam_setup: the analysis, speed with its unit, attitude or
+//                a mass to float at (with the trim and heel it floats at), mesh, …
+//   runTool      openfoam_run: ask for one run or a sweep; says which path to watch
+//   resultsTool  openfoam_results: one table of runs: status, R_T and its parts,
+//                F_z against weight, convergence, cells
+//   stopTool     openfoam_stop: cancel, or finish now
 //
 // Every input is something another tool produces: automerge: URLs, numbers
 // with their units, part names. Every write is one change whose message
@@ -32,8 +34,12 @@ import { version as TOOL_VERSION } from "../package.json";
 
 /** The change message: who (the agent, which session) and why. */
 // The session is the agent's to name: its tool context gives it as
-// `ctx.session` ({ url, doc() }), and has no other field for it.
-const message = (ctx, why) => `agent${ctx?.session?.url ? ` ${ctx.session.url}` : ""}: ${why}`;
+// `ctx.session` ({ url, doc() }), the interface's actor as `ctx.actor.session`;
+// a person's call through the panel has neither.
+const message = (ctx, why) => {
+  const session = ctx?.session?.url ?? ctx?.actor?.session ?? null;
+  return `agent${session ? ` ${session}` : ""}: ${why}`;
+};
 const MADE = { tool: "openfoam", version: TOOL_VERSION };
 /** The task client, or a refusal saying the Tasks package isn't here. */
 async function taskClient() {
@@ -109,7 +115,7 @@ const range = (lo, hi) => `${m3(lo)}…${m3(hi)}`;
 
 function hullText(c) {
   const hf = c.hullField;
-  if (!hf?.url) return "Hull: none linked. Link one with openfoam_case { case, hull: <automerge: URL of a 3D file or hull document> }.";
+  if (!hf?.url) return "Hull: none linked. Link one with openfoam_link { hull: <automerge: URL of a 3D file or hull document> }.";
   const r = c.result;
   if (!r?.ok) return `Hull: ${hf.url}, which can't be read here: ${r?.error ?? "unknown error"}.`;
   const m = c.model;
@@ -170,7 +176,7 @@ function expectText(c) {
 }
 
 function serverText(tasks, sv) {
-  if (!sv.url) return "Server: none. Set one with openfoam_case { case, server: <the task queue URL the OpenFOAM host printed> }.";
+  if (!sv.url) return "Server: none. Set one with openfoam_link { server: <the task queue URL the OpenFOAM host printed> }.";
   if (sv.error) return `Server: ${sv.url}: ${sv.error}.`;
   const by = tasks.servedBy(sv.pools);
   const q = tasks.queueCounts(sv.doc, sv.pools);
@@ -191,8 +197,8 @@ function report(c, { head = null } = {}) {
     problems.length ? `Setup as stored: ${problems.join("; ")}. openfoam_setup writes it as shown above.` : null,
     expectText(c),
     serverText(c.tasks, c.server),
-    `Runs: ${runs}${runs ? ": openfoam_results { case } tabulates them" : ""}.`,
-    blocker ? `Not ready to run: ${blocker}` : `Ready: openfoam_run { case } asks for a run at ${formatSpeed(c.setup.speed)}, or pass \`speeds\` for a sweep.`,
+    `Runs: ${runs}${runs ? ": openfoam_results tabulates them" : ""}.`,
+    blocker ? `Not ready to run: ${blocker}` : `Ready: openfoam_run asks for a run at ${formatSpeed(c.setup.speed)}, or pass \`speeds\` for a sweep.`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -252,7 +258,7 @@ export const caseTool = {
         if (partsChanged) changes.push("parts back to the default (what meets the water)");
       } else {
         if (!Array.isArray(input.parts) || !input.parts.length || input.parts.some((p) => typeof p !== "string"))
-          throw new Error('`parts` is a list of part names, exactly as openfoam_case lists them, or "default".');
+          throw new Error('`parts` is a list of part names, exactly as openfoam_report lists them, or "default".');
         partsChanged = JSON.stringify(hf.parts ?? null) !== JSON.stringify(input.parts);
         hf.parts = [...input.parts];
         if (partsChanged) changes.push(`hull parts: ${input.parts.join(", ")}`);
@@ -297,11 +303,6 @@ export const caseTool = {
     const after = { ...c, doc: handle.doc(), hullField: hf, server: serverUrl ? await openServer(ctx, tasks, serverUrl) : c.server };
     const text = report(after, { head: changes.length ? `Done: ${changes.join("; ")}.` : null });
     return made ? { text, doc: made } : text;
-  },
-  summarize(input) {
-    if (!input?.case) return `new OpenFOAM case${input?.title ? ` · ${input.title}` : ""}`;
-    const what = ["hull", "parts", "bow", "server", "title"].filter((k) => input[k] !== undefined);
-    return what.length ? `OpenFOAM case · set ${what.join(", ")}` : "OpenFOAM case · inspect";
   },
 };
 
@@ -401,14 +402,6 @@ export const setupTool = {
     const c = await loadCase(ctx, tasks, handle);
     return report(c, { head: differs ? `Done: ${changes.join("; ") || "wrote the setup as shown"}.` : "Nothing changed: the setup already reads so." });
   },
-  summarize(input) {
-    const bits = [];
-    if (input?.speed !== undefined) bits.push(typeof input.speed === "string" ? input.speed : `${input.speed?.value} ${input.speed?.unit}`);
-    if (input?.analysis) bits.push(input.analysis);
-    if (input?.float?.mass !== undefined) bits.push(`float ${typeof input.float.mass === "string" ? input.float.mass : `${input.float.mass?.value} ${input.float.mass?.unit}`}`);
-    if (input?.mesh) bits.push(input.mesh);
-    return `OpenFOAM setup${bits.length ? ` · ${bits.join(", ")}` : ""}`;
-  },
 };
 
 // ---------------------------------------------------------------- openfoam_run
@@ -429,7 +422,7 @@ export const runTool = {
     }
     const c = await loadCase(ctx, tasks, handle);
     const blocker = blockerOf(c);
-    if (blocker) throw new Error(`Can't run yet: ${blocker} (openfoam_case reports the case).`);
+    if (blocker) throw new Error(`Can't run yet: ${blocker} (openfoam_report reports the case).`);
     const setups = (speeds ?? [c.setup.speed]).map((speed) => normalizeSetup({ ...c.setup, speed }));
     const handles = await queueRuns(ctx.repo, {
       tasks,
@@ -452,9 +445,6 @@ export const runTool = {
       `Roughly: ${c.setup.mode === "free-surface" ? "a free-surface run takes tens of minutes" : "a double-body run takes about a minute"} on a laptop once it starts; runs go one after another unless the machine runs several at once.`,
     ];
     return { text: lines.join("\n"), made: handles.map((h) => ({ url: h.url, name: h.doc().title, kind: RUN_TYPE })) };
-  },
-  summarize(input) {
-    return `OpenFOAM run${Array.isArray(input?.speeds) ? ` · sweep of ${input.speeds.length}` : ""}`;
   },
 };
 
@@ -488,9 +478,6 @@ export const resultsTool = {
       }),
     );
     return `${head}${resultsTable(runs)}`;
-  },
-  summarize(input) {
-    return `OpenFOAM results · ${Array.isArray(input?.runs) ? `${input.runs.length} runs` : "a case"}`;
   },
 };
 
@@ -528,8 +515,5 @@ export const stopTool = {
       } else lines.push(`${url}: its queue no longer lists it, so there's nothing to cancel; openfoam_results says how it ended.`);
     }
     return lines.join("\n");
-  },
-  summarize(input) {
-    return `OpenFOAM ${input?.keep ? "finish" : "cancel"} · ${input?.runs?.length ?? 0} runs`;
   },
 };

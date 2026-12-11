@@ -20,8 +20,10 @@
 
 import { defaultsOf } from "../providers/index.js"
 import { DEFAULT_PROVIDER_ID } from "../session/schema.js"
+import { goalOf, goalSlice, checkPrompt } from "./brief-prompt.js"
 
-export const TIERS = ["deep", "standard", "fast"]
+import { TIERS, DEFAULT_STEP_BUDGETS, EDITABLE } from "./constants.js"
+export { TIERS, DEFAULT_STEP_BUDGETS, EDITABLE }
 
 /** The tool a step asks its orchestrator for more work with. It writes nothing: the call is the request. */
 export const REQUEST_TOOL_ID = "workflow_request"
@@ -57,10 +59,9 @@ export const DEFAULT_LIMITS = { parallel: 3, hostParallel: 1, steps: 24, cost: 2
 /**
  * What a step may spend, in dollars, unless the orchestrator gives it a
  * budget of its own. A step that spends its budget stops and waits for the
- * orchestrator to decide (workflow_budget, workflow_stop): a weak model going
+ * orchestrator to decide (workflow_change's budget op, workflow_stop): a weak model going
  * round in circles spends its own allowance, not the whole workflow's.
  */
-export const DEFAULT_STEP_BUDGETS = { deep: 5, standard: 2, fast: 0.5 }
 
 /** What a step's session starts with, in dollars: the step's own budget, or its tier's. */
 export function startBudget(step) {
@@ -158,13 +159,16 @@ const ID = /^[a-z0-9][a-z0-9_-]{0,39}$/i
 const TOOL_ID = /^[A-Za-z][A-Za-z0-9_:.-]{0,79}$/
 
 /** Seed a plan document. Runs inside a change. Steps must already be valid. */
-export function initPlan(doc, { title, goal, subject = null, sessionUrl = null, tiers = {}, limits = {}, steps = [], sourcesFolderUrl = null }) {
+export function initPlan(doc, { title, goal, subject = null, sessionUrl = null, tiers = {}, limits = {}, steps = [], sourcesFolderUrl = null, briefUrl = null }) {
   doc["@patchwork"] = { type: "agent-workflow" }
   doc.schemaVersion = PLAN_VERSION
   doc.title = title
   doc.goal = goal
   doc.subject = subject
   doc.sessionUrl = sessionUrl
+  // The brief it pursues (BRIEF.md): its steps may name a goal, and the
+  // driver adds checks of those goals.
+  doc.briefUrl = briefUrl
   doc.status = PLAN.running
   doc.runs = 1
   doc.tiers = { ...DEFAULT_TIER_MODELS, ...tiers }
@@ -195,8 +199,12 @@ export function newStep(step) {
   if (step.budget != null) out.budget = Number(step.budget)
   if (step.tools?.length) out.tools = [...new Set(step.tools)]
   if (step.subject) out.subject = step.subject
+  if (step.goal) out.goal = step.goal
   return out
 }
+
+/** A check of a goal, which the driver adds and nobody else (BRIEF.md, *Checks*). */
+export const isCheckStep = (step) => step?.kind === "check"
 
 /**
  * Why these steps cannot be added to this plan; empty when they can.
@@ -236,8 +244,10 @@ export function validateSteps(plan, incoming) {
   const cycle = findCycle([...byId.values()])
   if (cycle) errors.push(`These steps depend on each other in a circle: ${cycle.join(" → ")}.`)
 
-  if (existing.length + incoming.length > limit) {
-    errors.push(`That makes ${existing.length + incoming.length} steps; this workflow allows ${limit}.`)
+  // Checks are the driver's, not the orchestrator's: they do not count.
+  const counted = existing.filter((s) => !isCheckStep(s)).length
+  if (counted + incoming.length > limit) {
+    errors.push(`That makes ${counted + incoming.length} steps; this workflow allows ${limit}.`)
   }
   return errors
 }
@@ -261,6 +271,8 @@ export function stepFieldErrors(step, at = "the step") {
     if (typeof step.subject !== "string" || !step.subject.startsWith("automerge:")) errors.push(`${at}: 'subject' must be a document's automerge: URL.`)
     else if (step.access === "web") errors.push(`${at}: a research step has no document of the person's, so it takes no 'subject'; put what it needs in its prompt.`)
   }
+  if (step.goal != null && step.goal !== "" && (typeof step.goal !== "string" || !ID.test(step.goal))) errors.push(`${at}: 'goal' must be the id of a goal in the brief.`)
+  if (step.goal && step.access === "web") errors.push(`${at}: a research step is handed nothing of the person's, the brief included; give the goal to the full step that uses what it finds.`)
   return errors
 }
 
@@ -588,8 +600,9 @@ export function reopenErrors(plan, ids) {
   for (const id of ids) {
     const step = (plan.steps ?? []).find((s) => s.id === id)
     if (!step) errors.push(`No step '${id}' in this workflow.`)
+    else if (isCheckStep(step)) errors.push(`'${id}' is a check of a goal. A check is never continued, since it must come fresh to the work: ask for a new one with brief_check.`)
     else if (step.status === STEP.running) errors.push(`'${id}' is running; it is not closed. Tell it what changed with workflow_answer if it asks, or stop it first.`)
-    else if (step.status === STEP.pending) errors.push(`'${id}' has not ${step.reopen ? "started again" : "started"} yet; edit it with workflow_edit_steps instead.`)
+    else if (step.status === STEP.pending) errors.push(`'${id}' has not ${step.reopen ? "started again" : "started"} yet; edit it with workflow_change (op edit) instead.`)
   }
   return errors
 }
@@ -641,6 +654,9 @@ export function reopenSteps(doc, ids, { note, cascade = false, now = Date.now(),
       for (const dependant of dependantsOf(doc, from)) {
         if (seen.has(dependant.id)) continue
         seen.add(dependant.id)
+        // A check is never continued: once the work it judged is done again,
+        // the driver adds a fresh one (brief.js checkNeeded).
+        if (isCheckStep(dependant)) continue
         // A failed or cancelled step stays closed: reopening it is a decision
         // of its own. A pending one waits anyway; what it holds up may not.
         if (dependant.status === STEP.failed || dependant.status === STEP.cancelled) continue
@@ -662,6 +678,7 @@ export function keepErrors(plan, ids) {
   return ids.flatMap((id) => {
     const step = (plan.steps ?? []).find((s) => s.id === id)
     if (!step) return [`No step '${id}' in this workflow.`]
+    if (isCheckStep(step)) return [`'${id}' is a check of a goal; a check of work that has changed is not kept — a fresh one is added when the work is done again.`]
     if (step.status !== STEP.done) return [`'${id}' is ${step.status}; only a done step has a result to keep.`]
     if (!staleInputs(plan, step).length) return [`'${id}' is up to date; there is nothing to keep.`]
     const changed = staleInputs(plan, step).filter((dep) => (plan.steps ?? []).find((s) => s.id === dep)?.status !== STEP.done)
@@ -687,14 +704,13 @@ export function keepSteps(doc, ids) {
 
 // ---------------------------------------------------------------- editing
 
-/** What workflow_edit_steps may change, on a step that has not started. */
-export const EDITABLE = ["title", "prompt", "why", "after", "where", "tier", "budget", "access", "tools", "subject"]
+/** What workflow_change's edit op may change, on a step that has not started. */
 
 /**
  * Why these edits cannot be made; empty when they can. A step may be edited
  * while pending; one reopened and waiting to continue takes only `after`,
  * since its session already has its prompt (say what changed in the reopen
- * note instead) and its budget (raise it with workflow_budget). The whole
+ * note instead) and its budget (raise it with workflow_change's budget op). The whole
  * graph is checked as it would be after.
  */
 export function editErrors(plan, edits) {
@@ -707,6 +723,10 @@ export function editErrors(plan, edits) {
       errors.push(`No step '${edit?.id}' in this workflow.`)
       continue
     }
+    if (isCheckStep(step)) {
+      errors.push(`'${edit.id}' is a check of a goal, which the workflow writes from the brief; it is not edited.`)
+      continue
+    }
     if (step.status !== STEP.pending) {
       errors.push(`'${edit.id}' is ${step.status}; only a step that has not started can be edited. Reopen it first (workflow_reopen) to change what it depends on.`)
       continue
@@ -717,7 +737,7 @@ export function editErrors(plan, edits) {
     if (step.sessionUrl) {
       const fixed = fields.filter((k) => !["after", "budget"].includes(k))
       if (fixed.length) errors.push(`'${edit.id}' was reopened and continues its own session, which already has its ${fixed.join(", ")}; put what changed in the reopen note.`)
-      if (fields.includes("budget")) errors.push(`'${edit.id}' was reopened and continues its own session, whose budget is the session's; give it more with workflow_budget.`)
+      if (fields.includes("budget")) errors.push(`'${edit.id}' was reopened and continues its own session, whose budget is the session's; give it more with workflow_change (op budget).`)
     }
     const merged = { ...step, ...Object.fromEntries(fields.filter((k) => EDITABLE.includes(k)).map((k) => [k, edit[k]])) }
     errors.push(...stepFieldErrors(merged, `'${edit.id}'`))
@@ -745,6 +765,9 @@ export function editSteps(doc, edits) {
       else if (key === "subject") {
         if (edit.subject) step.subject = edit.subject
         else delete step.subject
+      } else if (key === "goal") {
+        if (edit.goal) step.goal = edit.goal
+        else delete step.goal
       } else if (key === "tools") {
         if (edit.tools?.length) step.tools = [...new Set(edit.tools)]
         else delete step.tools
@@ -935,7 +958,13 @@ export const WITHHELD = "(ran with the person's documents; its result is not pas
  * is it told where any session is: a session's URL leads to its plan, and the
  * plan to everything.
  */
-export function stepPrompt(plan, step) {
+export function stepPrompt(plan, step, { brief = null, produced = [] } = {}) {
+  // A check is written from the brief alone, not from anything the
+  // orchestrator said (BRIEF.md, *Checks*).
+  if (isCheckStep(step)) {
+    const goal = goalOf(brief, step.goal)
+    return goal ? checkPrompt(brief, goal, produced) : `The goal '${step.goal}' this check was for is no longer in the brief. Say so and stop.`
+  }
   const web = step.access === "web"
   const byId = new Map((plan.steps ?? []).map((s) => [s.id, s]))
   const lines = [
@@ -947,6 +976,8 @@ export function stepPrompt(plan, step) {
     `## Your step: ${step.title}`,
     ``,
     step.prompt,
+    // A step pursuing a goal of the brief is handed the brief's slice for it.
+    ...(step.goal && goalOf(brief, step.goal) ? [``, goalSlice(brief, goalOf(brief, step.goal))] : []),
     // Cancelled before it began, then reopened: it starts fresh, told why.
     ...(step.reopen?.note ? [``, `## Note`, ``, String(step.reopen.note)] : []),
   ]

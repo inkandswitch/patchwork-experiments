@@ -1,12 +1,13 @@
-// The agent's tools, as plain data: descriptions and input schemas, which the
-// agent reads before it loads anything. Import-free, like everything
-// src/index.js imports (it is evaluated in a worker and structuredClone'd).
-// The executors are in src/agent-tools.js; src/agent-tools.test.js checks
-// that every input they read is declared here, and that the lists copied
-// here (units, materials, the most modes) are the ones the model uses.
+// The study interface's methods (agent/INTERFACES.md), as plain data:
+// descriptions and argument schemas, which the agent reads before it loads
+// anything. Import-free, like everything src/index.js imports (it is
+// evaluated in a worker and structuredClone'd). The code is in
+// src/interface.js over the executors in src/agent-tools.js;
+// src/agent-tools.test.js checks that every input they read is declared here,
+// and that the lists copied here (units, materials, the most modes) are the
+// ones the model uses.
 
 const URL_OF = (what) => ({ type: "string", description: `automerge: URL of ${what}.` });
-const STUDY = URL_OF("the FEA study (fea_study makes one)");
 
 const UNITS = {
   force: ["N", "kN", "MN", "lbf", "kgf"],
@@ -25,7 +26,7 @@ const QUANTITY = (dimension, example, what) => ({
 const FACES = {
   type: "array",
   items: { type: "integer", minimum: 0 },
-  description: "Face numbers of the study's part, exactly as fea_study lists them (each with what it is: flat or round, its size, which way it faces, where it is).",
+  description: "Face numbers of the study's part, exactly as fea_report lists them (each with what it is: flat or round, its size, which way it faces, where it is).",
 };
 const VECTOR = { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 };
 const DIRECTION = {
@@ -34,8 +35,8 @@ const DIRECTION = {
 };
 const GRAVITY_DIRECTION = { ...VECTOR, description: "Which way gravity pulls, in the part's frame, where y is up: [0, -1, 0] is down (the default)." };
 const ONE_OR_MORE = (item, what) => ({ description: `${what}: one, or a list of them.`, anyOf: [item, { type: "array", items: item }] });
-const ID = { type: "string", description: "Its id, as fea_study lists it in [brackets]." };
-const IDS = (what) => ({ description: `The id of ${what} to remove (fea_study lists them in [brackets]), or a list of ids.`, anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] });
+const ID = { type: "string", description: "Its id, as fea_report lists it in [brackets]." };
+const IDS = (what) => ({ description: `The id of ${what} to remove (fea_report lists them in [brackets]), or a list of ids.`, anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] });
 
 const MATERIAL_IDS = ["steel", "stainless-316", "aluminium-6061", "aluminium-5083", "titanium", "bronze", "pla", "petg", "abs", "nylon", "fir", "plywood"];
 const MAX_MODES = 40;
@@ -81,20 +82,54 @@ const UPDATE_LOAD = {
   properties: { id: ID, name: { type: "string" }, faces: { ...FACES, description: `${FACES.description} Replaces its faces.` }, ...FORCE_FIELDS, ...PRESSURE_FIELD, ...GRAVITY_FIELDS },
 };
 
-export const AGENT_TOOLS = [
-  {
-    type: "agent:tool",
-    id: "fea_study",
-    name: "FEA study",
+export const METHODS = {
+  study: {
+    kind: "create",
+    title: "FEA study",
     where: "host",
     risk: "edit",
+    present: { verb: "make a study", detail: "title" },
     description:
-      "Finite element analysis (CalculiX) of one solid part: how much it bends and how hard it is stressed under the loads you put on it, or how it vibrates. Make a study, or link or re-read its part, choose its server, and report it. With no `study`, makes one (filed in `folder` if given). `part` links the solid to analyse: an OpenSCAD or CAD model, a GLB or STL file document, or an object's render from a scene; null unlinks it. `reread` reads the linked model again after it changed (supports and loads move onto the faces that are still alike; the report says which lost faces). `server` is a task queue an FEA host serves (null: none). Every call reports the study: the part (its size x × y × z in the part's frame, where y is up; volume; mass in the current material; whether it is a closed solid, and if not why; whether the model changed since it was read), its FACES, each with its number and what it is (\"face 3: flat, 40 mm × 5 mm, facing −x; area …; centre (x, y, z)\"), the material, the supports and loads with their ids, the mesh and about how many nodes it will be, the server and whether a machine is heard serving it, and what still blocks a run. Face numbers are what fea_setup takes; they hold until the part is read again. A part with more than 60 faces lists its largest 60: `faces: \"all\"` lists every one, `facing` lists only those facing one way. With only `study`, it just reports.",
-    input_schema: {
+      "Finite element analysis (CalculiX) of one solid part: how much it bends and how hard it is stressed under the loads you put on it, or how it vibrates. Make a study (filed in `folder` if given), and report it. `part` links the solid to analyse: an OpenSCAD or CAD model, a GLB or STL file document, or an object's render from a scene. `server` is a task queue an FEA host serves (null: none). The report says the part (its size x × y × z in the part's frame, where y is up; volume; mass in the current material; whether it is a closed solid, and if not why), its FACES, each with its number and what it is (\"face 3: flat, 40 mm × 5 mm, facing −x; area …; centre (x, y, z)\"), the material, the mesh, the server and whether a machine is heard serving it, and what still blocks a run. Face numbers are what fea_setup takes; they hold until the part is read again. Change an existing study's part, server or runs with fea_link; report it again with fea_report.",
+    args: {
       type: "object",
       properties: {
-        study: STUDY,
-        folder: URL_OF("a folder to file a new study in"),
+        folder: URL_OF("a folder to file the new study in"),
+        title: { type: "string", description: "The study's name." },
+        part: { type: "string", description: "automerge: URL of the solid to analyse (an OpenSCAD or CAD model, a GLB or STL file, a scene render)." },
+        server: { type: "string", description: "automerge: URL of a task queue an FEA host serves (the host prints it when it starts)." },
+        faces: { type: "string", enum: ["largest", "all"], description: 'Which faces the report lists: "largest" (the default: the 60 largest by area, when there are more), or "all".' },
+        facing: { type: "string", enum: ["+x", "-x", "+y", "-y", "+z", "-z", "curved"], description: "List only the faces facing this way (within 10°; y is up), or only the curved ones." },
+      },
+    },
+  },
+  report: {
+    kind: "read",
+    title: "Report an FEA study",
+    where: "host",
+    risk: "read",
+    present: { verb: "inspect study" },
+    description:
+      "Report an FEA study: the part (its size x × y × z in the part's frame, where y is up; volume; mass in the current material; whether it is a closed solid, and if not why; whether the model changed since it was read), its FACES, each with its number and what it is (\"face 3: flat, 40 mm × 5 mm, facing −x; area …; centre (x, y, z)\"), the material, the supports and loads with their ids, the mesh and about how many nodes it will be, the server and whether a machine is heard serving it, and what still blocks a run. Face numbers are what fea_setup takes; they hold until the part is read again. A part with more than 60 faces lists its largest 60: `faces: \"all\"` lists every one, `facing` lists only those facing one way.",
+    args: {
+      type: "object",
+      properties: {
+        faces: { type: "string", enum: ["largest", "all"], description: 'Which faces the report lists: "largest" (the default: the 60 largest by area, when there are more), or "all".' },
+        facing: { type: "string", enum: ["+x", "-x", "+y", "-y", "+z", "-z", "curved"], description: "List only the faces facing this way (within 10°; y is up), or only the curved ones." },
+      },
+    },
+  },
+  link: {
+    kind: "change",
+    title: "Link an FEA study's part and server",
+    where: "host",
+    risk: "edit",
+    present: { verb: "link", detail: "part" },
+    description:
+      "Link or re-read an FEA study's part, choose its server, and choose which run it shows; then report it as fea_report does. `part` links the solid to analyse: an OpenSCAD or CAD model, a GLB or STL file document, or an object's render from a scene; null unlinks it. `reread` reads the linked model again after it changed (supports and loads move onto the faces that are still alike; the report says which lost faces). `server` is a task queue an FEA host serves (null: none). Everything is checked first; a refusal writes nothing.",
+    args: {
+      type: "object",
+      properties: {
         title: { type: "string", description: "The study's name." },
         part: { type: ["string", "null"], description: "automerge: URL of the solid to analyse (an OpenSCAD or CAD model, a GLB or STL file, a scene render), or null to unlink it." },
         reread: { type: "boolean", description: "Read the linked model again (after it changed): its faces are split afresh and numbered again." },
@@ -105,23 +140,18 @@ export const AGENT_TOOLS = [
         facing: { type: "string", enum: ["+x", "-x", "+y", "-y", "+z", "-z", "curved"], description: "List only the faces facing this way (within 10°; y is up), or only the curved ones." },
       },
     },
-    async load() {
-      return (await import("./agent-tools.js")).studyTool;
-    },
   },
-  {
-    type: "agent:tool",
-    id: "fea_setup",
-    name: "Set up an FEA study",
+  setup: {
+    kind: "change",
+    title: "Set up an FEA study",
     where: "worker",
     risk: "edit",
+    present: { verb: "set up" },
     description:
-      `Change an FEA study's setup: the analysis, the material, the mesh, and how the part is held (supports) and loaded (loads), all on face numbers from fea_study's report. A quantity is a value with its unit: "250 N" or { "value": 250, "unit": "N" }; a bare number is refused. Directions are in the part's frame, where y is up. Fields left out keep their values. One call may make several changes; they are applied in this order: analysis, modes, material, mesh, remove_support, remove_load, update_support, update_load, add_support, add_load. Every change is checked first and written together, as one change: if any is refused, nothing is written and the refusal says what is allowed. Out-of-range or unknown values are refused, never clamped. Reports the study as fea_study does (without the face list), with the ids of what it added.`,
-    input_schema: {
+      `Change an FEA study's setup: the analysis, the material, the mesh, and how the part is held (supports) and loaded (loads), all on face numbers from fea_report. A quantity is a value with its unit: "250 N" or { "value": 250, "unit": "N" }; a bare number is refused. Directions are in the part's frame, where y is up. Fields left out keep their values. One call may make several changes; they are applied in this order: analysis, modes, material, mesh, remove_support, remove_load, update_support, update_load, add_support, add_load. Every change is checked first and written together, as one change: if any is refused, nothing is written and the refusal says what is allowed. Out-of-range or unknown values are refused, never clamped. Reports the study as fea_report does (without the face list), with the ids of what it added.`,
+    args: {
       type: "object",
-      required: ["study"],
       properties: {
-        study: STUDY,
         analysis: { type: "string", enum: ["static", "modal"], description: "static: stress and deflection under the loads. modal: the ways it vibrates on its own, and their frequencies (loads are not used)." },
         modes: { type: "integer", minimum: 1, maximum: MAX_MODES, description: `How many ways of vibrating a modal analysis finds: 1 to ${MAX_MODES}.` },
         material: {
@@ -157,62 +187,47 @@ export const AGENT_TOOLS = [
         remove_load: IDS("a load"),
       },
     },
-    async load() {
-      return (await import("./agent-tools.js")).setupTool;
-    },
   },
-  {
-    type: "agent:tool",
-    id: "fea_run",
-    name: "Run an FEA study",
+  run: {
+    kind: "do",
+    title: "Run an FEA study",
     where: "worker",
     risk: "edit",
+    present: { verb: "run" },
     description:
-      "Run the study as it is set up, on its server: a new run document freezes the setup and the part as they are now and is asked of the server's queue. Refused, with what is missing, when something blocks it (fea_study lists what does) or no machine is heard serving the queue. Returns the run's URL, about how big its mesh will be, and exactly what to watch to wait for it: its [\"status\"] field, with doc_watch, until it is done, failed or cancelled. Then fea_results.",
-    input_schema: {
+      "Run the study as it is set up, on its server: a new run document freezes the setup and the part as they are now and is asked of the server's queue. Refused, with what is missing, when something blocks it (fea_report lists what does) or no machine is heard serving the queue. Returns the run's URL, about how big its mesh will be, and exactly what to watch to wait for it: its [\"status\"] field, with doc_watch, until it is done, failed or cancelled. Then fea_results.",
+    args: {
       type: "object",
-      required: ["study"],
-      properties: { study: STUDY },
-    },
-    async load() {
-      return (await import("./agent-tools.js")).runTool;
+      properties: {},
     },
   },
-  {
-    type: "agent:tool",
-    id: "fea_results",
-    name: "FEA results",
+  results: {
+    kind: "read",
+    title: "FEA results",
     where: "worker",
     risk: "read",
+    present: { verb: "read results" },
     description:
       "What FEA runs found: one table (status, highest stress, safety factor against yield, largest movement, first mode's frequency, nodes), then for each run its URL, what it was asked (analysis, material, supports, loads, mesh), and for a finished run every figure (stress and where, movement and where, each support's force, the loads as applied, the checks that forces balance and energy agrees, mass, the mesh) and the notes a person sees beside them; a line for each run that failed (at which stage, and why), was cancelled, or hasn't finished. Lengths, stresses and forces carry their units. At most 40 runs.",
-    input_schema: {
+    args: {
       type: "object",
       properties: {
-        runs: { type: "array", items: { type: "string" }, description: "automerge: URLs of runs (fea_run returns them)." },
-        study: { type: "string", description: "automerge: URL of a study: all its runs, oldest first (the latest 40)." },
+        runs: { type: "array", items: { type: "string" }, description: "automerge: URLs of runs (fea_run returns them). Left out: all of the study's runs, oldest first (the latest 40); or the one run, when called on a run." },
       },
     },
-    async load() {
-      return (await import("./agent-tools.js")).resultsTool;
-    },
   },
-  {
-    type: "agent:tool",
-    id: "fea_stop",
-    name: "Stop FEA runs",
+  stop: {
+    kind: "do",
+    title: "Stop FEA runs",
     where: "worker",
     risk: "edit",
+    present: { verb: "cancel runs" },
     description: "Cancel runs that haven't finished: one waiting never starts; one running is stopped by the machine running it, which keeps nothing, and its status then says cancelled. A run that has already finished, failed or been cancelled is left as it is.",
-    input_schema: {
+    args: {
       type: "object",
-      required: ["runs"],
       properties: {
-        runs: { type: "array", items: { type: "string" }, description: "automerge: URLs of the runs to cancel." },
+        runs: { type: "array", items: { type: "string" }, description: "automerge: URLs of the runs to cancel. Left out when called on a run: that run." },
       },
     },
-    async load() {
-      return (await import("./agent-tools.js")).stopTool;
-    },
   },
-];
+};

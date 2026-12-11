@@ -1,20 +1,22 @@
-// The study, handed to the agent: five `agent:tool` executors over the same
-// model the study tool's controls call (src/study-model.js), so neither has
-// to drive the other and both get the same refusals in the same words.
-// Their descriptions and schemas are plain JSON in src/agent-meta.js (the
-// agent reads them before it loads anything); src/agent-tools.test.js keeps
-// the two in step.
+// The study interface's executors (src/interface.js is the interface: its
+// methods call these with the study's URL as `study`). They work over the
+// same model the study tool's controls call (src/study-model.js), so neither
+// has to drive the other and both get the same refusals in the same words.
+// The methods' descriptions and schemas are plain JSON in src/agent-meta.js
+// (the agent reads them before it loads anything); src/agent-tools.test.js
+// keeps the two in step.
 //
-//   fea_study    make a study, link or re-read its part, choose its server, the
-//                run it shows; reports the part and every face by number
-//   fea_setup    analysis, modes, material, mesh, supports and loads on faces;
-//                all checked first, written as one change or not at all
-//   fea_run      ask the server for a run; says which path to watch
-//   fea_results  the runs table, each finished run's figures and notes
-//   fea_stop     cancel runs
+//   studyTool    fea_study (create), fea_report (read), fea_link (change): make
+//                a study, link or re-read its part, choose its server, the run
+//                it shows; reports the part and every face by number
+//   setupTool    fea_setup: analysis, modes, material, mesh, supports and loads
+//                on faces; all checked first, written as one change or not at all
+//   runTool      fea_run: ask the server for a run; says which path to watch
+//   resultsTool  fea_results: the runs table, each finished run's figures and notes
+//   stopTool     fea_stop: cancel runs
 //
 // Every input is something another tool produces: automerge: URLs, numbers
-// with their units, face numbers and ids that fea_study's report lists.
+// with their units, face numbers and ids that fea_report lists.
 // Every write is a change whose message names the agent session and what it
 // did. The Tasks package's client (the library tasks-next) is had when a tool
 // runs, and refused, not waited for, where that package isn't installed.
@@ -34,8 +36,12 @@ import * as model from "./study-model.js";
 
 /** The change message: who (the agent, which session) and what. */
 // The session is the agent's to name: its tool context gives it as
-// `ctx.session` ({ url, doc() }), and has no other field for it.
-const message = (ctx, why) => `agent${ctx?.session?.url ? ` ${ctx.session.url}` : ""}: ${why}`;
+// `ctx.session` ({ url, doc() }), the interface's actor as `ctx.actor.session`;
+// a person's call through the panel has neither.
+const message = (ctx, why) => {
+  const session = ctx?.session?.url ?? ctx?.actor?.session ?? null;
+  return `agent${session ? ` ${session}` : ""}: ${why}`;
+};
 /** Who asked, for the run doc. */
 const BY = "agent";
 /** How many faces a report lists unless asked for all. */
@@ -72,11 +78,18 @@ async function findTyped(ctx, url, type, label, hint) {
   return h;
 }
 
+/** A plain copy of the context, inherited fields too (the interface's actor sits over the caller's context). */
+const flat = (ctx) => {
+  const out = {};
+  for (const k in ctx) out[k] = ctx[k];
+  return out;
+};
+
 /** The tool's context with the Tasks package's client beside it, as `tasks`. */
 async function withTasks(ctx) {
   const library = await getRegistry("patchwork:library").load("tasks-next");
   if (!library) throw new Error("This needs the Tasks package, which is not installed here.");
-  return { ...ctx, tasks: library.module };
+  return { ...flat(ctx), tasks: library.module };
 }
 
 const findStudy = (ctx, input) => findTyped(ctx, urlOf(input, "study", "the automerge: URL of an FEA study (fea_study makes one)"), STUDY_TYPE, "an FEA study", "fea_study makes one.");
@@ -206,16 +219,16 @@ function pickFaces(part, { faces = "largest", facing = null } = {}) {
     const keep = new Set([...list].sort((a, b) => b.area - a.area || a.id - b.id).slice(0, MAX_FACES).map((f) => f.id));
     const total = list.length;
     list = list.filter((f) => keep.has(f.id));
-    which = `the largest ${MAX_FACES} of ${total}${which ? `, ${which}` : ""}, by area; fea_study { study, faces: "all" } lists every one, or \`facing\` ("+x" … "-z", "curved") only those facing one way`;
+    which = `the largest ${MAX_FACES} of ${total}${which ? `, ${which}` : ""}, by area; fea_report { faces: "all" } lists every one, or \`facing\` ("+x" … "-z", "curved") only those facing one way`;
   } else if (which) which = `${list.length} of them, ${which}`;
   return { list, which };
 }
 
 function partText(c, { listFaces = true, faces, facing } = {}) {
   const p = c.doc.part;
-  if (!p?.url) return "Part: none linked. Link one with fea_study { study, part: <automerge: URL of an OpenSCAD or CAD model, a GLB or STL file, or a scene render> }.";
+  if (!p?.url) return "Part: none linked. Link one with fea_link { part: <automerge: URL of an OpenSCAD or CAD model, a GLB or STL file, or a scene render> }.";
   const part = c.part;
-  if (!part) return `Part: “${p.title ?? "part"}” (${p.url}), but its kept copy couldn't be loaded${c.partError ? ` (${c.partError})` : ""}: fea_study { study, reread: true } reads it again.`;
+  if (!part) return `Part: “${p.title ?? "part"}” (${p.url}), but its kept copy couldn't be loaded${c.partError ? ` (${c.partError})` : ""}: fea_link { reread: true } reads it again.`;
   const L = lengths(part);
   const dims = [0, 1, 2].map((k) => part.box.max[k] - part.box.min[k]);
   const m = c.setup.material;
@@ -227,14 +240,14 @@ function partText(c, { listFaces = true, faces, facing } = {}) {
   for (const note of part.notes) lines.push(`  note: ${note}.`);
   lines.push(
     c.changed === true
-      ? "  The model has changed since it was read: fea_study { study, reread: true } reads it again (supports and loads move onto the faces still alike)."
+      ? "  The model has changed since it was read: fea_link { reread: true } reads it again (supports and loads move onto the faces still alike)."
       : c.changed === false
         ? "  The model hasn't changed since it was read."
         : "  Whether the model changed since it was read can't be told here.",
   );
   const tris = (part.tris.length / 3).toLocaleString("en");
   if (!listFaces) {
-    lines.push(`  ${part.faces.length} faces (of ${tris} triangles): fea_study { study } lists them.`);
+    lines.push(`  ${part.faces.length} faces (of ${tris} triangles): fea_report lists them.`);
     return lines.join("\n");
   }
   const { list, which } = pickFaces(part, { faces, facing });
@@ -273,7 +286,7 @@ function meshText(c) {
 }
 
 function serverText(sv, tasks) {
-  if (!sv.url) return "Server: none. Choose one with fea_study { study, server: <the queue link the FEA host printed> }.";
+  if (!sv.url) return "Server: none. Choose one with fea_link { server: <the queue link the FEA host printed> }.";
   if (sv.error) return `Server: ${sv.url}: ${sv.error}.`;
   const by = tasks.servedBy(sv.pools);
   const q = tasks.queueCounts(sv.doc, sv.pools);
@@ -283,7 +296,7 @@ function serverText(sv, tasks) {
 
 /** What blocks a run and what to look out for, as the study tool's Run section says it. */
 function readinessOf(c) {
-  const ready = c.part ? readiness(c.setup, c.part) : c.doc.part?.url ? { blocking: ["the study's part couldn't be loaded: fea_study { study, reread: true } reads it again"], warnings: [] } : readiness(c.setup, null);
+  const ready = c.part ? readiness(c.setup, c.part) : c.doc.part?.url ? { blocking: ["the study's part couldn't be loaded: fea_link { reread: true } reads it again"], warnings: [] } : readiness(c.setup, null);
   const blocking = [...ready.blocking];
   if (!c.server.url) blocking.push("choose a server");
   else if (c.server.error) blocking.push(`the server ${c.server.error}`);
@@ -306,8 +319,8 @@ function report(c, { head = null, listFaces = true, faces, facing } = {}) {
     meshText(c),
     serverText(c.server, c.tasks),
     problems.length ? `The setup as stored: ${problems.join("; ")}. It reads as shown above.` : null,
-    `Runs: ${runs.length}${runs.length ? `; shown: ${d.selected ?? "none"}. fea_results { study } tabulates them` : ""}.`,
-    ready.blocking.length ? `Not ready to run: ${ready.blocking.map(capital).join(". ")}.` : "Ready: fea_run { study } runs it.",
+    `Runs: ${runs.length}${runs.length ? `; shown: ${d.selected ?? "none"}. fea_results tabulates them` : ""}.`,
+    ready.blocking.length ? `Not ready to run: ${ready.blocking.map(capital).join(". ")}.` : "Ready: fea_run runs it.",
     ready.warnings.length ? `Look out: ${ready.warnings.map(capital).join(". ")}.` : null,
   ]
     .filter(Boolean)
@@ -426,14 +439,9 @@ export const studyTool = {
     }
 
     const c = await loadStudy(ctx, handle);
-    const head = [changes.length ? `Done: ${changes.join("; ")}.` : null, notLinked ? `Not done: ${notLinked}. fea_study { study: "${handle.url}", part } tries again.` : null].filter(Boolean).join("\n");
+    const head = [changes.length ? `Done: ${changes.join("; ")}.` : null, notLinked ? `Not done: ${notLinked}. fea_link { part } tries again.` : null].filter(Boolean).join("\n");
     const text = report(c, { head: head || null, faces: input.faces, facing });
     return made ? { text, doc: made } : text;
-  },
-  summarize(input) {
-    if (!input?.study) return `new FEA study${input?.title ? ` · ${input.title}` : ""}`;
-    const what = ["part", "reread", "server", "title", "select_run", "forget_runs"].filter((k) => input[k] !== undefined);
-    return what.length ? `FEA study · set ${what.join(", ")}` : "FEA study · inspect";
   },
 };
 
@@ -515,7 +523,7 @@ export function setupChanges(input) {
   for (const [kind, field] of [["support", "remove_support"], ["load", "remove_load"]]) {
     if (input[field] === undefined) continue;
     const ids = Array.isArray(input[field]) ? input[field] : [input[field]];
-    if (!ids.length || ids.some((id) => typeof id !== "string")) throw new Error(`\`${field}\` is an id, or a list of ids, as fea_study lists them in [brackets].`);
+    if (!ids.length || ids.some((id) => typeof id !== "string")) throw new Error(`\`${field}\` is an id, or a list of ids, as fea_report lists them in [brackets].`);
     for (const id of ids)
       add(`\`${field}\` ${quote(id)}`, `removed the ${kind} [${id}]`, (m) => {
         const items = normalizeSetup(m.handle.doc().setup)[`${kind}s`];
@@ -531,14 +539,14 @@ export function setupChanges(input) {
   if (input.update_support !== undefined)
     for (const [o, what] of listed(input.update_support, "update_support")) {
       onlyKeys(o, SUPPORT_UPDATE, what);
-      if (typeof o.id !== "string") throw new Error(`${what} needs the support's \`id\`, as fea_study lists it in [brackets].`);
+      if (typeof o.id !== "string") throw new Error(`${what} needs the support's \`id\`, as fea_report lists it in [brackets].`);
       const patch = Object.fromEntries(["name", "kind", "faces"].filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
       add(what, `changed the support [${o.id}]: ${Object.keys(patch).join(", ") || "nothing"}`, (m, part) => unknownId("support")(m, model.updateSupport(m, part, o.id, patch)));
     }
   if (input.update_load !== undefined)
     for (const [o, what] of listed(input.update_load, "update_load")) {
       onlyKeys(o, LOAD_UPDATE, what);
-      if (typeof o.id !== "string") throw new Error(`${what} needs the load's \`id\`, as fea_study lists it in [brackets].`);
+      if (typeof o.id !== "string") throw new Error(`${what} needs the load's \`id\`, as fea_report lists it in [brackets].`);
       const patch = loadPatch(o, LOAD_UPDATE, what);
       add(what, `changed the load [${o.id}]: ${Object.keys(patch).join(", ") || "nothing"}`, (m, part) => {
         const at = normalizeSetup(m.handle.doc().setup).loads[o.id];
@@ -552,7 +560,7 @@ export function setupChanges(input) {
   if (input.add_support !== undefined)
     for (const [o, what] of listed(input.add_support, "add_support")) {
       onlyKeys(o, SUPPORT_ADD, what);
-      if (!Array.isArray(o.faces) || !o.faces.length) throw new Error(`${what} needs \`faces\`: the face numbers it holds, as fea_study lists them.`);
+      if (!Array.isArray(o.faces) || !o.faces.length) throw new Error(`${what} needs \`faces\`: the face numbers it holds, as fea_report lists them.`);
       const kind = o.kind ?? "fixed";
       add(what, `added a ${kind === "slide" ? "sliding" : kind} support`, (m, part) => model.addSupport(m, part, { kind, name: o.name ?? null, faces: o.faces }));
     }
@@ -601,10 +609,6 @@ export const setupTool = {
     c = await loadStudy(ctx, handle);
     return report(c, { head: differs ? `Done: ${said.join("; ")}.` : "Nothing changed: the setup already reads so.", listFaces: false });
   },
-  summarize(input) {
-    const bits = ["analysis", "modes", "material", "mesh", "add_support", "update_support", "remove_support", "add_load", "update_load", "remove_load"].filter((k) => input?.[k] !== undefined);
-    return `FEA setup${bits.length ? ` · ${bits.join(", ")}` : ""}`;
-  },
 };
 
 // ---------------------------------------------------------------- fea_run
@@ -615,7 +619,7 @@ export const runTool = {
     const handle = await findStudy(ctx, input.study);
     const c = await loadStudy(ctx, handle);
     const r = await model.runStudy(modelCtx(ctx, handle, `run the study “${handle.doc().title ?? "FEA study"}”`));
-    if (!r.ok) throw new Error(`Can't run: ${r.error}. Nothing was asked for (fea_study { study } reports the study).`);
+    if (!r.ok) throw new Error(`Can't run: ${r.error}. Nothing was asked for (fea_report reports the study).`);
     const run = (await ctx.repo.find(r.url)).doc();
     const sv = c.server.handle?.doc() ?? c.server.doc;
     const ahead = ctx.tasks.queueCounts(sv, r.pools).listed - 1;
@@ -627,9 +631,6 @@ export const runTool = {
       `To wait, watch it: doc_watch { url: "${r.url}", path: ${JSON.stringify(STATUS_PATH)}, match: "${STATUS_END}" }. Then fea_results { runs: ["${r.url}"] }. fea_stop { runs: ["${r.url}"] } cancels it.`,
     ];
     return { text: lines.filter(Boolean).join("\n"), made: [{ url: r.url, name: run.title, kind: RUN_TYPE }] };
-  },
-  summarize() {
-    return "FEA run";
   },
 };
 
@@ -693,9 +694,6 @@ export const resultsTool = {
     }
     return parts.join("\n");
   },
-  summarize(input) {
-    return `FEA results · ${Array.isArray(input?.runs) ? `${input.runs.length} run${input.runs.length === 1 ? "" : "s"}` : "a study"}`;
-  },
 };
 
 /** A run as a person sees it: its doc, with the status its task gives it (shownRun), from one look at the task. */
@@ -734,8 +732,5 @@ export const stopTool = {
       );
     }
     return lines.join("\n");
-  },
-  summarize(input) {
-    return `FEA cancel · ${input?.runs?.length ?? 0} run${input?.runs?.length === 1 ? "" : "s"}`;
   },
 };

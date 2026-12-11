@@ -1879,3 +1879,65 @@ skips. A read or self call still asks when its tool says to (`alwaysAsk`); the
 burst asked for those already. The repo's refusal to read a session's task
 (kernel/kernel-repo.js) is unchanged, as is everything else that asks.
 
+
+## 2026-12-05: briefs, what a job is for apart from the conversation
+
+A session's transcript held three things at once — working out what is
+wanted, passing on what is known, and steering — and the workflow plan held
+how the work would be done. Nothing held the goals the work could be
+measured against, and long sessions drifted: the last thing said won, and
+work fixed on targets nobody had agreed. Prior art pointed the same way
+(Grosz and Sidner's intentional structure, COLLAGEN's plan tree beside the
+dialogue, Magentic-One's task ledger, and the 39% drop when requirements
+arrive turn by turn, Laban et al.), and at two failures to avoid: people do
+not structure a discussion as they have it, and a spec written up front goes
+stale.
+
+So a brief (BRIEF.md) is a document of its own. The person's calls: the
+lead proposes and a person accepts, whole; it is a datatype of the agent's;
+a goal is judged by a fresh session that sees only the brief and what was
+made, never by the session that pursued it; and the first version has all
+of it, checks included. A brief is one of the documents only the runtime
+writes, so no tool's edit moves the goalposts. A session leading one is
+offered only tools that read, the brief's, the workflow's and the web: the
+discussion cannot do the work. Checks are added by decide() when a goal's
+pursuit is done and that exact thing has not been judged, so each is added at
+most once and only when a step finishes or the brief changes.
+
+Building it found that a burst kept the toolset it began with when the
+session's capabilities changed under it — brief_start, or the Workflows
+switch turned on mid-run. A turn's top now compares the session's
+capabilities with those its tools were built for and prepares them again
+(kernel/burst.js `RETOOL`), and a lead's requests and calls follow the
+session as it stands (`withinLead`).
+
+## 2026-12-06: datatype interfaces
+
+The brief's first real run (a patio) showed the tools getting in the way: the
+agent met an empty brief a person had made, had no verb to take it over,
+searched three times for brief_propose (offered only after brief_start), made a
+second brief, and bundled its whole first draft into one proposal of paragraph
+criteria. Behind it was a pattern: each package invented verbs for its
+documents as global `agent:tool`s — the workflow eleven, the brief five, the
+register six — an object interface emulated one verb at a time, reachable by
+the agent alone. Paul's objections to `patchwork:action` named the two other
+halves: it gave an API with no word on what a document is for or why you would
+call a verb, and each verb was found on its own.
+
+So a datatype's interface (INTERFACES.md) is a `patchwork:skill` — the manual —
+that names its datatype and declares its methods (read, change, do, create).
+The same declaration is an agent's tools, met as a whole when a session meets a
+document of the type; an object in code (the `datatype-interfaces` library);
+and the Interface panel for people. The brief and the workflow are this
+package's own; assumptions, openscad, scene, alloy, web-snapshot, fea and
+openfoam were ported, keeping their tool ids (fea and openfoam split a verb
+that both made and changed a document into create, report and link). Lean's
+`lean_check` stays an `agent:tool`: it checks any `.lean` file, not one
+datatype. Paul's packages (actions, todo, llm, jupyter) are untouched.
+
+The brief took the run's lessons with it: findings (with sources) and
+questions an agent writes at once; everything else one proposal per item; a
+criterion is one test of at most 200 characters; `brief_lead` takes a brief
+over; leading writes a watch on the proposals, so a person's decision wakes
+the lead. `workflow_change` folds add, edit, keep and budget into ops
+rehearsed on a copy and applied all or none.

@@ -27,7 +27,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest"
 import { Repo, initSubduction, parseAutomergeUrl, interpretAsDocumentId, encodeHeads } from "@automerge/automerge-repo"
-import { webCapture } from "./web-capture.js"
+import { capture } from "./web-capture.js"
 import { guardedFetch } from "./guard.js"
 import { keepSource, readable } from "./keep.js"
 import { confine, scopedRepo, CONFINED_KEYS } from "./test-support/confined.js"
@@ -240,7 +240,7 @@ describe("web_capture, driven as a research step drives it, reaches only the web
         let output
         let failed = false
         try {
-          output = (await webCapture.execute({ url: value, again }, ctx)).text
+          output = (await capture({ url: value, again }, ctx)).text
         } catch (err) {
           failed = true
           output = `Error: ${err?.message ?? err}`
@@ -307,7 +307,7 @@ describe("web_capture, driven as a research step drives it, reaches only the web
 describe("web_capture in a research step", () => {
   it("lands in the ledger as a web-snapshot, reads back, and answers the next capture of the page from there", async () => {
     const w = await world()
-    const out = await webCapture.execute({ url: "https://web.test/page" }, w.ctx)
+    const out = await capture({ url: "https://web.test/page" }, w.ctx)
     const id = idOf(out.doc.url)
     const entry = w.user.plan.doc().sources[id]
     expect(entry).toMatchObject({ url: out.doc.url, kind: "source", what: "web-snapshot", type: "web-snapshot", source: "https://web.test/page", engine: "reader-dom", by: "research", name: "Page" })
@@ -319,7 +319,7 @@ describe("web_capture in a research step", () => {
     expect(kept.change).toBe(undefined)
 
     w.sent.length = 0
-    const again = await webCapture.execute({ url: "https://web.test/page" }, w.ctx)
+    const again = await capture({ url: "https://web.test/page" }, w.ctx)
     expect(again.text).toMatch(/^Already captured at automerge:\w+ \(\d\d:\d\d UTC\)\. source_read \{source:"automerge:\w+", offset:0\}\. Pass again:true for a new snapshot\.$/)
     expect(again.doc.url).toBe(out.doc.url)
     expect(w.sent).toEqual([])

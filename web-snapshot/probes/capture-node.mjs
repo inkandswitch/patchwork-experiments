@@ -20,7 +20,7 @@ import { createHash } from "node:crypto"
 import { Repo, initSubduction } from "@automerge/automerge-repo"
 import { lookup } from "node:dns/promises"
 import { guardedFetch, SYNC_SERVERS } from "../guard.js"
-import { webCapture } from "../web-capture.js"
+import { capture } from "../web-capture.js"
 import { render } from "../capture/freeze.js"
 import { parseNi } from "../capture/bytes.js"
 import { scanHtml } from "../capture/scan.js"
@@ -48,7 +48,7 @@ const check = (ok, what) => {
 }
 
 console.log(`P3: ${PDF}`)
-const pdf = await webCapture.execute({ url: PDF }, ctx)
+const pdf = await capture({ url: PDF }, ctx)
 console.log(pdf.text.split("\n")[0])
 const kept = (await repo.find(pdf.doc.url)).doc()
 const again = new Uint8Array(await (await fetch(PDF)).arrayBuffer())
@@ -58,7 +58,7 @@ check(hex(kept.content) === hex(again), "same bytes as an independent fetch")
 check(kept.capture.sha256 === hex(kept.content), "the recorded sha256 is the bytes'")
 
 console.log(`\nA page: ${PAGE} (render ${RENDER})`)
-const page = await webCapture.execute({ url: PAGE, render: RENDER, again: true }, ctx)
+const page = await capture({ url: PAGE, render: RENDER, again: true }, ctx)
 console.log(page.text)
 const snapshot = (await repo.find(page.doc.url)).doc()
 const notKept = new Set(Object.entries(snapshot.resources).filter(([, r]) => r.outcome !== "ok").map(([u]) => u))

@@ -14,7 +14,7 @@ import { Repo, initSubduction } from "@automerge/automerge-repo"
 import { initPlan, newStep, STEP, PLAN_VERSION, PlanVersionError, versionNote, isCurrent } from "./plan.js"
 import { AgentWorkflowDatatype } from "./datatype.js"
 import { WorkflowDriver, _resetDrivers } from "./driver.js"
-import { workflowAddSteps, workflowEditSteps, workflowKeep, workflowDecide, workflowBudget, workflowReopen, workflowStop } from "./tools.js"
+import { workflowAddSteps, workflowEditSteps, workflowKeep, workflowDecide, workflowBudget, workflowReopen, workflowStop } from "../fixtures/workflow-calls.js"
 import { initSession } from "../session/schema.js"
 
 await initSubduction()

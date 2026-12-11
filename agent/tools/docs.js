@@ -18,6 +18,7 @@ import { DEFAULTS, previewJson, preview, shape, bytes, truncate, noDocumentError
 import { editsBetween, editsOfChange, headsAt, matchEdit, touchesPath } from "../documents/history.js"
 import { isCodePath } from "./folders.js"
 import { searchDocuments } from "./discovery.js"
+import { withInterface } from "../interfaces/discovery.js"
 import { isInterruption } from "../net/network.js"
 import { entriesOf, isDirectory, isFile, isFolder, treeNode, treeLink } from "../documents/tree.js"
 import { imageForModel } from "../documents/images.js"
@@ -223,9 +224,94 @@ async function readDocuments({ url, query, ...options }, ctx) {
   return heading + results.join("\n\n")
 }
 
+/** doc_read of one document, by `url`. */
+async function readOne(input, url, ctx) {
+  const { handle, doc } = await findDoc(url, ctx)
+
+  const path = input.path ?? []
+  const find = String(input.find ?? "")
+  const overview = !path.length && input.limit == null && input.offset == null && !find.trim()
+  if (!path.length && !input.shapeOnly && doc.source && (doc.text != null || doc.marks || doc.engine)) {
+    return readSourceHandle(handle, overview ? { ...input, limit: PREVIEW_CHARS } : input)
+  }
+  const value = valueAt(doc, path)
+
+  if (value === undefined) throw new Error(noValueAt(doc, path))
+
+  // A file is read in the form a model can use (documents/files.js), not as a count
+  // of bytes: an image shown, a PDF's text read page by page (a scan handed over whole), an Office file's
+  // text, text that arrived as bytes decoded.
+  const wholeFile = path.length === 0 || (path.length === 1 && path[0] === "content")
+  const kind = wholeFile && isBytes(doc.content) ? fileKind(doc) : null
+
+  if (find.trim()) {
+    // A file's text is what is searched, when it has text: its bytes would be skipped.
+    if (kind?.kind === "text") return foundIn(url, ["content"], find, findInValue(kind.text, ["content"], find))
+    if (kind?.kind === "office") {
+      const text = await officeText(doc.content, kind.format)
+      return foundIn(url, ["content"], find, findInValue(text, ["content"], find))
+    }
+    if (kind?.kind === "pdf") {
+      const mine = await pdfOf(doc, url)
+      if (mine.text != null) return foundIn(url, ["content"], find, findInValue(mine.text, ["content"], find), { pages: true })
+    }
+    return foundIn(url, path, find, findInValue(value, path, find))
+  }
+
+  if (input.shapeOnly) return `${url} /${path.join("/")}\n${shape(value)}`
+  const requested = input.limit ?? (overview ? PREVIEW_CHARS : DEFAULTS.maxTotal)
+  const maxTotal = Math.min(DEFAULTS.maxTotal, Math.max(1, Math.floor(requested)))
+  if (kind) {
+    const about = `${url} — ${describeFile(doc, kind)}`
+    if (kind.kind === "image") {
+      const shown = await imageForModel(doc.content, kind.type)
+      if (!shown) return `${about}: an image too large to show from here.`
+      return { text: `${about}${shown.width ? `, shown at ${shown.width}×${shown.height}` : ""}. The image is attached to this result.`, image: shown.url }
+    }
+    let pdfNote = null
+    if (kind.kind === "pdf") {
+      // Its words, read from the bytes, page by page; only a scan has none.
+      const mine = await pdfOf(doc, url)
+      if (mine.text == null) return pdfWithoutText(doc, url, doc.name ?? "document.pdf", mine)
+      kind.text = mine.text
+      pdfNote = mine.summary
+    }
+    let text = kind.kind === "text" || kind.kind === "pdf" ? kind.text : null
+    if (kind.kind === "office") {
+      try {
+        text = await officeText(doc.content, kind.format)
+      } catch (err) {
+        return `${about}: its text could not be read (${err.message}).`
+      }
+    }
+    if (text != null) {
+      const from = kind.kind === "office" ? `the text of this ${kind.format} file` : kind.kind === "pdf" ? `the text of this PDF (${pdfNote ?? "read from the PDF"})` : "its text"
+      if (input.offset != null || input.limit != null) return readRange(text, input, url, ["content"])
+      const shown = text.slice(0, overview ? PREVIEW_CHARS : RANGE_LIMIT)
+      return `${about} — ${from}, ${text.length} characters${text.length > shown.length ? `; the first ${shown.length} below (read on with offset: ${shown.length})` : ""}.\n\n${shown}`
+    }
+    return `${previewJson(value, { maxTotal })}\n\n${about}: binary${doc.mimeType ? "" : " of an unknown kind"}, not something readable here as text, an image or a document.`
+  }
+
+  // A range over a string, so a long one can be read in full rather than
+  // only ever as its first 2000 characters. Text written once (a kept
+  // source's content, a tool result) is an ImmutableString, which pages the
+  // same way once it is a string.
+  const text = shownText(value)
+  if (text) return readRange(text.text, input, url, path, text.what)
+
+  return previewJson(value, {
+    maxTotal,
+    path,
+    more: (at, shown) => `read on with doc_read {url:"${url}", path:${JSON.stringify(at)}, offset:${shown}}`,
+    narrow: "point path at a part of it, or search it with find",
+  })
+}
+
 export const docRead = {
   id: "doc_read",
   upfront: true,
+  discoversActions: true,
   present: {
     verb: "read",
     detail: (i, subject) => i.query ?? (Array.isArray(i.url) ? i.url.length + " documents" : pathLabel(i.path) ?? (i.shapeOnly ? "shape" : shortDoc(i.url, subject))),
@@ -269,85 +355,9 @@ export const docRead = {
   async execute(input, ctx) {
     if (Array.isArray(input.url) || input.query != null) return readDocuments(input, ctx)
     const url = targetUrl(input, ctx)
-    const { handle, doc } = await findDoc(url, ctx)
-    const path = input.path ?? []
-    const find = String(input.find ?? "")
-    const overview = !path.length && input.limit == null && input.offset == null && !find.trim()
-    if (!path.length && !input.shapeOnly && doc.source && (doc.text != null || doc.marks || doc.engine)) {
-      return readSourceHandle(handle, overview ? { ...input, limit: PREVIEW_CHARS } : input)
-    }
-    const value = valueAt(doc, path)
-
-    if (value === undefined) throw new Error(noValueAt(doc, path))
-
-    // A file is read in the form a model can use (documents/files.js), not as a count
-    // of bytes: an image shown, a PDF's text read page by page (a scan handed over whole), an Office file's
-    // text, text that arrived as bytes decoded.
-    const wholeFile = path.length === 0 || (path.length === 1 && path[0] === "content")
-    const kind = wholeFile && isBytes(doc.content) ? fileKind(doc) : null
-
-    if (find.trim()) {
-      // A file's text is what is searched, when it has text: its bytes would be skipped.
-      if (kind?.kind === "text") return foundIn(url, ["content"], find, findInValue(kind.text, ["content"], find))
-      if (kind?.kind === "office") {
-        const text = await officeText(doc.content, kind.format)
-        return foundIn(url, ["content"], find, findInValue(text, ["content"], find))
-      }
-      if (kind?.kind === "pdf") {
-        const mine = await pdfOf(doc, url)
-        if (mine.text != null) return foundIn(url, ["content"], find, findInValue(mine.text, ["content"], find), { pages: true })
-      }
-      return foundIn(url, path, find, findInValue(value, path, find))
-    }
-
-    if (input.shapeOnly) return `${url} /${path.join("/")}\n${shape(value)}`
-    const requested = input.limit ?? (overview ? PREVIEW_CHARS : DEFAULTS.maxTotal)
-    const maxTotal = Math.min(DEFAULTS.maxTotal, Math.max(1, Math.floor(requested)))
-    if (kind) {
-      const about = `${url} — ${describeFile(doc, kind)}`
-      if (kind.kind === "image") {
-        const shown = await imageForModel(doc.content, kind.type)
-        if (!shown) return `${about}: an image too large to show from here.`
-        return { text: `${about}${shown.width ? `, shown at ${shown.width}×${shown.height}` : ""}. The image is attached to this result.`, image: shown.url }
-      }
-      let pdfNote = null
-      if (kind.kind === "pdf") {
-        // Its words, read from the bytes, page by page; only a scan has none.
-        const mine = await pdfOf(doc, url)
-        if (mine.text == null) return pdfWithoutText(doc, url, doc.name ?? "document.pdf", mine)
-        kind.text = mine.text
-        pdfNote = mine.summary
-      }
-      let text = kind.kind === "text" || kind.kind === "pdf" ? kind.text : null
-      if (kind.kind === "office") {
-        try {
-          text = await officeText(doc.content, kind.format)
-        } catch (err) {
-          return `${about}: its text could not be read (${err.message}).`
-        }
-      }
-      if (text != null) {
-        const from = kind.kind === "office" ? `the text of this ${kind.format} file` : kind.kind === "pdf" ? `the text of this PDF (${pdfNote ?? "read from the PDF"})` : "its text"
-        if (input.offset != null || input.limit != null) return readRange(text, input, url, ["content"])
-        const shown = text.slice(0, overview ? PREVIEW_CHARS : RANGE_LIMIT)
-        return `${about} — ${from}, ${text.length} characters${text.length > shown.length ? `; the first ${shown.length} below (read on with offset: ${shown.length})` : ""}.\n\n${shown}`
-      }
-      return `${previewJson(value, { maxTotal })}\n\n${about}: binary${doc.mimeType ? "" : " of an unknown kind"}, not something readable here as text, an image or a document.`
-    }
-
-    // A range over a string, so a long one can be read in full rather than
-    // only ever as its first 2000 characters. Text written once (a kept
-    // source's content, a tool result) is an ImmutableString, which pages the
-    // same way once it is a string.
-    const text = shownText(value)
-    if (text) return readRange(text.text, input, url, path, text.what)
-
-    return previewJson(value, {
-      maxTotal,
-      path,
-      more: (at, shown) => `read on with doc_read {url:"${url}", path:${JSON.stringify(at)}, offset:${shown}}`,
-      narrow: "point path at a part of it, or search it with find",
-    })
+    const read = await readOne(input, url, ctx)
+    // A first look at a document with an interface says what it is for, and offers its methods (interfaces/discovery.js).
+    return input.path?.length || String(input.find ?? "").trim() ? read : withInterface(read, url, ctx)
   },
   summarize(input, output) {
     if (input?.query != null) return "read documents matching " + input.query
@@ -386,7 +396,10 @@ function sourceCode(doc) {
 function insteadOfKernel(doc) {
   const type = doc?.["@patchwork"]?.type
   if (type === "agent-workflow") {
-    return "This is a workflow plan: change it with the workflow tools — workflow_add_steps for more steps, workflow_edit_steps for a step that has not started (its prompt, after, tier, budget, tools), workflow_reopen to send a finished step back, workflow_stop to stop one. From inside a step, workflow_request asks the orchestrator."
+    return "This is a workflow plan: change it with its interface — workflow_change (ops add, edit, keep, budget) for more steps or a step that has not started, workflow_reopen to send a finished step back, workflow_stop to stop one. From inside a step, workflow_request asks the orchestrator."
+  }
+  if (type === "agent-brief") {
+    return "This is a brief: change it with brief_change. An agent's findings and questions go in at once; its changes to goals, constraints and decisions are proposals a person accepts."
   }
   if (type === "agent-session") {
     return "This is an agent session: session_title renames it; workflow_answer or workflow_reopen (with a note) tells a step something; note_write keeps something for later sessions."

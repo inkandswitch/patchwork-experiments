@@ -14,7 +14,7 @@
  */
 import { describe, it, expect, vi } from "vitest"
 import { Repo, initSubduction } from "@automerge/automerge-repo"
-import { webCapture, capture, ALREADY_CAPTURED } from "./web-capture.js"
+import { capture, ALREADY_CAPTURED } from "./web-capture.js"
 import { WebSnapshotDatatype, isCaptured } from "./snapshot/datatype.js"
 import { guardedFetch } from "./guard.js"
 import { readable } from "./keep.js"
@@ -123,7 +123,7 @@ describe("web_capture: every way of getting a page", () => {
   it.each(cases)("%s", async (_, c) => {
     const { ctx, repo, sent } = context(c)
     const want = expected(c)
-    const call = webCapture.execute({ url: TARGET, render: c.render }, ctx)
+    const call = capture({ url: TARGET, render: c.render }, ctx)
     if (want.error) {
       await expect(call).rejects.toThrow(want.error)
       // Nothing was kept: the repo holds no document.
@@ -186,7 +186,7 @@ describe("web_capture: every way of getting a page", () => {
 describe("web_capture: what a snapshot holds", () => {
   it("keeps every resource once, as bytes, and freezes to a page that loads only them", async () => {
     const { ctx, repo } = context({ direct: "throw", reader: "ok-json", node: false })
-    const out = await webCapture.execute({ url: TARGET }, ctx)
+    const out = await capture({ url: TARGET }, ctx)
     const doc = (await repo.find(out.doc.url)).doc()
     expect(Object.fromEntries(Object.entries(doc.resources).map(([u, r]) => [u, [r.kind, r.outcome, r.from]]))).toEqual({
       "https://site.test/s.css": ["style", "ok", "page"],
@@ -216,14 +216,14 @@ describe("web_capture: what a snapshot holds", () => {
     const { ctx } = context({ direct: "throw", reader: "ok-json", node: false })
     const blocked = ctx.fetchImpl
     ctx.fetchImpl = Object.assign(async (url, init) => (url.endsWith(".png") ? Promise.reject(new TypeError("Failed to fetch")) : blocked(url, init)), { policy: blocked.policy })
-    const out = await webCapture.execute({ url: TARGET }, ctx)
+    const out = await capture({ url: TARGET }, ctx)
     expect(out.text.split("\n")[1]).toMatch(/1 of 3 resources kept/)
     expect(out.text.split("\n")[2]).toBe("Not kept: 2 unreachable (CORS or network).")
   })
 
   it("keeps within maxBytes, page and text included", async () => {
     const { ctx, repo } = context({ direct: "throw", reader: "ok-json", node: false })
-    const out = await webCapture.execute({ url: TARGET, maxBytes: RENDERED.length + 30 }, ctx)
+    const out = await capture({ url: TARGET, maxBytes: RENDERED.length + 30 }, ctx)
     const doc = (await repo.find(out.doc.url)).doc()
     // 30 bytes past the HTML do not hold its text, so no resource fits; the
     // sheet is not kept, so what it links is never found.
@@ -235,8 +235,8 @@ describe("web_capture: what a snapshot holds", () => {
 
   it("refuses a target the guard refuses, before asking anyone", async () => {
     const { ctx, sent } = context({ direct: "ok-html", reader: "ok-json", node: false })
-    await expect(webCapture.execute({ url: "http://localhost:8080/" }, ctx)).rejects.toThrow(/Refused/)
-    await expect(webCapture.execute({ url: "file:///etc/passwd" }, ctx)).rejects.toThrow(/absolute http/)
+    await expect(capture({ url: "http://localhost:8080/" }, ctx)).rejects.toThrow(/Refused/)
+    await expect(capture({ url: "file:///etc/passwd" }, ctx)).rejects.toThrow(/absolute http/)
     expect(sent).toEqual([])
   })
 })
@@ -254,33 +254,31 @@ describe("web_capture in a conversation", () => {
     const made = []
     ctx.session = { doc: () => ({ made }) }
 
-    const out = await webCapture.execute({ url: TARGET }, ctx)
+    const out = await capture({ url: TARGET }, ctx)
     expect(out.doc).toMatchObject({ kind: "source", what: "web-snapshot", source: TARGET, engine: "reader-dom", name: "Rendered", chars: "# Rendered page\n\nAfter scripts.".length })
     expect(readable((await repo.find(out.doc.url)).doc())).toBe("# Rendered page\n\nAfter scripts.")
     made.unshift(madeEntry(out.doc))
 
     const before = sent.length
-    const again = await webCapture.execute({ url: TARGET }, ctx)
+    const again = await capture({ url: TARGET }, ctx)
     expect(again.text).toMatch(/^Already captured at automerge:\w+ \(\d\d:\d\d UTC\)\. source_read \{source:"automerge:\w+", offset:0\}\. Pass again:true for a new snapshot\.$/)
     expect(again.doc.url).toBe(out.doc.url)
     expect(sent.length).toBe(before)
-    expect(webCapture.summarize({ url: TARGET }, again.text)).toBe("already captured · site.test")
-    expect(webCapture.summarize({ url: TARGET }, out.text)).toBe("captured site.test · 3 of 3 resources")
 
     // `again` captures anew, and a kept file of the page is not a snapshot of it.
-    const fresh = await webCapture.execute({ url: TARGET, again: true }, ctx)
+    const fresh = await capture({ url: TARGET, again: true }, ctx)
     expect(fresh.doc.url).not.toBe(out.doc.url)
     expect(sent.length).toBeGreaterThan(before)
     made.splice(0, made.length, { ...madeEntry(out.doc), what: undefined })
     const count = sent.length
-    await webCapture.execute({ url: TARGET }, ctx)
+    await capture({ url: TARGET }, ctx)
     expect(sent.length).toBeGreaterThan(count)
   })
 
   it("finds nothing kept when it is handed no session", async () => {
     const { ctx, sent } = context({ direct: "throw", reader: "ok-json", node: false })
     delete ctx.session
-    const out = await webCapture.execute({ url: TARGET }, ctx)
+    const out = await capture({ url: TARGET }, ctx)
     expect(out.text).toMatch(/^Captured 'Rendered'/)
     expect(sent.length).toBeGreaterThan(0)
   })
@@ -299,7 +297,7 @@ describe("web_capture without the agent's guarded fetch, or a repo", () => {
     platform.length = 0
     const repo = new Repo({ network: [] })
     const ctx = { repo, reader: READER, direct: false, fetchImpl: fetchImpl(), session: { doc: () => ({ made: [] }) } }
-    await expect(webCapture.execute({ url: TARGET }, ctx)).rejects.toThrow(/No guarded fetch was provided/)
+    await expect(capture({ url: TARGET }, ctx)).rejects.toThrow(/No guarded fetch was provided/)
     expect(platform).toEqual([])
     expect(Object.keys(repo.handles)).toEqual([])
   })
@@ -307,7 +305,7 @@ describe("web_capture without the agent's guarded fetch, or a repo", () => {
   it("refuses without a repo to keep it in, before any request", async () => {
     const { fetch, sent } = web({ direct: "ok-html", reader: "ok-json" })
     const ctx = { reader: READER, direct: false, fetchImpl: guardedFetch({ fetch, direct: false }), session: { doc: () => ({ made: [] }) } }
-    await expect(webCapture.execute({ url: TARGET }, ctx)).rejects.toThrow("There is no repo here, so nothing fetched can be kept.")
+    await expect(capture({ url: TARGET }, ctx)).rejects.toThrow("There is no repo here, so nothing fetched can be kept.")
     expect(sent).toEqual([])
   })
 })
@@ -317,7 +315,7 @@ describe("web_capture reports its progress to a person, and to nobody else", () 
     const { ctx } = context({ direct: "throw", reader: "ok-json", node: false })
     const steps = []
     ctx.progress = (step) => steps.push(step)
-    await webCapture.execute({ url: TARGET }, ctx)
+    await capture({ url: TARGET }, ctx)
     expect(steps).toEqual([
       "Asking the page itself…",
       "Asking reader.test to render the page (up to 60 s)…",
@@ -334,7 +332,7 @@ describe("web_capture reports its progress to a person, and to nobody else", () 
     const { ctx } = context({ ...c, node: false })
     const steps = []
     ctx.progress = (step) => steps.push(step)
-    await webCapture.execute({ url: TARGET }, ctx)
+    await capture({ url: TARGET }, ctx)
     expect(steps.at(-1)).toBe(last)
   })
 })
@@ -366,7 +364,7 @@ describe("web_capture: when nobody answers", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
     try {
       const { ctx, repo } = contextOf(fetch)
-      const call = webCapture.execute({ url: TARGET }, ctx)
+      const call = capture({ url: TARGET }, ctx)
       let settled = false
       call.then(
         () => (settled = true),
@@ -423,7 +421,7 @@ describe("web_capture: the rendered page's encoding", () => {
       return respond("", { status: 404, url })
     }
     const { ctx, repo } = contextOf(fetch)
-    const out = await webCapture.execute({ url: TARGET }, ctx)
+    const out = await capture({ url: TARGET }, ctx)
     const doc = (await repo.find(out.doc.url)).doc()
     // The page itself came as the reader's UTF-8; its sheets are what it declared.
     expect(doc.capture.received.charset).toBe("utf-8")
@@ -456,7 +454,7 @@ describe("web_capture: the snapshot's size", () => {
     for (const extra of [0, 4000, 6000, 8000, 10000, 12000, 16000, 20000]) {
       const limit = HTML.length + extra
       const { ctx, repo } = contextOf(fetch)
-      const out = await webCapture.execute({ url: TARGET, maxBytes: limit }, ctx)
+      const out = await capture({ url: TARGET, maxBytes: limit }, ctx)
       const doc = (await repo.find(out.doc.url)).doc()
       const kept = Object.values(doc.resources).filter((r) => r.outcome === "ok").length
       // Within the limit whenever anything was kept; and more room never keeps less.
@@ -515,7 +513,7 @@ describe("what a capture stores runs nothing", () => {
   it("stores the page frozen, every asset it shows one of its own blobs, and an SVG without its script", async () => {
     const repo = new Repo({ network: [] })
     const ctx = { repo, reader: READER, direct: false, fetchImpl: guardedFetch({ fetch, direct: false }) }
-    const out = await webCapture.execute({ url: TARGET }, ctx)
+    const out = await capture({ url: TARGET }, ctx)
     const doc = (await repo.find(out.doc.url)).doc()
     const stored = new TextDecoder().decode(doc.html)
     const page = inert(stored)
