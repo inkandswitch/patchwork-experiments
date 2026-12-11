@@ -368,6 +368,21 @@ const QueueRow = (props: {
       ),
   ];
   const mark = () => (props.runs > 0 ? 'running' : toDo() > 0 ? 'to-do' : null);
+  // what it has to do; where that is nothing, whether it ever had anything
+  // (a page may lend a queue that it has not yet asked anything of)
+  // (nothing is said of what the queue lists until it has been read)
+  const work = () =>
+    !queue()
+      ? props.runs > 0
+        ? `${props.runs} running here`
+        : null
+      : props.runs > 0
+        ? `${toDo()} to do, ${props.runs} of them running here`
+        : toDo() > 0
+          ? `${toDo()} to do`
+          : last()
+            ? 'nothing waiting'
+            : 'nothing asked yet';
   return (
     <li>
       <button type="button" class="tq-overview-row" onClick={() => props.open(props.url)}>
@@ -393,9 +408,7 @@ const QueueRow = (props: {
           <span class="tq-overview-detail">
             {[
               ...(name().kind ? [name().kind] : []),
-              props.runs > 0
-                ? `${toDo()} to do, ${props.runs} of them running here`
-                : `${toDo()} to do`,
+              ...(work() ? [work()] : []),
               servers().length
                 ? `served by ${servers().join(', ')}`
                 : listened()

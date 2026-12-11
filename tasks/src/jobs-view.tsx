@@ -54,10 +54,39 @@ const LOOKS: Record<TaskState, string> = {
   cancelled: 'queued',
 };
 
-/** The task this package brings along, as an import URL for whatever site this is; a `data:` stand-in where the package wasn't loaded from automerge. */
-const WAIT_TASK_URL =
-  inSamePackage(import.meta.url, WAIT_TASK_PATH) ??
-  `data:text/javascript,${encodeURIComponent('export default async function (input) { return input?.value ?? null; }')}`;
+/**
+ * The wait task (tasks/wait.ts), inline: what New task offers where the
+ * package wasn't loaded from automerge (a static tools host), and so has no
+ * import URL a pool could fetch its own copy by. It imports nothing.
+ */
+const WAIT_TASK_SOURCE = `export default async function (input, { signal, log, progress }) {
+  const ms = Math.max(0, Number(input?.ms ?? 1000));
+  log('waiting ' + ms + ' ms');
+  const started = Date.now();
+  while (Date.now() - started < ms) {
+    signal.throwIfAborted();
+    progress(Math.min(1, (Date.now() - started) / ms));
+    await new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', done);
+        resolve();
+      };
+      const timer = setTimeout(done, Math.min(100, ms - (Date.now() - started)));
+      signal.addEventListener('abort', done);
+    });
+  }
+  signal.throwIfAborted();
+  progress(1);
+  if (input?.fail) {
+    throw new Error('asked to fail');
+  }
+  return input?.value ?? null;
+}
+`;
+
+/** The task this package brings along, as an import URL for whatever site this is; inline where the package wasn't loaded from automerge. */
+const WAIT_TASK_URL = inSamePackage(import.meta.url, WAIT_TASK_PATH) ?? `data:text/javascript,${encodeURIComponent(WAIT_TASK_SOURCE)}`;
 
 /** How a view names the pool with this id: as it is heard naming itself, else by the start of its id. */
 export type PoolNames = { name(id: string): string; mine(id: string): boolean };

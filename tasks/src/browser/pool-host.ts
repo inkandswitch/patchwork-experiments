@@ -90,6 +90,7 @@ import { getAccountDocUrl, getContactUrl, getTaskQueues } from '../helpers';
 import { browserLabels, onLabelsChange } from './pool-labels';
 import { LEND_CHANNEL, LEND_LOCK, storageUrlOf } from '../task-client.js';
 import { pipe } from '../pipe';
+import { CrossOriginWorker as Worker } from './cross-origin-worker';
 import type { RunDone, RunHere } from '../pool';
 import { BEAT_MS, LAPSE_MS } from '../task-rules.js';
 import { browserPoolId, browserPoolName, forgetPoolLeft, notePoolLeft, poolWasLeft } from './pool-id';

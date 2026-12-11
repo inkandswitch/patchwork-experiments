@@ -97,11 +97,20 @@ const TaskStatus = (props: { element: HTMLElement; hostRepo: Repo; pool: PoolHos
     known() && storage() && !own() ? 'Making your queue…' : 'Finding your task queues…';
 
   // what each queue this browser serves lists and has not finished, added up
-  // for the words: those the account lists, and those pages lend it to
+  // for the words: those the account lists, and those pages lend it to. Null
+  // until every one of them has been read: the words then say nothing of it.
   const counted = () =>
     [...new Set([...queueUrls(), ...((props.pool.work?.serving ?? []) as AutomergeUrl[])])];
-  const [listed, setListed] = createSignal<Record<string, number>>({});
-  const toDo = () => counted().reduce((sum, url) => sum + (listed()[url] ?? 0), 0);
+  const [listed, setListed] = createSignal<Record<string, number | null>>({});
+  const toDo = (): number | null => {
+    let sum = 0;
+    for (const url of counted()) {
+      const n = listed()[url];
+      if (n === undefined || n === null) return null;
+      sum += n;
+    }
+    return sum;
+  };
 
   return (
     <div class="task-titlebar-list">
@@ -141,10 +150,13 @@ const TaskStatus = (props: { element: HTMLElement; hostRepo: Repo; pool: PoolHos
   );
 };
 
-/** Counts what a served queue lists, for the badge's words; shows nothing. */
-const Listed = (props: { url: AutomergeUrl; hostRepo: Repo; count: (n: number) => void }) => {
+/** Counts what a served queue lists, for the badge's words (null: not read yet); shows nothing. */
+const Listed = (props: { url: AutomergeUrl; hostRepo: Repo; count: (n: number | null) => void }) => {
   const [queue] = useDocSignal<Queue>(() => props.url, { repo: props.hostRepo });
-  createEffect(() => props.count(waitingWork(queue()).length));
+  createEffect(() => {
+    const read = queue();
+    props.count(read === undefined ? null : waitingWork(read).length);
+  });
   return null;
 };
 
@@ -157,14 +169,17 @@ const Listed = (props: { url: AutomergeUrl; hostRepo: Repo; count: (n: number) =
  */
 const TasksButton = (props: {
   pool: PoolHostStatus;
-  toDo: number;
+  /** What the queues served here list and have not finished (null: not all read yet). */
+  toDo: number | null;
   repo: Repo;
   storage: TasksStorage | undefined;
   open: (queueUrl: AutomergeUrl) => void;
 }) => {
   const running = () => props.pool.work?.runs.length ?? 0;
+  const toDo = () =>
+    props.toDo === null ? '' : ` · ${props.toDo > 0 ? `${props.toDo} to do` : 'nothing waiting'}`;
   const words = () =>
-    `Tasks: ${running() > 0 ? `${running()} running here` : 'nothing running here'} · ${props.toDo} to do`;
+    `Tasks: ${running() > 0 ? `${running()} running here` : 'nothing running here'}${toDo()}`;
   const [at, setAt] = createSignal<Place | null>(null);
   let button!: HTMLButtonElement;
   let popover: HTMLDivElement | undefined;

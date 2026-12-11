@@ -5,7 +5,8 @@ import { ownQueue } from './task-client.js';
 /**
  * The component that puts this page in the browser's pool, and draws
  * nothing. A frame mounts every component tagged `background` once, for as
- * long as it shows (threepane does not yet: see threepane-fit.ts), and a
+ * long as it shows (threepane, with patchwork-base's threepane change that
+ * mounts them), and a
  * page that asks for work mounts it if nothing has (`joinPool` in
  * task-client.js), so a page serves its person's queues wherever such a
  * frame is, whatever else is on screen; the

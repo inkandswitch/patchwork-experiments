@@ -279,8 +279,8 @@ async function stop(drain: boolean) {
       // not yet sent down the pipe: the ending of the run it drained for, as likely as not, since a
       // Repo sends a change up to 100 ms after it is made. The next pool would then find that run
       // open, record it lost, and run the task again. So its last words are given time to leave.
-      // This is a wait, not a promise: knowing that the page has them is the Repo's to offer
-      // (PLANS, "Left to the Repo").
+      // This is a wait, not a promise: knowing that the page has them is the Repo's to offer, and
+      // no Repo offers it yet.
       await new Promise((resolve) => setTimeout(resolve, LAST_WORDS_MS));
     }
   }

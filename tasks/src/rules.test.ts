@@ -1908,16 +1908,31 @@ describe('named, entryAt and waitingWork', () => {
     expect(agree(full, 'full').sort()).toEqual(KEYS.filter((it) => it !== '__proto__').sort());
   });
 
+  /**
+   * `doc` with `jobs[key] = entry`, in the change a peer whose Automerge
+   * writes any key would send. This one refuses '__proto__' (since 3.5),
+   * earlier ones and other implementations do not, and a document keeps what
+   * any of them wrote.
+   */
+  function writtenElsewhere(doc: A.Doc<Queue>, key: string, entry: unknown): A.Doc<Queue> {
+    const STAND_IN = 'stand-in';
+    const written = A.change(A.clone(doc), (queue) => void ((queue.jobs as any)[STAND_IN] = entry));
+    const change = A.decodeChange(A.getLastLocalChange(written)!);
+    for (const op of change.ops) if (op.key === STAND_IN) op.key = key;
+    return A.applyChanges(A.clone(doc), [A.encodeChange(change)])[0];
+  }
+
   it("agree for every key, listed or not, on a real Automerge document, including a '__proto__' written by hand", () => {
     const base = A.from<Queue>({ jobs: {} }, actor('0'));
     expect(agree(base, 'empty')).toEqual([]);
-    const doc = A.change(replica(base, 'a'), (queue) => {
+    const listed = A.change(replica(base, 'a'), (queue) => {
       for (const key of KEYS.filter((it) => it !== '__proto__')) {
         listTask(queue, key, { taskUrl: url(`T${key}`), askedAt: 1 });
       }
-      // anyone can write a queue: a key the rules refuse, written directly
-      (queue.jobs as any)['__proto__'] = { taskUrl: url('Tproto'), askedAt: 0 };
     });
+    // anyone can write a queue: a key the rules refuse, written directly
+    const doc = writtenElsewhere(listed, '__proto__', { taskUrl: url('Tproto'), askedAt: 0 });
+    expect(Object.getPrototypeOf(doc.jobs), 'the key is in the document').toEqual({ taskUrl: url('Tproto'), askedAt: 0 });
     const merged = A.merge(replica(base, 'b'), doc);
     for (const it of [doc, merged]) {
       expect(agree(it, 'automerge').sort()).toEqual(KEYS.filter((key) => key !== '__proto__').sort());

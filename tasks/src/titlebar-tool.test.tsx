@@ -6,6 +6,7 @@
 // says truly whether it is finding the queues or making one.
 
 import { describe, expect, it, vi } from 'vitest';
+import * as Automerge from '@automerge/automerge';
 import type { AutomergeUrl } from '@automerge/automerge-repo/slim';
 import type { BrowserWork, PoolHostState, PoolHostStatus } from './browser/pool-host';
 import { poolWords } from './pool-words';
@@ -338,6 +339,63 @@ describe('the popover', () => {
     delete docs[LENT];
     delete docs[SHEET];
     setStatus({ state: 'not started', work: undefined });
+  });
+
+  it('says of a queue with nothing to do whether it has done anything yet, not a bare 0', async () => {
+    const LENT = 'automerge:2BqWW8BBkZ6cxLaWqjzy1WpaubBH';
+    const SHEET = 'automerge:pZnhRiBbnexSWKH4m4Z2vLHy1dG';
+    const mine = docs[QUEUE];
+    // a queue that ran a task and lists none now; one a page lends and never asked anything of
+    let done = Automerge.from<any>({ title: 'My tasks', jobs: { a: { taskUrl: 'automerge:task1', askedAt: 1 } } });
+    done = Automerge.change(done, (q: any) => delete q.jobs.a);
+    docs[QUEUE] = done;
+    docs[LENT] = { title: 'Work on “Untitled Ambsheet”', for: SHEET, jobs: {} };
+    docs[SHEET] = { title: 'Poker hands' };
+    const repo = { find: async (url: string) => ({ doc: () => docs[url], on: () => {}, off: () => {} }) };
+    setStatus({ state: 'running', work: work([], { serving: [QUEUE, LENT] }) });
+    const element = document.createElement('div');
+    document.body.append(element);
+    const dispose = TaskTray(element, repo as any);
+    try {
+      expect(element.querySelector('.task-titlebar-words')!.textContent).toBe(
+        'Tasks: nothing running here · nothing waiting',
+      );
+      const popover = open(element)!;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const rows = [...popover.querySelectorAll('[aria-label="Queues"] .tq-overview-row')].map((row) => row.textContent);
+      expect(rows[0]).toMatch(/^My tasksyoursnothing waiting · served by this browser.*done /);
+      expect(rows[1]).toMatch(/^Poker handslent while opennothing asked yet · served by this browser/);
+      expect(rows.join()).not.toMatch(/\b0 to do/);
+    } finally {
+      dispose();
+      element.remove();
+      docs[QUEUE] = mine;
+      delete docs[LENT];
+      delete docs[SHEET];
+      setStatus({ state: 'not started', work: undefined });
+    }
+  });
+
+  it('says nothing of what is to do until every queue served here has been read', async () => {
+    const UNREAD = 'automerge:3HgAzfqQjXbYQ6x5kKyGz1aR2tbd';
+    setStatus({ state: 'running', work: work([{ ...RUN, queue: UNREAD as AutomergeUrl }], { serving: [QUEUE, UNREAD] }) });
+    const element = document.createElement('div');
+    document.body.append(element);
+    const dispose = TaskTray(element, {} as any);
+    try {
+      expect(element.querySelector('.task-titlebar-words')!.textContent).toBe('Tasks: 1 running here');
+      const popover = open(element)!;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const rows = [...popover.querySelectorAll('[aria-label="Queues"] .tq-overview-row')].map((row) => row.textContent);
+      const unread = rows.find((row) => /1 running here/.test(row!));
+      expect(unread).toBeDefined();
+      expect(unread).not.toMatch(/to do/);
+    } finally {
+      dispose();
+      element.remove();
+      setStatus({ state: 'not started', work: undefined });
+    }
   });
 
   it('with no pool running in this browser, says so and why', () => {
