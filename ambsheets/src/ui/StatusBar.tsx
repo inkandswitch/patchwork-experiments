@@ -6,6 +6,7 @@ import { For, Show, createSignal, onCleanup } from 'solid-js';
 import { printCount, printNumber, printPercent, printShare, printShort } from '../lang/values';
 import { EXHAUSTIVE_MAX_FORCED, type EvalMode } from '../model/run';
 import { useVerdict } from './Answer';
+import { shareLabel, shareTitle, type SharingNow } from './share-words';
 import { useSheet } from './state';
 
 const MODES: { mode: EvalMode; label: string; doc: string }[] = [
@@ -244,8 +245,6 @@ function PeopleIcon() {
   );
 }
 
-const people = (n: number) => (n === 1 ? '1 other' : `${n} others`);
-
 /**
  * The control for sharing this sheet's work with the other people who have it open. It
  * is only there where the host has such a thing: in Patchwork, where the Tasks package is
@@ -254,26 +253,22 @@ const people = (n: number) => (n === 1 ? '1 other' : `${n} others`);
  * Joining lends this browser to the others, so it is asked about first, in words (after
  * that, this browser remembers, for this sheet, and it is not asked again until it is
  * turned off). Who else is at it is shown whether or not this browser has joined, and a
- * failure is said next to the switch, not hidden in its tooltip.
+ * failure is said next to the switch, not hidden in its tooltip. While it is on, it says
+ * whether any of the work is handed out, and if not, why not (share-words.ts).
  */
 function ShareControl(props: { credit: { others: number; verb: string; title: string } | null }) {
-  const { sharing } = useSheet();
+  const { sharing, handed, run } = useSheet();
   let group: HTMLSpanElement | undefined;
   const [asking, setAsking] = usePopover(() => group);
   /** The problem that was last put away (it is shown again if there is a new one). */
   const [dismissed, setDismissed] = createSignal<string | null>(null);
 
-  const label = () => {
-    const n = sharing.others();
-    if (sharing.on()) return n === 0 ? 'Sharing · nobody else yet' : `Sharing with ${people(n)}`;
-    return n === 0 ? 'Share the work' : `Join ${people(n)} sharing the work`;
-  };
-  const title = () =>
-    sharing.on()
-      ? `This sheet's searches and counts are shared with the others who have it open and have turned this on${
-          sharing.others() > 0 ? ` (${people(sharing.others())} right now)` : ''
-        }. While it is open here, this browser does pieces of their work too. Click to stop.`
-      : 'Share the work of this sheet with the others who have it open.';
+  const now = (): SharingNow => ({
+    on: sharing.on(),
+    others: sharing.others(),
+    handed: handed(),
+    everyScenario: run().mode === 'exhaustive',
+  });
 
   const join = () => {
     setAsking(false);
@@ -313,11 +308,11 @@ function ShareControl(props: { credit: { others: number; verb: string; title: st
           data-others={sharing.others() > 0 ? '' : undefined}
           aria-pressed={sharing.on()}
           aria-expanded={sharing.on() ? undefined : asking()}
-          title={title()}
+          title={shareTitle(now())}
           onClick={onClick}
         >
           <PeopleIcon />
-          <span>{label()}</span>
+          <span>{shareLabel(now())}</span>
         </button>
         <Show when={asking()}>
           <div class="share-note" role="dialog" aria-label="Share the work">

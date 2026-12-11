@@ -24,7 +24,7 @@ import { decodeFilters, encodeFilters, filtersSignature } from '../model/savedFi
 import { createAssist } from './assistState';
 import { createBackend } from './backend';
 import { cellsOf, countPiece, focusPiece, focusSize, samplePiece, sampleSize } from '../model/pieces';
-import { SharedWork } from '../model/share';
+import { NOTHING_HANDED, SharedWork, together, type Handed } from '../model/share';
 import { History, type Change } from '../model/history';
 import { checkEdit } from '../model/structure';
 import {
@@ -164,25 +164,43 @@ export function createSheetState(handle: AmbsheetHandle, host: Host, opensAt?: s
   const restart = (work: keyof ReturnType<typeof byOthers>, helped: number) => {
     if (helped === 0 && untrack(byOthers)[work] !== 0) setByOthers((was) => ({ ...was, [work]: 0 }));
   };
-  const sharedRun = new SharedWork(sharing.env, (found) => {
-    tally('run', found);
-    backend.addToRun(found);
-  });
-  const sharedFocus = new SharedWork(sharing.env, (found) => {
-    tally('focus', found);
-    backend.addToFocus(found);
-  });
+  // How much of each kind of work has been handed out to the people it is shared with,
+  // as each SharedWork tells it: so that the person can be told whether any of it is.
+  const [handed, setHanded] = createSignal({ run: NOTHING_HANDED, focus: NOTHING_HANDED, exact: NOTHING_HANDED });
+  const told = (work: keyof ReturnType<typeof handed>) => (now: Handed) => setHanded((was) => ({ ...was, [work]: now }));
+  const sharedRun = new SharedWork(
+    sharing.env,
+    (found) => {
+      tally('run', found);
+      backend.addToRun(found);
+    },
+    told('run'),
+  );
+  const sharedFocus = new SharedWork(
+    sharing.env,
+    (found) => {
+      tally('focus', found);
+      backend.addToFocus(found);
+    },
+    told('focus'),
+  );
   /** How many blocks the count that is going on is of. Its k-th piece is the k-th block from the last. */
   let blocks = 0;
-  const sharedExact = new SharedWork(sharing.env, (found, k) => {
-    tally('exact', found);
-    backend.addToExact(blocks - 1 - k, { checked: found.n, matching: found.matching ?? 0 });
-  });
+  const sharedExact = new SharedWork(
+    sharing.env,
+    (found, k) => {
+      tally('exact', found);
+      backend.addToExact(blocks - 1 - k, { checked: found.n, matching: found.matching ?? 0 });
+    },
+    told('exact'),
+  );
   const backend = createBackend({
     onRun(run) {
       restart('run', run.helped);
       setRun(run);
+      // (every scenario, checked one by one, is never handed out: there is nothing to tell of)
       if (run.mode === 'montecarlo') sharedRun.seen(run);
+      else sharedRun.forget();
     },
     onFocus(focus) {
       restart('focus', focus.helped);
@@ -303,7 +321,12 @@ export function createSheetState(handle: AmbsheetHandle, host: Host, opensAt?: s
     sharedFocus.end(r.compiled !== sought[0] || pinned !== sought[1]);
     sought = [r.compiled, pinned];
     setFocus(null);
-    if (!scarce()) return;
+    if (!scarce()) {
+      // (once the sample is there, and calls for no search, none will follow: until then, what
+      // was told of the search before stands, as it most likely will be searched for again)
+      if (r.done || r.mode !== 'montecarlo') sharedFocus.forget();
+      return;
+    }
     // (a short wait, so that dragging a slider doesn't start a search at every step)
     const timer = setTimeout(() => {
       const size = focusSize(r.compiled.columns.length);
@@ -346,7 +369,11 @@ export function createSheetState(handle: AmbsheetHandle, host: Host, opensAt?: s
     sharedExact.end(!same);
     counted = [r.compiled, pinned];
     setExact(kept);
-    if (!wanted || kept || !countable()) return;
+    if (!wanted || kept || !countable()) {
+      // (as with the search: once the sample is there, it is known that no count follows)
+      if (r.done || r.mode !== 'montecarlo') sharedExact.forget();
+      return;
+    }
     const timer = setTimeout(() => {
       const [cells, patterns] = [cellsOf(untrack(data)), blocksOf(r.compiled)];
       blocks = patterns.length;
@@ -678,6 +705,13 @@ export function createSheetState(handle: AmbsheetHandle, host: Host, opensAt?: s
       const others = Math.min(helped, byOthers()[work]);
       return { cores: helped - others, others };
     },
+    /**
+     * How much of the work that is going on (or last went on) has been handed out to the
+     * people it is shared with: sampling, searching and counting, taken together.
+     */
+    handed: createMemo(() => together(Object.values(handed())), undefined, {
+      equals: (a, b) => a.asked === b.asked && a.out === b.out && a.worth === b.worth,
+    }),
     setEvaluation,
     resample: () => setSeed(Math.random()),
     sampleMore: () => backend.sampleMore(samples()),

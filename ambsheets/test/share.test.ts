@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'vitest';
 import { cellsOf, pack, pieceName, samplePiece, workOut, type Piece } from '../src/model/pieces';
 import type { Found } from '../src/model/remote';
-import { MIN_PIECE_MS, SharedWork, WAIT_MS, asker, type Asked, type PieceTasks } from '../src/model/share';
+import { MIN_PIECE_MS, NOTHING_HANDED, SharedWork, WAIT_MS, asker, together, type Asked, type Handed, type PieceTasks } from '../src/model/share';
 import { sheet } from './sheet';
 
 const CELLS = cellsOf(sheet({ A1: '=normal(10, 2)', A2: '=A1 * 2' }));
@@ -11,8 +11,13 @@ const SIZE = 1_000;
 const found = (n = SIZE): Found => ({ n, rows: {} });
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-/** Shared work with a clock that is set by hand, and pieces that come back when told to. */
-function setup(slots = 4) {
+/**
+ * Shared work with a clock that is set by hand, and pieces that come back when told to.
+ * `shared`: the pieces are handed out to the people the work is shared with (rather than
+ * given to this machine's other cores).
+ */
+function setup(slots = 4, shared = false) {
+  const told: Handed[] = [];
   const asked: { piece: Piece; k?: number; dropped: 'stale' | 'unwanted' | null; give(found: Found | null): void; fail(): void }[] = [];
   const added: Found[] = [];
   const clock = { now: 0, slots };
@@ -28,10 +33,12 @@ function setup(slots = 4) {
         return {
           found: new Promise((resolve, reject) => ([give, fail] = [resolve, () => reject(new Error('it threw'))])),
           drop: (stale) => (entry.dropped = stale ? 'stale' : 'unwanted'),
+          ...(shared ? { shared } : {}),
         };
       },
     },
     (f) => added.push(f),
+    (handed) => told.push(handed),
   );
   const begin = (stale = true) => work.begin(SIZE, (k) => samplePiece(CELLS, 0.5, k, SIZE), stale);
   /** The work as it stands at `at` ms, having drawn `own` scenarios here. */
@@ -39,7 +46,7 @@ function setup(slots = 4) {
     clock.now = ms;
     work.seen({ n: own + helped, helped, target, done: own + helped >= target });
   };
-  return { work, asked, added, clock, begin, at };
+  return { work, asked, added, clock, begin, at, told };
 }
 
 describe('asking for pieces', () => {
@@ -241,6 +248,149 @@ describe('asking for pieces', () => {
   });
 });
 
+describe('how much of the work is handed out', () => {
+  const quick = (SIZE / MIN_PIECE_MS) * 10;
+
+  test("nothing, for work that goes quickly here: not known at first, then that it is quick", () => {
+    const { work, told, begin, at } = setup(4, true);
+    expect(work.handed()).toEqual(NOTHING_HANDED);
+    begin();
+    // (before it has gone on long enough to tell, and with no work of its kind before it)
+    expect(work.handed()).toEqual({ asked: 0, out: 0, worth: 'unknown' });
+    at(0, 0);
+    at(WAIT_MS - 1, quick * (WAIT_MS - 1));
+    expect(work.handed()).toEqual({ asked: 0, out: 0, worth: 'unknown' });
+    at(WAIT_MS, quick * WAIT_MS);
+    at(WAIT_MS * 2, quick * WAIT_MS * 2, 0, quick * WAIT_MS * 2);
+    expect(work.handed()).toEqual({ asked: 0, out: 0, worth: 'no' });
+    expect(told).toEqual([
+      { asked: 0, out: 0, worth: 'unknown' },
+      { asked: 0, out: 0, worth: 'no' },
+    ]);
+  });
+
+  test('work done before it could be told otherwise is quick', () => {
+    const { work, begin, at } = setup(4, true);
+    begin();
+    at(0, 100_000);
+    expect(work.handed()).toEqual({ asked: 0, out: 0, worth: 'no' });
+  });
+
+  test('slow work: the pieces handed out, and those not back yet, as they go and come back', async () => {
+    const { work, asked, told, begin, at } = setup(2, true);
+    begin();
+    at(0, 0);
+    at(WAIT_MS, 500, 0, 4_200);
+    expect(work.handed()).toEqual({ asked: 2, out: 2, worth: 'yes' });
+    expect(told.at(-1)).toEqual(work.handed());
+    asked[0].give(found());
+    await tick();
+    // (the one back, and the next asked for at once)
+    expect(work.handed()).toEqual({ asked: 3, out: 2, worth: 'yes' });
+    expect(told).toContainEqual({ asked: 2, out: 1, worth: 'yes' });
+    asked[1].give(null); // (someone took it back)
+    asked[2].fail();
+    await tick();
+    expect(work.handed()).toEqual({ asked: 3, out: 0, worth: 'yes' });
+    expect(told.at(-1)).toEqual(work.handed());
+  });
+
+  test('what was handed out of work stands through the next until it hands out its own, which are counted from 1', () => {
+    const { work, told, clock, begin, at } = setup(2, true);
+    begin();
+    at(0, 0);
+    at(WAIT_MS, 500, 0, 3_000);
+    at(WAIT_MS + 500, 3_000, 0, 3_000);
+    expect(work.handed()).toEqual({ asked: 2, out: 0, worth: 'yes' });
+    const before = told.length;
+    clock.slots = 1;
+    // (an edit: the work ends, and other work begins a moment later, with no word of it in between)
+    work.end(true);
+    begin(false);
+    expect(work.handed()).toEqual({ asked: 2, out: 0, worth: 'yes' });
+    expect(told.length).toBe(before);
+    // (the work before was slow: this is asked for at once, and its first piece is the first told)
+    at(WAIT_MS * 3, 0, 0, 3_000);
+    expect(work.handed()).toEqual({ asked: 1, out: 1, worth: 'yes' });
+    expect(told.slice(before).map(({ asked }) => asked)).toEqual([1]);
+  });
+
+  test('what was handed out stands until the next work is found to be quick', () => {
+    const { work, clock, begin, at } = setup(2, true);
+    begin();
+    at(0, 0);
+    at(WAIT_MS, 500, 0, 3_000);
+    at(WAIT_MS + 500, 3_000, 0, 3_000);
+    // (nobody to do pieces of the next, so that none are handed out of it)
+    clock.slots = 0;
+    begin(false);
+    at(WAIT_MS * 3, 0);
+    expect(work.handed()).toEqual({ asked: 2, out: 0, worth: 'yes' });
+    at(WAIT_MS * 4, quick * WAIT_MS);
+    expect(work.handed()).toEqual({ asked: 0, out: 0, worth: 'no' });
+  });
+
+  test('quick work leaves it quick through an edit: nothing else is said in between', () => {
+    const { work, told, begin, at } = setup(4, true);
+    begin();
+    at(0, 100_000);
+    work.end(true);
+    begin(false);
+    expect(work.handed()).toEqual({ asked: 0, out: 0, worth: 'no' });
+    expect(told).toEqual([
+      { asked: 0, out: 0, worth: 'unknown' },
+      { asked: 0, out: 0, worth: 'no' },
+    ]);
+  });
+
+  test('forgotten: nothing to tell of, whatever went before; the next work is still asked for at once', () => {
+    const { work, asked, told, begin, at } = setup(2, true);
+    begin();
+    at(0, 0);
+    at(WAIT_MS, 500, 0, 3_000);
+    work.end(false);
+    work.forget();
+    expect(work.handed()).toEqual(NOTHING_HANDED);
+    expect(told.at(-1)).toEqual(NOTHING_HANDED);
+    begin(false);
+    expect(work.handed()).toEqual({ asked: 0, out: 0, worth: 'yes' });
+    at(WAIT_MS * 3, 0, 0, 3_000);
+    expect(asked.length).toBe(4);
+    expect(work.handed()).toEqual({ asked: 2, out: 2, worth: 'yes' });
+  });
+
+  test("pieces given to this machine's other cores are not handed out", () => {
+    const { work, asked, begin, at } = setup(2, false);
+    begin();
+    at(0, 0);
+    at(WAIT_MS, 500);
+    expect(asked.length).toBe(2);
+    expect(work.handed()).toEqual({ asked: 0, out: 0, worth: 'yes' });
+  });
+
+  test('work that is long for certain is worth handing out from the start', () => {
+    const { work } = setup(2, true);
+    work.begin(SIZE, (k) => samplePiece(CELLS, 0.5, k, SIZE), true, true);
+    expect(work.handed()).toEqual({ asked: 0, out: 0, worth: 'yes' });
+  });
+
+  test('several kinds of work, taken together: quick only if all that there are, are', () => {
+    expect(together([])).toEqual(NOTHING_HANDED);
+    const kinds = (...worth: (Handed['worth'])[]) => together(worth.map((w) => ({ asked: 0, out: 0, worth: w })));
+    expect(kinds(null, 'no', null).worth).toBe('no');
+    expect(kinds('no', 'unknown').worth).toBe('unknown');
+    expect(kinds('unknown', 'yes', 'no').worth).toBe('yes');
+    expect(kinds(null, null).worth).toBe(null);
+    expect(
+      together([
+        { asked: 0, out: 0, worth: 'no' },
+        { asked: 5, out: 2, worth: 'yes' },
+        { asked: 1, out: 1, worth: 'no' },
+      ]),
+    ).toEqual({ asked: 6, out: 3, worth: 'yes' });
+  });
+});
+
 describe('asking the Tasks package', () => {
   /** A Tasks client that records what it is asked, and answers when told to. */
   function tasks() {
@@ -261,6 +411,8 @@ describe('asking the Tasks package', () => {
   test('a piece is asked of the queue as a task named for the piece, and what it found is read from its document', async () => {
     const { client, calls, docs } = tasks();
     const asked = asker(client, 'the repo', 'automerge:queue', CODE)(piece, 2);
+    // (it is handed out to the people the work is shared with: see SharedWork's handed)
+    expect(asked.shared).toBe(true);
     expect(calls[0].request).toEqual({
       importUrl: CODE,
       input: piece,

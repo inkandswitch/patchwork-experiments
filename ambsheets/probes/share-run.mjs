@@ -16,6 +16,9 @@
 //      in the document, so that asking again takes no counting
 //   7  what the Tasks package's pages are told: the queue is for the sheet, each piece's
 //      task has a title that says what it does, and says how far along it is as it goes
+//   8  what the sharing switch says: that the sheet's sampling is quick enough to do here,
+//      and, once the search's pieces are handed out, that work is; and through the edit
+//      (4), only that, with nothing else said for a moment in between
 //
 // It prints how long the search took alone and shared. One browser stands in for
 // several people here: its pool has as many workers as the machine has cores to spare,
@@ -163,15 +166,20 @@ const shown = () => probe('shown()');
 async function searched(since, ms = 120_000) {
   let last;
   let settled = null;
+  /** What the sharing switch said along the way, in order (each once). */
+  const said = [];
   while (Date.now() - since < ms) {
     last = await shown();
+    if (said.at(-1) !== last.sharing) said.push(last.sharing);
     const answered = (last.kind === 'estimate' && last.answer?.startsWith('About')) || last.kind === 'exact';
     if (!answered || last.busy) settled = null;
-    else if ((settled ??= Date.now()) <= Date.now() - 1_000) return { ms: settled - since, ...last };
+    else if ((settled ??= Date.now()) <= Date.now() - 1_000) return { ms: settled - since, said, ...last };
     await sleep(50);
   }
-  return { ms: null, ...last };
+  return { ms: null, said, ...last };
 }
+/** What the sharing switch said when the question was last asked: of the sample alone. */
+let sampled = null;
 /**
  * Has the sheet's question asked afresh, as someone would: the filter is taken off, and
  * once the sample is there, put on again. When it was put on. (A count that the document
@@ -182,6 +190,7 @@ async function ask() {
   await probe('forget()');
   for (const until = Date.now() + 120_000; Date.now() < until; await sleep(100)) {
     const now = await shown();
+    sampled = now.sharing;
     if (now.summary && !now.busy && !now.answer) break;
   }
   const t = Date.now();
@@ -274,6 +283,10 @@ try {
   // (one browser stands in for several people here: every piece is done by its own pool, which is this computer)
   check(3, "shared: the sheet names a queue, this browser's pool serves it, and the search's result has scenarios its workers found, credited to this computer", !!serving && /^automerge:/.test(on.queue ?? '') && shared.ms !== null && /(found|checked) by this computer/.test(shared.byCores ?? '') && shared.byOthers === null && pieces?.tasks.length > 0, `${J(on.sharing)}; ${shared.ms} ms (alone: ${alone.ms} ms); ${J(shared.answer)}; ${J(shared.byCores)}; by others ${J(shared.byOthers)}`);
 
+  // 8: what the switch says, of the sample and of the search
+  const handedOut = 'Sharing · work handed out';
+  check(8, "the switch says the sample was quick enough to do here, and that the search's work was handed out", sampled === 'Sharing · quick enough to do here' && shared.said.includes(handedOut) && shared.sharing === handedOut, `${J(sampled)}, then ${shared.said.map(J).join(' → ')}`);
+
   // 7 (of the search): what the Tasks package's pages are told
   check(7, "the queue is for the sheet, and each of the search's pieces is a task with a title, done by this browser's pool, that said how far along it was", pieces?.for === url && titledAndMine(pieces) && pieces.tasks.some((task) => task.progress.length > 0), `for ${pieces?.for === url ? 'the sheet' : J(pieces?.for)}; ${told(pieces)}`);
 
@@ -286,6 +299,8 @@ try {
   await sleep(300);
   const edited = await searched(t);
   const after = await probe('listed()');
+  // (8, of the edit: what was handed out of the search before stands until the new one hands out its own)
+  check(8, 'through the edit, and the search of the edited sheet, the switch said only that work was handed out', edited.said.length > 0 && edited.said.every((label) => label === handedOut), edited.said.map(J).join(' → '));
   check(4, "an edit mid-search: the old sheet's pieces were listed, and the new sheet's search is shared in turn, with none of the old left", during.length > 0 && edited.ms !== null && /(found|checked) by this computer/.test(edited.byCores ?? '') && !after.some((key) => during.includes(key)), `${during.length} listed before the edit; ${edited.ms} ms; ${J(edited.answer)}; ${J(edited.byCores)}; ${after.length} listed after`);
 
   // 5: closed
