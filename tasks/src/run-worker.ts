@@ -235,6 +235,7 @@ export function serve(port: RunWorkerPort) {
       const ctx: TaskContext = {
         log: (...args) => sayWhileRunning({ type: 'log', message: args.map((arg) => String(arg)).join(' ') }),
         progress: (value) => sayWhileRunning({ type: 'progress', value: copy(value) }),
+        progressReports: true,
         signal,
         settled,
         repo: patient(docs),

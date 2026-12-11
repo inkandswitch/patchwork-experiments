@@ -11,6 +11,13 @@ export type { Entry, LogLine, Queue, Run, RunStatus, Task, TaskState } from './t
 export const TaskQueueDatatype: DatatypeImplementation<Queue> = {
   init(doc: Queue) {
     doc.jobs = {};
+    // A queue is a person's, never part of a document: not draft content (see
+    // "Whose documents these are" in task-client.js; written here rather than
+    // imported, so this module stays small). Core's createDocOfDatatype2
+    // replaces `@patchwork` after init, dropping this, until it keeps what
+    // init wrote there; the first ask marks the queue then.
+    const about = (doc as any)['@patchwork'];
+    (doc as any)['@patchwork'] = { ...(about && typeof about === 'object' ? about : {}), draftContent: false };
   },
   getTitle(doc: Queue) {
     return doc.title ?? 'Task Queue';

@@ -6,7 +6,7 @@ import { ASError, valueKey, type RawValue } from '../src/lang/values';
 import { passes, summarize, viewOf, type Filter, type Filters } from '../src/model/analysis';
 import { compileSheet } from '../src/model/compile';
 import { FocusEvaluation, findMatching } from '../src/model/focus';
-import pieceTask from '../src/model/piece-task';
+import pieceTask, { type FoundDoc } from '../src/model/piece-task';
 import {
   cellsOf,
   ISLAND,
@@ -146,26 +146,33 @@ describe('working a piece out', () => {
     expect(byKey(arrived.analysis.A2.histogram)).toEqual(byKey(sent.analysis.A2.histogram));
   });
 
-  test('as a task: it gives back a document with what it found, says how far along it is, and stops when told', async () => {
+  test('as a task: it gives back a document with what it found, marked as no draft content, says how far along it is, and stops when told', async () => {
     const piece = samplePiece(cellsOf(sheet(MODEL)), 0.5, 0, 20_000);
-    const made: { found: Uint8Array }[] = [];
-    const progress: number[] = [];
-    const context = (signal: AbortSignal) => ({
+    const made: FoundDoc[] = [];
+    const progress: unknown[] = [];
+    const context = (signal: AbortSignal, progressReports = true) => ({
       signal,
-      progress: (value: unknown) => progress.push(value as number),
-      repo: { create: (doc: { found: Uint8Array }) => (made.push(doc), { url: `automerge:made${made.length}` }) },
+      progressReports,
+      progress: (value: unknown) => progress.push(value),
+      repo: { create: (doc: FoundDoc) => (made.push(doc), { url: `automerge:made${made.length}` }) },
     });
 
     const result = await pieceTask(piece, context(new AbortController().signal));
     expect(result).toEqual({ n: 20_000, found: 'automerge:made1' });
     expect(await unpack(made[0].found)).toEqual(workOut(piece));
+    // (a document of the asker's, not of the sheet: Patchwork's drafts leave it alone)
+    expect(made[0]['@patchwork']).toEqual({ draftContent: false });
+    // (how far along it is, as a fraction and in words, as the Tasks package's pages show it)
+    expect(progress.at(-1)).toEqual({ fraction: 1, says: 'Drew 20,000 of 20,000 scenarios' });
+    // and to an older Tasks, which would show that as text, the fraction alone, which it shows as a percentage
+    await pieceTask(piece, context(new AbortController().signal, false));
     expect(progress.at(-1)).toBe(1);
 
     const stop = new AbortController();
     const stopped = pieceTask(samplePiece(piece.cells, 0.5, 1, 5_000_000), context(stop.signal));
     setTimeout(() => stop.abort(new Error('cancelled')), 20);
     await expect(stopped).rejects.toThrow('cancelled');
-    expect(made.length).toBe(1);
+    expect(made.length).toBe(2);
   });
 });
 

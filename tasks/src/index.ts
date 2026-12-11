@@ -9,9 +9,11 @@ import {
 } from './ids';
 
 // Threepane mounts neither the pool's background component nor, unless its
-// config lists it, the tray badge: in a threepane page, Tasks fits itself in
-// (threepane-fit.ts). Only in the top page of a browser, never in a worker,
-// a sandboxed frame or Node.
+// config lists it, the tray badge, until patchwork-base's branch
+// threepane-background-and-tray is deployed: till then, in a threepane page,
+// Tasks starts the pool and puts its badge on the tray itself
+// (threepane-fit.ts, which goes once that branch is deployed). Only in the
+// top page of a browser, never in a worker, a sandboxed frame or Node.
 if (typeof window !== 'undefined' && window.top === window) {
   void import('./threepane-fit').then(({ fitIntoThreepane }) => fitIntoThreepane());
 }

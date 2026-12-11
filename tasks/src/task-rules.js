@@ -152,7 +152,7 @@
 
 /**
  * @typedef {object} Task
- * @property {string} [title]
+ * @property {string} [title]  A few words a person can read, saying what it does, as its asker gave them (`ask`). For people; no rule reads it.
  * @property {string} importUrl  Where its code is: anything `import()` takes.
  * @property {any} input
  * @property {string} key  The key it was asked for under, in its queue's `jobs`.
@@ -192,6 +192,7 @@
 /**
  * @typedef {object} Queue
  * @property {string} [title]
+ * @property {string} [for]  The automerge url of the document the queue's work is for (a sheet whose work it shares), as its maker said: advice for people, so a view can name the queue by that document. No rule reads it.
  * @property {{ [key: string]: Entry }} jobs  The tasks asked for that have not ended, by key.
  */
 

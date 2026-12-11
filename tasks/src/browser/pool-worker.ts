@@ -8,7 +8,10 @@
 // everyone its runs are going on. A dedicated worker's timers keep time.
 //
 // The page tells it once how to start, and from then on which queues to
-// serve; it answers with its status when asked, and stops when told.
+// serve; it answers with its status when asked, and also says it, unasked,
+// within STATUS_SOON_MS of anything in it changing (a run taken, begun or
+// ended, the pool paused), so that a run too short for the page's poll to
+// catch is still shown; and it stops when told.
 //
 // The pipe (../pipe.ts). The page hands it, in 'start', its end of a
 // MessageChannel to the site's Repo, which its Repo takes as its only network
@@ -34,7 +37,7 @@
 // other's live runs as its own lost ones.
 
 import type { AutomergeUrl } from '@automerge/automerge-repo/slim';
-import { Pool, type Docs, type RunHere } from '../pool';
+import { Pool, type Docs, type RunDone, type RunHere } from '../pool';
 import type { Snapshot } from '../registry-snapshot';
 import { getRepo, setUpImportMap } from '../webworker-lib';
 import { WORKER_PEER } from '../ids';
@@ -46,6 +49,9 @@ export type ServedQueues = AutomergeUrl[];
 
 /** How long a drained pool's worker waits, done, before it says so and is ended: for its Repo's last changes to cross the pipe. */
 const LAST_WORDS_MS = 500;
+
+/** How soon after its pool says something changed the worker says its status, unasked: changes that come together are said once. */
+const STATUS_SOON_MS = 50;
 
 /** Held by the pool's worker for its whole life, so that one pool's worker has ended before the next one's Pool starts. */
 const WORKER_LOCK = 'patchwork-tasks-pool-worker';
@@ -87,8 +93,14 @@ export type ToPoolWorker =
 export type FromPoolWorker =
   | { type: 'ready' }
   | { type: 'failed'; message: string }
-  /** How many of its slots are busy, and with what; and how many of its queues it takes nothing from because a pool on newer rules serves them. */
-  | { type: 'status'; busy: number; outdated: number; runs: RunHere[] }
+  /**
+   * How many of its slots are busy, and with what; the runs that last ended
+   * in it, newest first; whether it is paused (not taking new tasks, as this
+   * browser's availability mode says); and how many of its queues it takes
+   * nothing from because a pool on newer rules serves them. Said when asked,
+   * and unasked when any of it changes.
+   */
+  | { type: 'status'; busy: number; outdated: number; runs: RunHere[]; done: RunDone[]; paused: boolean }
   | { type: 'stopped' }
   /** The page's end of a new run worker's pipe to the site's Repo, `id` naming it among this pool's pipes. */
   | { type: 'link'; id: number; port: MessagePort }
@@ -117,6 +129,41 @@ let plugins: Snapshot = [];
 let queues: ServedQueues = [];
 let labels: string[] = [];
 let stopping = false;
+/** Said 'stopped': it says nothing more. */
+let over = false;
+/** Set while a status is to be said unasked (`statusSoon`). */
+let statusTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Its status, as its pool says it now (nothing, before the pool has started or if it could not). */
+function statusOf(it: Pool | null): FromPoolWorker {
+  return {
+    type: 'status',
+    busy: it?.busy ?? 0,
+    outdated: it?.outdated.length ?? 0,
+    runs: it?.running ?? [],
+    done: it?.finished ?? [],
+    paused: it?.paused ?? false,
+  };
+}
+
+/** Says its status. */
+function sayStatus() {
+  void (pool ?? Promise.resolve(null)).then((it) => {
+    if (!over) {
+      say(statusOf(it));
+    }
+  });
+}
+
+/** Says its status, unasked, STATUS_SOON_MS from now, unless that is already to be said. */
+function statusSoon() {
+  if (statusTimer === undefined && !over) {
+    statusTimer = setTimeout(() => {
+      statusTimer = undefined;
+      sayStatus();
+    }, STATUS_SOON_MS);
+  }
+}
 
 scope.onmessage = ({ data }) => {
   switch (data?.type) {
@@ -153,7 +200,7 @@ scope.onmessage = ({ data }) => {
       executor?.plugins.set({ snapshot: plugins });
       break;
     case 'status':
-      void (pool ?? Promise.resolve(null)).then((it) => say({ type: 'status', busy: it?.busy ?? 0, outdated: it?.outdated.length ?? 0, runs: it?.running ?? [] }));
+      sayStatus();
       break;
     case 'stop':
       stopping = true;
@@ -187,6 +234,8 @@ async function start(settings: Extract<ToPoolWorker, { type: 'start' }>): Promis
     // the latest the page has said, which may have come while this was starting
     queues: stopping ? [] : queues,
     leftOnPurpose: settings.leftOnPurpose,
+    // what it is doing, said to the page as soon as it changes
+    onChange: statusSoon,
   });
   // Being a good guest: the pool takes tasks only while this browser's person would not mind (see ../availability.ts).
   watchAvailability((status) => made.taking(status.available));
@@ -230,10 +279,12 @@ async function stop(drain: boolean) {
       // not yet sent down the pipe: the ending of the run it drained for, as likely as not, since a
       // Repo sends a change up to 100 ms after it is made. The next pool would then find that run
       // open, record it lost, and run the task again. So its last words are given time to leave.
-      // This is a wait, not a promise: knowing that the page has them is the Repo's to offer
-      // (PLANS, "Left to the Repo").
+      // This is a wait, not a promise: knowing that the page has them is the Repo's to offer, and
+      // no Repo offers it yet.
       await new Promise((resolve) => setTimeout(resolve, LAST_WORDS_MS));
     }
   }
+  over = true;
+  clearTimeout(statusTimer);
   say({ type: 'stopped' });
 }

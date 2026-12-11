@@ -88,6 +88,43 @@ describe('a pattern', () => {
   });
 });
 
+describe('combinations are cut into runs of their ways of choosing', () => {
+  const data = sheet({ A1: '=combination(3, 1, 2, 3, 4, 5, 6, 7)', A2: '{1, 2}', A3: '=SUM(A1) * A2' });
+
+  test('every way of choosing is in exactly one block', () => {
+    const compiled = compileSheet(data);
+    expect(compiled.cardinality).toBe(35 * 2);
+    const blocks = cut(compiled, 10);
+    expect(blocks.length).toBeGreaterThan(3);
+    expect(blocks.every((block) => patternSize(compiled, block) <= 10)).toBe(true);
+    const all = blocks.flatMap((block) => scenarios(data, block));
+    expect(all).toHaveLength(70);
+    expect(new Set(all).size).toBe(70);
+  });
+
+  test('and their counts add up to the count of everything', () => {
+    const compiled = compileSheet(data);
+    const filters: Filters = new Map([['A3', { kind: 'range', min: 30, max: 40 }]]);
+    const whole = countExactly(compiled, filters);
+    const pieces = cut(compiled, 7).map((block) => new ExactEvaluation(compiled, filters, [block]));
+    for (const piece of pieces) piece.advance();
+    expect(pieces.reduce((sum, piece) => sum + piece.count.matching, 0)).toBe(whole.matching);
+    expect(whole.matching).toBeGreaterThan(0);
+  });
+
+  test('a run of them can be drawn from at random, too', () => {
+    const compiled = compileSheet(data);
+    const [, second] = cut(compiled, 10);
+    const engine = engineWithin(compiled, second);
+    const inRun = new Set(scenarios(data, second));
+    const sampler = engine.sampler({ preferExhaustive: false, randomSeed: 0.5 });
+    for (let i = 0; i < 50; i++) {
+      const scenario = sampler.next().value as Record<string, any>;
+      expect(inRun.has(compiled.ambs.map((amb) => scenario[amb.key]).join(','))).toBe(true);
+    }
+  });
+});
+
 describe('counting in blocks', () => {
   // seven dice: 279,936 scenarios, of which 8 total 41 or more. (A sheet's own blocks are
   // of up to a million scenarios, so this one would be a single block: it is cut in two.)
@@ -159,10 +196,11 @@ describe('counting in blocks', () => {
     const [a, b] = halves(compileSheet(data)).map((block) => countPiece(cellsOf(data), filters, block));
     expect(pieceName(a, 'code')).toBe(pieceName(structuredClone(a), 'code'));
     expect(pieceName(a, 'code')).not.toBe(pieceName(b, 'code'));
-    const progress: number[] = [];
+    const progress: { fraction?: number; says?: string }[] = [];
     const result = await pieceTask(a, {
       signal: new AbortController().signal,
-      progress: (value) => progress.push(value as number),
+      progressReports: true,
+      progress: (value) => progress.push(value as { fraction?: number; says?: string }),
       repo: {
         create() {
           throw new Error('a count has no scenarios to carry');
@@ -170,7 +208,8 @@ describe('counting in blocks', () => {
       },
     });
     expect(result).toEqual({ n: workOut(a).n, matching: workOut(a).matching });
-    expect(progress.at(-1)).toBe(1);
+    expect(progress.at(-1)?.fraction).toBe(1);
+    expect(progress.at(-1)?.says).toMatch(/^Checked [\d,]+ of [\d,]+ scenarios$/);
   });
 
   test('in a worker: blocks that arrive are added, and a count that they finish says that it is done', async () => {

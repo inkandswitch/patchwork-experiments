@@ -10,14 +10,39 @@
 
 import type { AutomergeUrl, Repo } from '@automerge/automerge-repo/slim';
 
+/** Progress as both its parts, or as steps: see `progress` below. */
+export interface ProgressReport {
+  /** The fraction done, from 0 to 1. */
+  fraction?: number;
+  /** What it is doing, in a sentence: "Sampling scenario 40". */
+  says?: string;
+  /** Steps done, of `of` in all: `{ step: 3, of: 10 }`. */
+  step?: number;
+  of?: number;
+}
+
 export interface TaskContext {
   /** A line for the run's log. Whoever is watching the task hears it at once; the last lines are kept with the run. */
   log(...args: unknown[]): void;
   /**
-   * How far along the task is, as anything that can be sent: a number, a
-   * sentence, `{ step, of }`. Whoever is watching hears the latest; it isn't kept.
+   * How far along the task is. Whoever is watching hears the latest; it isn't
+   * kept. Anything that can be sent may be reported, but views understand
+   * three shapes (progress.js's `progressParts` reads them): a fraction done,
+   * from 0 to 1 (`0.3`); a sentence saying what it is doing (`'Sampling
+   * scenario 40'`); or both, `{ fraction?, says? }`, or as steps,
+   * `{ step: 3, of: 10 }` (the fraction 0.3, and "3 of 10" unless it says
+   * something else): a ProgressReport. A view shows the sentence, and a bar
+   * for the fraction.
    */
   progress(value: unknown): void;
+  /**
+   * True where the pool running the task has views that show a
+   * ProgressReport, `{ fraction, says }`, as its parts; missing in an older
+   * Tasks, whose views show a number as a percentage and anything else as
+   * text. Code that reports both parts and may still be run by an older
+   * Tasks reports only the fraction (or only the sentence) where it is missing.
+   */
+  progressReports?: true;
   /**
    * Aborted when the run must stop, with the reason as `signal.reason`:
    * `'cancelled'` (someone stopped the task), `'yielded'` (another run has

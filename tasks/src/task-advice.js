@@ -6,7 +6,13 @@
  * try not to: each ranks the pools it has heard, by words alone, and takes
  * its turn. Take it away and the system means the same and wastes more work;
  * change it and no document reads differently. So it is kept apart, to be
- * read after the rules, and measured (probes/burst-sim).
+ * read after the rules. Simulated with the real pool, a burst of 500 tasks
+ * of a second or more, on pools that have done listening, ends within about
+ * 1.2 times the ideal, and few run to their end twice (at most 13 of 500),
+ * though up to a fifth are started by a second pool that soon gives way (two
+ * thirds, when every task takes exactly as long). Shorter tasks do worse, the
+ * more so the slower words cross: up to 4.9 times the ideal, and up to a
+ * third of them run twice.
  *
  * A pool RANKS the pools heard serving a queue that have what a task needs
  * and say they are taking (`ranked`), itself among them as it last said: the

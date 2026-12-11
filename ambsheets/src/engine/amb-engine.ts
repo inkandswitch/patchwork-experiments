@@ -153,6 +153,166 @@ class PermutationOf<T> extends FiniteAmb<T[]> {
   }
 }
 
+/** n choose k. */
+function binomial(n: number, k: number): number {
+  if (k < 0 || k > n) {
+    return 0;
+  }
+  k = Math.min(k, n - k);
+  let ways = 1;
+  for (let i = 1; i <= k; i++) {
+    ways = (ways * (n - k + i)) / i; // (a whole number at every step)
+  }
+  return Math.round(ways);
+}
+
+/**
+ * k of some values, in no particular order: a hand of cards, a committee, a sample drawn
+ * without replacement. A value is always an array of the chosen values in the order they
+ * were given in, so each hand has one way of being written and is one scenario, not k!
+ * (as it would be if it were the first k of a permutation, which would also make every
+ * order of the values that weren't chosen a scenario of its own).
+ *
+ * The ways of choosing are numbered, in order (0 is the first k values). Given `from` and
+ * `to`, the amb is only the ways numbered from `from` up to `to`: that is how all of them
+ * can be shared out, a run of them at a time.
+ */
+class CombinationOf<T> extends FiniteAmb<T[]> {
+  private readonly from: number;
+  private readonly to: number;
+
+  constructor(
+    random: () => number,
+    private readonly values: T[],
+    private readonly k: number,
+    from?: number,
+    to?: number
+  ) {
+    super(random);
+    if (!(Number.isInteger(k) && 0 <= k && k <= values.length)) {
+      throw new Error(`CombinationOf needs 0 <= k <= ${values.length}, not ${k}`);
+    }
+    const all = binomial(values.length, k);
+    this.from = from ?? 0;
+    this.to = Math.min(to ?? all, all);
+    if (!(0 <= this.from && this.from < this.to)) {
+      throw new Error(`CombinationOf needs 0 <= from < to <= ${all}`);
+    }
+  }
+
+  /** True if this is only some of the ways of choosing. */
+  private get partial() {
+    return this.from > 0 || this.to < binomial(this.values.length, this.k);
+  }
+
+  /** The positions of the way of choosing numbered `rank`. */
+  private unrank(rank: number): number[] {
+    const n = this.values.length;
+    const positions: number[] = [];
+    let x = 0;
+    for (let i = 0; i < this.k; i++) {
+      // skip past the ways that have a smaller value here
+      for (;;) {
+        const ways = binomial(n - 1 - x, this.k - 1 - i);
+        if (rank < ways) {
+          break;
+        }
+        rank -= ways;
+        x++;
+      }
+      positions.push(x++);
+    }
+    return positions;
+  }
+
+  next() {
+    if (this.partial) {
+      return this.valuesAt(this.unrank(this.from + Math.floor(this.random() * (this.to - this.from))));
+    }
+    // the first k of a shuffle of the positions (shuffled only as far as is needed)
+    const positions = this.values.map((_, i) => i);
+    for (let i = 0; i < this.k; i++) {
+      const j = i + Math.floor(this.random() * (positions.length - i));
+      [positions[i], positions[j]] = [positions[j], positions[i]];
+    }
+    return this.valuesAt(positions.slice(0, this.k));
+  }
+
+  private valuesAt(positions: number[]): T[] {
+    return positions.sort((a, b) => a - b).map((i) => this.values[i]);
+  }
+
+  // support for exhaustive enumeration: the combinations in order, as their positions
+
+  private positions: number[] | null = null;
+  private visited = 0;
+
+  rewind() {
+    this.positions = null;
+    this.visited = 0;
+  }
+
+  nextExhaustive(): T[] | undefined {
+    const { k } = this;
+    const n = this.values.length;
+    if (this.visited === this.to - this.from) {
+      return undefined;
+    }
+    this.visited++;
+    if (this.positions === null) {
+      this.positions = this.unrank(this.from);
+    } else {
+      // the next combination: move the last position that can move one step on, and
+      // the ones after it right behind it
+      const p = this.positions;
+      let i = k - 1;
+      while (i >= 0 && p[i] === n - k + i) {
+        i--;
+      }
+      if (i < 0) {
+        return undefined;
+      }
+      p[i]++;
+      for (let j = i + 1; j < k; j++) {
+        p[j] = p[j - 1] + 1;
+      }
+    }
+    return this.positions.map((i) => this.values[i]);
+  }
+
+  // support for conditioned sampling
+
+  /** Where each value is in the list. Null if a value occurs more than once. */
+  private indexes: Map<T, number> | null | undefined;
+
+  move(current: T[], step: number): T[] {
+    const n = this.values.length;
+    if (this.indexes === undefined) {
+      const indexes = new Map(this.values.map((value, idx) => [value, idx]));
+      this.indexes = indexes.size === n ? indexes : null;
+    }
+    const chosen = this.indexes && current.map((value) => this.indexes!.get(value));
+    const stuck = this.k === 0 || this.k === n || this.partial; // (a swap could leave a run of them)
+    if (step >= 1 || !chosen || chosen.some((i) => i === undefined) || stuck) {
+      return this.next();
+    }
+    // Swap one of the chosen values for one that wasn't. Every swap is as likely as the
+    // one that undoes it, which is what keeps the move reversible.
+    const picked = new Set(chosen as number[]);
+    const out = Math.floor(this.random() * this.k);
+    let into = Math.floor(this.random() * (n - this.k));
+    for (let i = 0; i < n; i++) {
+      if (!picked.has(i) && into-- === 0) {
+        into = i;
+        break;
+      }
+    }
+    const positions = (chosen as number[]).slice();
+    positions[out] = into;
+    return this.valuesAt(positions);
+  }
+}
+
 abstract class Distribution<T> extends Amb<T> {
   readonly continuous = true;
 
@@ -228,6 +388,11 @@ class AmbFactory {
 
   permutationOf<T>(xs: T[]) {
     return new PermutationOf(this.random, xs);
+  }
+
+  /** k of `xs`, in no particular order (or only the ways of choosing them numbered from `from` up to `to`). */
+  combinationOf<T>(xs: T[], k: number, from?: number, to?: number) {
+    return new CombinationOf(this.random, xs, k, from, to);
   }
 
   uniform(min: number, max: number) {

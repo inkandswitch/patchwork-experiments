@@ -53,6 +53,7 @@ import {
   gone,
   GRACE_MS,
   interrupted,
+  isOpen,
   Hearing,
   LAPSE_MS,
   LOST_TOO_OFTEN,
@@ -193,6 +194,14 @@ export interface PoolOptions {
   leftOnPurpose?: boolean;
   ears?: Ears;
   clock?: Clock;
+  /**
+   * Called whenever what `running`, `finished`, `busy`, `paused` or
+   * `outdated` say may have changed: a run taken, begun or ended, the pool
+   * told to take or not, a pool on newer rules heard or gone quiet. For
+   * people's views, which can then show it at once; it may be called when
+   * nothing they show has changed.
+   */
+  onChange?: () => void;
 }
 
 const realClock: Clock = {
@@ -207,6 +216,9 @@ const realEars: Ears = { send: channel.send, listen: channel.listen };
 
 /** At the least, how long between two messages about a run's logs and progress. */
 const SAY_EVERY_MS = 100;
+
+/** How many of the runs that ended here a pool remembers, for people (`finished`). */
+const FINISHED_KEPT = 8;
 
 /**
  * A document followed: its handle once found. One that cannot be found yet is
@@ -312,7 +324,23 @@ interface Slot {
 export interface RunHere {
   queue: AutomergeUrl;
   task: AutomergeUrl;
+  /** The run's id, as its task's `runs` records it. */
+  run: string;
+  /** The key its task is listed under on the queue. */
+  key: string;
+  /** When its start was saved and its job handed over, on the pool's clock. */
   since?: number;
+}
+
+/** A run that ended in this pool, as people are shown it: what it was, when it ended (on the pool's clock), and how, as its record says. */
+export interface RunDone {
+  queue: AutomergeUrl;
+  task: AutomergeUrl;
+  run: string;
+  key: string;
+  since?: number;
+  ended: number;
+  status: string;
 }
 
 interface Running {
@@ -354,7 +382,11 @@ export class Pool {
   private idle: Slot[] = [];
   private stopped = false;
   /** Not taking new tasks for now (see `taking`). */
-  private paused = false;
+  private notTaking = false;
+  /** The runs that ended here, newest first, at most FINISHED_KEPT (see `finished`). */
+  private lastEnded: RunDone[] = [];
+  /** The queues `outdated` last said, so that a change in them is told (`changed`). */
+  private outdatedSaid = '[]';
   private reviewing = false;
   private again = false;
   private readonly tick: unknown;
@@ -385,8 +417,24 @@ export class Pool {
     return [...this.runs.values()].map((run) => ({
       queue: run.queue.url,
       task: run.task.url,
+      run: run.id,
+      key: run.key,
       ...(run.heldSince === undefined ? {} : { since: run.heldSince }),
     }));
+  }
+
+  /**
+   * The last runs that ended here, newest first, for people: those whose end
+   * this pool recorded, whatever it was, kept only while the pool lives. A
+   * run is here from the moment it leaves `running`.
+   */
+  get finished(): RunDone[] {
+    return [...this.lastEnded];
+  }
+
+  /** Whether it has been told not to take new tasks for now (see `taking`). */
+  get paused(): boolean {
+    return this.notTaking;
   }
 
   /**
@@ -458,10 +506,11 @@ export class Pool {
    * looks at what is listed.
    */
   taking(on: boolean) {
-    if (this.stopped || this.paused === !on) {
+    if (this.stopped || this.notTaking === !on) {
       return;
     }
-    this.paused = !on;
+    this.notTaking = !on;
+    this.changed();
     this.sayServingEverywhere();
     this.review();
   }
@@ -509,7 +558,22 @@ export class Pool {
     } finally {
       this.reviewing = false;
     }
+    // Every word heard from another pool, and every beat, is looked at here,
+    // so this is where a pool on newer rules coming or going is noticed.
+    const outdated = JSON.stringify(this.outdated);
+    if (outdated !== this.outdatedSaid) {
+      this.outdatedSaid = outdated;
+      this.changed();
+    }
   };
+
+  /** Tells whoever watches for people (`onChange`) that what they are shown may have changed. */
+  private changed() {
+    const { onChange } = this.options;
+    if (onChange) {
+      attempt('telling of a change', onChange);
+    }
+  }
 
   // Anyone can write a queue or a task, so each document, run and piece of
   // work is looked at on its own (`attempt`): one that throws spoils only its
@@ -612,7 +676,7 @@ export class Pool {
     }
     // What it needs is asked of the entry first and of the task last (see `mayClaim`).
     // (not from a queue a pool on newer rules serves: the two would read its tasks differently)
-    if (this.stopped || this.paused || this.outdatedOn(served, now) || !satisfies(this.has, work.needs)) {
+    if (this.stopped || this.notTaking || this.outdatedOn(served, now) || !satisfies(this.has, work.needs)) {
       unrank(followed);
       return;
     }
@@ -985,6 +1049,7 @@ export class Pool {
     // The run is counted only once it is appended: a change that throws takes nothing.
     task.change((doc) => claimRun(doc, { id: run.id, pool: this.options.id, start: this.clock.now() }));
     this.runs.set(run.id, run);
+    this.changed();
     this.sayServingEverywhere();
     this.options.repo.flush([task.documentId]).then(
       () => this.begin(run, job),
@@ -1017,6 +1082,7 @@ export class Pool {
     run.slot = slot;
     // Held from now: its start is saved, and its code is about to be called.
     run.heldSince = this.clock.now();
+    this.changed();
     this.say(run, true);
     run.beat = this.clock.setInterval(() => this.say(run, true), BEAT_MS);
     this.lookWhenHeld(run, BEAT_MS);
@@ -1140,8 +1206,15 @@ export class Pool {
     this.clock.clearTimeout(run.kill);
     this.stopLookingWhenHeld(run);
     const end = this.clock.now();
+    /** How its record says it ended, once this has written that (a record already closed is not written over). */
+    let recorded: RunStatus | undefined;
     try {
-      run.task.change((doc) => endRun(doc, run.id, { status: how.status, result: how.result, logs: run.logs, end }));
+      run.task.change((doc) => {
+        const before = recordOf(doc, run.id);
+        const open = !!before && isOpen(before);
+        endRun(doc, run.id, { status: how.status, result: how.result, logs: run.logs, end });
+        recorded = open ? (recordOf(doc, run.id)?.status ?? undefined) : undefined;
+      });
     } catch (error) {
       console.error('pool: recording the end of a run failed', error); // its document is gone
     }
@@ -1158,6 +1231,20 @@ export class Pool {
           console.error('pool: letting an entry go failed', error);
         }
         this.runs.delete(run.id);
+        if (recorded) {
+          // it leaves `running` and joins `finished` at one moment
+          const done: RunDone = {
+            queue: run.queue.url,
+            task: run.task.url,
+            run: run.id,
+            key: run.key,
+            ...(run.heldSince === undefined ? {} : { since: run.heldSince }),
+            ended: end,
+            status: recorded,
+          };
+          this.lastEnded = [done, ...this.lastEnded].slice(0, FINISHED_KEPT);
+        }
+        this.changed();
         this.sayServingEverywhere();
         run.finish();
         this.review();
@@ -1225,10 +1312,15 @@ export class Pool {
     if (handle) {
       const { id: pool, name } = this.options;
       const now = this.clock.now();
-      const slots = leaving || this.paused || this.outdatedOn(served, now) || this.listening(served, now) ? 0 : this.options.slots;
+      const slots = leaving || this.notTaking || this.outdatedOn(served, now) || this.listening(served, now) ? 0 : this.options.slots;
       served.said = { slots, busy: this.busy };
       const contact = this.options.contact ? { contact: this.options.contact } : {};
-      this.send(handle, { type: 'serving', pool, name, slots, busy: this.busy, has: this.has, rules: RULES, ...contact } satisfies Omit<ServingMessage, keyof Stamp>);
+      // how many of its runs are this queue's, for people: its busy counts every queue's
+      // (and none in its last word there, which takes it off every list at once: nothing
+      // it says after would correct a count)
+      let running = 0;
+      if (!leaving) for (const run of this.runs.values()) if (run.queue.url === handle.url) running++;
+      this.send(handle, { type: 'serving', pool, name, slots, busy: this.busy, running, has: this.has, rules: RULES, ...contact } satisfies Omit<ServingMessage, keyof Stamp>);
     }
   }
 
@@ -1245,6 +1337,11 @@ function attempt(what: string, fn: () => void) {
   } catch (error) {
     console.error(`pool: ${what} failed`, error);
   }
+}
+
+/** A run's record in a task, by its id; nothing where there is none. */
+function recordOf(task: Task, runId: string) {
+  return Array.isArray(task?.runs) ? task.runs.find((it) => it?.id === runId) : undefined;
 }
 
 /** A copy that can be sent in a message. */

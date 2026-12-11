@@ -117,6 +117,36 @@ export function inSamePackage(fromUrl, path) {
   return found ? `/${encodeURIComponent(found.docUrl)}/${path}` : null;
 }
 
+// Whose documents these are
+//
+// A queue and a task belong to a person, or to the app, and never to the
+// document they do work for. Each says so in its `@patchwork`, with
+// `draftContent: false` beside its type: it is not draft content, so drafts
+// leave it alone. A queue or a task copied into a draft is one no pool reads.
+
+/** The datatype of a task's document, as `ask` makes it. */
+export const TASK_DATATYPE_ID = 'task-next';
+
+/**
+ * Writes `draftContent: false` into a document's `@patchwork`, unless it is
+ * there already: at most one write, and none to a `@patchwork` that is not a
+ * map. Call it inside a change to the document. Readers that know nothing of
+ * it read the document as before.
+ * @param {any} doc
+ */
+export function markNotDraftContent(doc) {
+  const about = doc['@patchwork'];
+  if (about === undefined) {
+    doc['@patchwork'] = { draftContent: false };
+  } else if (about && typeof about === 'object' && about.draftContent !== false) {
+    about.draftContent = false;
+  }
+}
+
+/** Whether a document says it is not draft content. @param {unknown} doc */
+export const isNotDraftContent = (doc) =>
+  /** @type {any} */ (doc)?.['@patchwork']?.draftContent === false;
+
 // Asking
 
 /**
@@ -127,7 +157,25 @@ export function inSamePackage(fromUrl, path) {
  * @property {string[]} [needs]  What a machine must have to run it: plain labels (`unix`, `node`, `browser`, `pool:<id>` for one machine in particular). Only a pool that has every one takes it; until one serves the queue, it waits.
  * @property {string} [near]  The id of the pool the asker is next to: that pool takes it at once whenever it may, and the others hold back for it (see `ranked` and `inTurn` in task-advice.js).
  * @property {number} [atOnce]  How many runs of this code one machine may have going on at once: 1 for code that holds something heavy, such as a model, that a machine should load once. The rest wait for one to end, or go to another machine. Left out, as many as a machine has slots for.
+ * @property {string} [title]  A few words a person can read, saying what this task does: "Count block 3 of 10". Written on the task, for the views that list it; no rule reads it. Left out (or blank), the task has none, and views name it by its code.
  */
+
+/** The most of a title that is kept: a few words, not a document. */
+const MAX_TITLE_LENGTH = 200;
+
+/**
+ * A title as it is written on a task: trimmed and cut to MAX_TITLE_LENGTH;
+ * null for anything that is not a string with words in it.
+ * @param {unknown} title
+ * @returns {string | null}
+ */
+function titleOf(title) {
+  if (typeof title !== 'string') {
+    return null;
+  }
+  const trimmed = title.trim().slice(0, MAX_TITLE_LENGTH).trimEnd();
+  return trimmed === '' ? null : trimmed;
+}
 
 const copy = (/** @type {unknown} */ value) =>
   value === undefined ? null : JSON.parse(JSON.stringify(value));
@@ -147,8 +195,8 @@ const ARRIVING = { tries: 5, each: 3_000 };
  * Two askers at once each list their own; the merge keeps one, and both find
  * the same task under the key from then on. Which is why the task this
  * returns is only where the key pointed when asked: follow the key (`watch`,
- * `run`), not the url. The task asked once keeps the needs (and `atOnce`) it
- * was asked with.
+ * `run`), not the url. The task asked once keeps the needs (and `atOnce`,
+ * and `title`) it was asked with.
  *
  * A key whose task's document is not here yet is waited on (ARRIVING)
  * before anything is decided, so asking can take that long.
@@ -161,7 +209,7 @@ const ARRIVING = { tries: 5, each: 3_000 };
  * @param {Ask} ask
  * @returns {Promise<{ key: string, taskUrl: string }>}
  */
-export async function ask(repo, queueUrl, { importUrl, input, key, needs, near, atOnce }) {
+export async function ask(repo, queueUrl, { importUrl, input, key, needs, near, atOnce, title }) {
   const jobKey = key ?? crypto.randomUUID();
   checkKey(jobKey);
   checkNeeds(needs);
@@ -191,8 +239,11 @@ export async function ask(repo, queueUrl, { importUrl, input, key, needs, near, 
     }
     over = listed.taskUrl;
   }
-  // needs are written on the task only when there are some: a task without them needs nothing
+  // needs, and a title, are written on the task only when there are some: a task without needs needs nothing
+  const titled = titleOf(title);
   const task = repo.create({
+    '@patchwork': { type: TASK_DATATYPE_ID, draftContent: false },
+    ...(titled !== null ? { title: titled } : {}),
     importUrl,
     input: copy(input),
     key: jobKey,
@@ -202,14 +253,16 @@ export async function ask(repo, queueUrl, { importUrl, input, key, needs, near, 
   });
   // Saved before the queue names it, so that a pool that sees the entry finds the task.
   await repo.flush([task.documentId]);
-  queue.change((/** @type {Queue} */ doc) =>
+  queue.change((/** @type {Queue} */ doc) => {
     listTask(
       doc,
       jobKey,
       { taskUrl: task.url, askedAt: Date.now(), needs, near: near ?? undefined },
       over,
-    ),
-  );
+    );
+    // (a queue made before queues said so says so once asked)
+    markNotDraftContent(doc);
+  });
   await repo.flush([queue.documentId]).catch(() => {
     // it is saved a moment later all the same
   });
@@ -260,6 +313,7 @@ export async function cancel(repo, queueUrl, key) {
  * @property {TaskState | 'missing'} state  `missing`: the key names nothing, and this watcher never saw it name a task.
  * @property {string | null} taskUrl
  * @property {string | null} importUrl
+ * @property {string | null} title  The few words it was asked with (`title` on an ask), if any.
  * @property {unknown} input
  * @property {unknown} progress  What its code last reported, while it runs. Heard, not read: null until its pool next says.
  * @property {LogLine[]} logs  The log of the run that has it, as far as it has been heard; once it has ended, of the run that ended it.
@@ -357,6 +411,7 @@ export function watch(repo, queueUrl, key, onChange, options = {}) {
       state,
       taskUrl: following,
       importUrl: doc?.importUrl ?? null,
+      title: typeof doc?.title === 'string' && doc.title.trim() ? doc.title.trim() : null,
       input: doc?.input,
       progress: live ? live.progress : null,
       logs: by ? (by.logs ?? []) : live ? live.logs : [],
@@ -503,8 +558,9 @@ export function onAbort(signal, fn) {
 /**
  * A pool heard serving a queue, as it last said: what it has is only ever
  * labels, and none when it said something else.
- * `contact` is there only when the pool said whose machine it is.
- * @typedef {{ pool: string, name: string, slots: number, busy: number, has: string[], contact?: string }} Serving
+ * `contact` is there only when the pool said whose machine it is; `running`,
+ * how many of its runs are this queue's, only when it said that.
+ * @typedef {{ pool: string, name: string, slots: number, busy: number, running?: number, has: string[], contact?: string }} Serving
  */
 
 /**
@@ -517,7 +573,9 @@ export function onAbort(signal, fn) {
  * @param {any} repo
  * @param {string} queueUrl
  * @param {(pools: Serving[]) => void} onChange
- * @param {{ local?: boolean }} [options]
+ * @param {{ local?: boolean, finishing?: boolean }} [options]  `finishing`: list too a pool
+ *   that takes nothing new (paused, or on older rules than the queue's) but is still running
+ *   some of the queue's tasks, with `slots` 0 — for pages that show who runs what
  * @returns {() => void}
  */
 export function served(repo, queueUrl, onChange, options = {}) {
@@ -540,7 +598,15 @@ export function served(repo, queueUrl, onChange, options = {}) {
       }
     }
     const list = [...pools.values()]
-      .map(({ pool, name, slots, busy, has, contact }) => ({ pool, name, slots, busy, has, ...(contact ? { contact } : {}) }))
+      .map(({ pool, name, slots, busy, running, has, contact }) => ({
+        pool,
+        name,
+        slots,
+        busy,
+        ...(running === undefined ? {} : { running }),
+        has,
+        ...(contact ? { contact } : {}),
+      }))
       .sort((a, b) => (a.pool < b.pool ? -1 : 1));
     const json = JSON.stringify(list);
     if (json !== reported) {
@@ -563,7 +629,8 @@ export function served(repo, queueUrl, onChange, options = {}) {
         if (message?.type !== 'serving' || typeof message.pool !== 'string') {
           return;
         }
-        if (!(Number(message.slots) > 0)) {
+        const finishing = options.finishing && Number.isInteger(message.running) && message.running > 0;
+        if (!(Number(message.slots) > 0) && !finishing) {
           pools.delete(message.pool);
           report();
           return;
@@ -571,8 +638,9 @@ export function served(repo, queueUrl, onChange, options = {}) {
         pools.set(message.pool, {
           pool: message.pool,
           name: String(message.name ?? ''),
-          slots: Number(message.slots) || 0,
+          slots: Math.max(0, Number(message.slots) || 0),
           busy: Number(message.busy) || 0,
+          ...(Number.isInteger(message.running) && message.running >= 0 ? { running: message.running } : {}),
           has: Array.isArray(message.has) ? message.has.filter((/** @type {unknown} */ label) => typeof label === 'string' && label !== '') : [],
           ...(typeof message.contact === 'string' && message.contact.startsWith('automerge:') ? { contact: message.contact } : {}),
           at: Date.now(),
@@ -829,13 +897,22 @@ const LOAD_MS = 30_000;
  * given then all the same. Nothing serves it and nothing names it: that is
  * for whoever made it. This is how a tool makes a queue for work that
  * several people share (see `lend`), whose url it keeps in a document of
- * its own.
+ * its own. With `for`, the url of that document, the queue says whose work
+ * it does (`queueFor`), so a view can name it by that document as it is
+ * titled now; a `for` that is not a document's automerge url is left out.
  * @param {any} repo
  * @param {string} title
+ * @param {{ for?: string }} [options]
  * @returns {Promise<string>} the queue's url
  */
-export async function makeQueue(repo, title) {
-  const queue = repo.create({ '@patchwork': { type: QUEUE_DATATYPE_ID }, title, jobs: {} });
+export async function makeQueue(repo, title, options = {}) {
+  const docUrl = options.for;
+  const queue = repo.create({
+    '@patchwork': { type: QUEUE_DATATYPE_ID, draftContent: false },
+    title,
+    ...(isDocUrl(docUrl) ? { for: docUrl } : {}),
+    jobs: {},
+  });
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
   await Promise.race([
@@ -846,6 +923,53 @@ export async function makeQueue(repo, title) {
   ]);
   clearTimeout(timer);
   return queue.url;
+}
+
+/** Whether this is a document's automerge url, with nothing after it. */
+const isDocUrl = (/** @type {unknown} */ url) => typeof url === 'string' && AUTOMERGE_URL.test(url);
+
+/**
+ * The document a queue's work is for, as its maker said (`makeQueue`'s
+ * `for`, `markQueueFor`): its automerge url, or null where the queue names
+ * none, or names something that is not a document's url. Advice for people:
+ * no rule reads it.
+ * @param {unknown} queue  the queue's document
+ * @returns {string | null}
+ */
+export function queueFor(queue) {
+  const docUrl = /** @type {any} */ (queue)?.for;
+  return isDocUrl(docUrl) ? docUrl : null;
+}
+
+/**
+ * Says, on a queue made before queues could say it, which document its work
+ * is for, and that it is not draft content: finds the queue (as
+ * `findWhenThere` does) and writes `for` there, unless it names a document
+ * already, which it then keeps, and `draftContent: false`, unless it says so
+ * already. Rejects, having written nothing, for a `docUrl` that is not a
+ * document's automerge url, or a queue that does not arrive.
+ * @param {any} repo
+ * @param {string} queueUrl
+ * @param {string} docUrl
+ * @returns {Promise<void>}
+ */
+export async function markQueueFor(repo, queueUrl, docUrl) {
+  if (!isDocUrl(docUrl)) {
+    throw new Error(`${String(docUrl)} is not a document's automerge: url`);
+  }
+  const queue = await findWhenThere(repo, queueUrl);
+  if (queueFor(queue.doc()) !== null && isNotDraftContent(queue.doc())) {
+    return;
+  }
+  queue.change((/** @type {Queue} */ doc) => {
+    if (queueFor(doc) === null) {
+      doc.for = docUrl;
+    }
+    markNotDraftContent(doc);
+  });
+  await repo.flush([queue.documentId]).catch(() => {
+    // it is saved a moment later all the same
+  });
 }
 
 /**
@@ -872,7 +996,8 @@ const makings = new WeakMap();
  * document is here: a device that has the pointer and not the queue waits for
  * it as `findWhenThere` waits. If it names none, a queue is made, and `own`
  * and the queue's url key (serving it) are written in one change. Making
- * needs no network.
+ * needs no network. An own queue made before queues said they are not draft
+ * content is marked so the first time it is found here: the one write to it.
  * @param {any} repo
  * @param {any} [element]
  * @returns {Promise<string>}
@@ -909,7 +1034,11 @@ async function ownIn(repo, storage) {
     });
   }
   const own = /** @type {string} */ (ownQueueOf(storage.doc()));
-  await findWhenThere(repo, own);
+  const queue = await findWhenThere(repo, own);
+  if (!isNotDraftContent(queue.doc())) {
+    // (one made before queues said so says it now, once)
+    queue.change(markNotDraftContent);
+  }
   return own;
 }
 
@@ -1385,7 +1514,7 @@ export function watchWork(repo, key, onChange, { queue } = {}) {
     if (stopped) {
       return;
     }
-    report({ key, state: 'missing', taskUrl: null, importUrl: null, input: undefined, progress: null, logs: [], result: undefined, error: null, runs: [] });
+    report({ key, state: 'missing', taskUrl: null, importUrl: null, title: null, input: undefined, progress: null, logs: [], result: undefined, error: null, runs: [] });
   };
 
   /** Reports what the queue followed says now, as the comment above says. */

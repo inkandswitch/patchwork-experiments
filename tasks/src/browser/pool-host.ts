@@ -90,7 +90,8 @@ import { getAccountDocUrl, getContactUrl, getTaskQueues } from '../helpers';
 import { browserLabels, onLabelsChange } from './pool-labels';
 import { LEND_CHANNEL, LEND_LOCK, storageUrlOf } from '../task-client.js';
 import { pipe } from '../pipe';
-import type { RunHere } from '../pool';
+import { CrossOriginWorker as Worker } from './cross-origin-worker';
+import type { RunDone, RunHere } from '../pool';
 import { BEAT_MS, LAPSE_MS } from '../task-rules.js';
 import { browserPoolId, browserPoolName, forgetPoolLeft, notePoolLeft, poolWasLeft } from './pool-id';
 import { AVAILABILITY_CHANNEL } from '../availability';
@@ -215,6 +216,8 @@ export interface PoolHostStatus {
   outdated?: boolean;
   /** How many queues pages of this browser lend its pool to just now, beside those the account lists (`lend` in task-client.js). */
   lent?: number;
+  /** True while this browser's pool, wherever it runs, takes no new tasks because its person's availability mode says not to (../availability.ts). */
+  paused?: boolean;
   /**
    * What this browser's pool is doing, wherever it runs: said by this tab
    * while it runs the pool, else heard from the tab that does (WORK_CHANNEL).
@@ -230,8 +233,30 @@ export interface BrowserWork {
   slots: number;
   /** The runs in its slots: each one's task and queue, and since when. */
   runs: RunHere[];
+  /** The runs that last ended in it, newest first, and how. */
+  done: RunDone[];
+  /** Whether it takes no new tasks just now, as its person's availability mode says. */
+  paused: boolean;
   /** The queues it serves: those the account lists, and those pages of this browser lend it to. */
   serving: string[];
+}
+
+/**
+ * What another tab said its pool is doing, made whole: a tab of an older
+ * build says nothing of the runs that ended or of being paused.
+ */
+function heardWork(work: Partial<BrowserWork> | null | undefined): BrowserWork | null {
+  if (!work || typeof work !== 'object') {
+    return null;
+  }
+  return {
+    name: work.name ?? null,
+    slots: Number(work.slots) || 0,
+    runs: Array.isArray(work.runs) ? work.runs : [],
+    done: Array.isArray(work.done) ? work.done : [],
+    paused: work.paused === true,
+    serving: Array.isArray(work.serving) ? work.serving : [],
+  };
 }
 
 /** Where the tab running this browser's pool says what it is doing, and where the others ask it to. */
@@ -350,6 +375,10 @@ interface Held {
   busy: number;
   /** What they are, as the worker last said. */
   runs: RunHere[];
+  /** The runs that last ended in it, as the worker last said. */
+  done: RunDone[];
+  /** Whether it takes no new tasks just now, as the worker last said. */
+  paused: boolean;
   /** Whether the pool takes nothing from some queue because a pool on newer rules serves it, as the worker last said. */
   outdated: boolean;
   /** Ends the pool's worker and lets go of the lock, once. */
@@ -404,10 +433,14 @@ class BrowserPoolHost implements PoolHost {
     // a tab that has just opened asks it at once rather than wait for that.
     this.work.onmessage = ({ data }) => {
       if (data?.type === 'ask') {
-        this.said = 'asked';
-        this.show();
+        // only the tab that runs the pool answers: another's "nothing" would
+        // blank what the rest heard from that tab
+        if (this.held?.ready) {
+          this.said = 'asked';
+          this.show();
+        }
       } else if (data?.type === 'work' && !this.held) {
-        this.heard = data.work ?? null;
+        this.heard = heardWork(data.work);
         clearTimeout(this.heardFor);
         this.heardFor = this.heard ? setTimeout(() => ((this.heard = null), this.show()), LAPSE_MS) : undefined;
         this.show();
@@ -665,21 +698,26 @@ class BrowserPoolHost implements PoolHost {
           name: this.current.name,
           slots: this.current.slots,
           runs: this.held.runs,
+          done: this.held.done,
+          paused: this.held.paused,
           serving: [...new Set([...this.listed, ...this.lent])].sort(),
         }
       : null;
-    // said each beat while it runs (the status poll calls this), and once when it stops
+    // said each beat while it runs (the status poll calls this), as soon as
+    // it changes (the worker says its status unasked then), and once when it stops
     const saying = JSON.stringify(mine);
     if (mine || saying !== this.said) {
       this.work.postMessage({ type: 'work', work: mine });
       this.said = saying;
     }
+    const work = (this.held ? mine : this.heard) ?? undefined;
     this.set({
       state: this.state(),
       busy: this.held?.busy ?? 0,
       outdated: this.held?.outdated ? true : undefined,
       lent: this.lent.length > 0 ? this.lent.length : undefined,
-      work: (this.held ? mine : this.heard) ?? undefined,
+      work,
+      paused: work?.paused ? true : undefined,
       problem: this.failure?.problem,
       retryAt: this.failure?.retryAt,
     });
@@ -785,6 +823,8 @@ class BrowserPoolHost implements PoolHost {
         drain: null,
         busy: 0,
         runs: [],
+        done: [],
+        paused: false,
         outdated: false,
         end: () => {
           if (ended) {
@@ -851,9 +891,12 @@ class BrowserPoolHost implements PoolHost {
             this.show();
             break;
           case 'status':
+            // asked for by the poll, or said unasked the moment something changed
             unansweredSince = null;
             held.busy = data.busy;
             held.runs = data.runs ?? [];
+            held.done = data.done ?? [];
+            held.paused = data.paused === true;
             held.outdated = data.outdated > 0;
             this.show();
             break;

@@ -24,6 +24,7 @@
 import type { Executor, Job, RunWorker, WorkerEvents } from '../pool';
 import { hearRunWorker, tellRunWorker, type FromRunWorker, type PluginsHere, type RunWorkerLink, type RunWorkerSettings } from '../run-worker';
 import { Latest } from '../registry-snapshot';
+import { CrossOriginWorker as Worker } from './cross-origin-worker';
 
 interface BrowserExecutorOptions {
   /** What every run worker is told before its first job, but for its pipe: the page's import map. */

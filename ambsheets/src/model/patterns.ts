@@ -14,10 +14,11 @@
 // pieces.ts): not by listing scenarios, but by a pattern that they all fit. Whoever has
 // the sheet can visit the scenarios of a pattern, and nobody has to send them.
 //
-// Only an amb that is a choice among known things can be pinned down like this. The
-// orders of a permutation are always '*'.
+// Only an amb whose possibilities are numbered can be pinned down like this: a choice
+// among known things, or a combination (whose ways of choosing are numbered in order, so
+// [0, 1000] is its first thousand hands). The orders of a permutation are always '*'.
 
-import { ambSize, isChoice, type CompiledSheet } from './compile';
+import { ambSize, isNumbered, type CompiledSheet } from './compile';
 
 export type Pattern = ('*' | [from: number, to: number])[];
 
@@ -44,7 +45,7 @@ export function cut(compiled: CompiledSheet, most: number): Pattern[] {
   let free = compiled.cardinality;
   for (let i = 0; i < compiled.ambs.length && free > most && Number.isFinite(free); i++) {
     const { spec } = compiled.ambs[i];
-    if (!isChoice(spec)) continue;
+    if (!isNumbered(spec)) continue;
     const size = ambSize(spec);
     free /= size;
     const ranges = Math.ceil(size / Math.max(1, Math.floor(most / free)));

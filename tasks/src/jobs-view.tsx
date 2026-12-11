@@ -15,6 +15,9 @@ import { ask, cancel, watch, type Ask, type Serving, type TaskView } from './tas
 import { inSamePackage } from './import-url';
 import { WAIT_TASK_PATH } from './ids';
 import { useRepo } from '@automerge/automerge-repo-solid-primitives';
+import { progressParts } from './progress.js';
+import { ProgressBar, progressWords } from './progress-view';
+import { elapsed } from './time-words';
 import { MAX_SOURCE_CHARS, showValue, TaskCode } from './task-code';
 
 /** How many listed tasks to show. */
@@ -51,10 +54,39 @@ const LOOKS: Record<TaskState, string> = {
   cancelled: 'queued',
 };
 
-/** The task this package brings along, as an import URL for whatever site this is; a `data:` stand-in where the package wasn't loaded from automerge. */
-const WAIT_TASK_URL =
-  inSamePackage(import.meta.url, WAIT_TASK_PATH) ??
-  `data:text/javascript,${encodeURIComponent('export default async function (input) { return input?.value ?? null; }')}`;
+/**
+ * The wait task (tasks/wait.ts), inline: what New task offers where the
+ * package wasn't loaded from automerge (a static tools host), and so has no
+ * import URL a pool could fetch its own copy by. It imports nothing.
+ */
+const WAIT_TASK_SOURCE = `export default async function (input, { signal, log, progress }) {
+  const ms = Math.max(0, Number(input?.ms ?? 1000));
+  log('waiting ' + ms + ' ms');
+  const started = Date.now();
+  while (Date.now() - started < ms) {
+    signal.throwIfAborted();
+    progress(Math.min(1, (Date.now() - started) / ms));
+    await new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', done);
+        resolve();
+      };
+      const timer = setTimeout(done, Math.min(100, ms - (Date.now() - started)));
+      signal.addEventListener('abort', done);
+    });
+  }
+  signal.throwIfAborted();
+  progress(1);
+  if (input?.fail) {
+    throw new Error('asked to fail');
+  }
+  return input?.value ?? null;
+}
+`;
+
+/** The task this package brings along, as an import URL for whatever site this is; inline where the package wasn't loaded from automerge. */
+const WAIT_TASK_URL = inSamePackage(import.meta.url, WAIT_TASK_PATH) ?? `data:text/javascript,${encodeURIComponent(WAIT_TASK_SOURCE)}`;
 
 /** How a view names the pool with this id: as it is heard naming itself, else by the start of its id. */
 export type PoolNames = { name(id: string): string; mine(id: string): boolean };
@@ -82,7 +114,9 @@ export const JobsSection = (props: {
   const shownKeys = () => shown().map((work) => work.key);
   const taskUrlOf = (key: string) => shown().find((work) => work.key === key)?.taskUrl as AutomergeUrl;
   // read from the entry, which carries the task's needs, against the pools heard now
-  const waitsFor = (key: string) => unmetNeeds(shown().find((work) => work.key === key)?.needs, props.pools ?? [], names);
+  // (a pool only finishing what it runs, with no slots, takes nothing that waits)
+  const waitsFor = (key: string) =>
+    unmetNeeds(shown().find((work) => work.key === key)?.needs, (props.pools ?? []).filter((pool) => pool.slots > 0), names);
 
   // What the queue lately listed, latest first. Rows are kept by task, as
   // those above are by key: a key can have been asked for many times.
@@ -106,15 +140,14 @@ export const JobsSection = (props: {
 
   return (
     <>
-      <NewJobForm onAsk={(request) => ask(repo, props.handle.url, request)} />
       <section class="tq-section">
         <h2 class="tq-section-title">
-          Listed <span class="tq-count">{listed().length.toLocaleString()}</span>
+          To do <span class="tq-count">{listed().length.toLocaleString()}</span>
           <Show when={listed().length > shown().length}>
             <span class="tq-section-note">latest {shown().length} shown</span>
           </Show>
         </h2>
-        <Show when={shown().length > 0} fallback={<p class="tq-empty">Nothing is waiting or running.</p>}>
+        <Show when={shown().length > 0} fallback={<p class="tq-empty">Nothing to do: nothing is waiting or running.</p>}>
           <div class="tq-tasks">
             <For each={shownKeys()}>
               {(key) => (
@@ -152,6 +185,7 @@ export const JobsSection = (props: {
           </div>
         </section>
       </Show>
+      <NewJobForm onAsk={(request) => ask(repo, props.handle.url, request)} />
     </>
   );
 };
@@ -207,11 +241,22 @@ const Job = (props: {
               <span class="tq-task-mark" aria-label={state()}>
                 {MARKS[state()]}
               </span>
-              <code class="tq-code tq-task-input">
-                {codeName(job().importUrl)}({show(job().input)})
-              </code>
+              <Show
+                when={job().title}
+                fallback={
+                  <code class="tq-code tq-task-input">
+                    {codeName(job().importUrl)}({show(job().input)})
+                  </code>
+                }
+              >
+                {(title) => (
+                  <span class="tq-task-input tq-task-title" title={title()}>
+                    {title()}
+                  </span>
+                )}
+              </Show>
               <span class="tq-task-outcome">
-                <Outcome job={job()} stalledSince={stalledSince()} waitsFor={props.waitsFor} />
+                <Outcome job={job()} stalledSince={stalledSince()} waitsFor={props.waitsFor} names={props.names} />
               </span>
               <Show when={props.delistedAt}>
                 {(at) => <span class="tq-muted tq-task-when">{new Date(at()).toLocaleTimeString()}</span>}
@@ -287,7 +332,7 @@ const RunLine = (props: { run: Run; names: PoolNames }) => (
 );
 
 /** How a task stands, in a few words: its progress while it runs, its result or what went wrong after. */
-const Outcome = (props: { job: TaskView; stalledSince: number | null; waitsFor: string | null }) => {
+const Outcome = (props: { job: TaskView; stalledSince: number | null; waitsFor: string | null; names: PoolNames }) => {
   const state = () => props.job.state;
   return (
     <>
@@ -295,7 +340,7 @@ const Outcome = (props: { job: TaskView; stalledSince: number | null; waitsFor: 
         <span class="tq-muted tq-waits">{props.waitsFor ?? 'waiting'}</span>
       </Show>
       <Show when={state() === 'running'}>
-        <span class="tq-busy">running {showProgress(props.job.progress)}</span>
+        <Running job={props.job} names={props.names} />
       </Show>
       <Show when={state() === 'stalled'}>
         <span class="tq-muted">
@@ -317,6 +362,39 @@ const Outcome = (props: { job: TaskView; stalledSince: number | null; waitsFor: 
         <span class="tq-muted">stopped</span>
       </Show>
     </>
+  );
+};
+
+/**
+ * A running task, as its row says it: what its code last said of its
+ * progress, for how long it has run, and where; a hairline fills under it as
+ * its code gives a fraction.
+ */
+const Running = (props: { job: TaskView; names: PoolNames }) => {
+  const [now, setNow] = createSignal(Date.now());
+  const tick = setInterval(() => setNow(Date.now()), 1000);
+  onCleanup(() => clearInterval(tick));
+  const parts = () => progressParts(props.job.progress);
+  // the run that has it: the last one still open
+  const run = () => props.job.runs.findLast((r) => r.pool && !r.status);
+  const where = () => {
+    const pool = run()?.pool;
+    return pool ? (props.names.mine(pool) ? 'this browser' : props.names.name(pool)) : null;
+  };
+  const words = () =>
+    [
+      'running',
+      progressWords(parts()),
+      run()?.start ? elapsed(now() - run()!.start) : null,
+      where() ? `on ${where()}` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  return (
+    <span class="tq-running">
+      <span class="tq-busy">{words()}</span>
+      <ProgressBar fraction={parts().fraction} />
+    </span>
   );
 };
 
@@ -456,15 +534,4 @@ export function codeName(importUrl: string | null) {
   }
   const file = importUrl.split(/[?#]/)[0].split('/').at(-1) ?? importUrl;
   return file.replace(/\.[cm]?[jt]s$/, '');
-}
-
-/** Progress as the task's code reported it: a fraction as a percentage, anything else as it is. */
-function showProgress(progress: unknown) {
-  if (progress === null || progress === undefined) {
-    return '';
-  }
-  if (typeof progress === 'number' && progress >= 0 && progress <= 1) {
-    return `${Math.round(progress * 100)}%`;
-  }
-  return typeof progress === 'string' ? progress : show(progress);
 }

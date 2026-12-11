@@ -960,9 +960,9 @@ try {
     const overview = await A.waitFor("probe.overview().then((o) => o?.lines?.length >= 2 ? o : (o?.open === false ? o : false))", 15_000);
     check(
       "18a pressed, the badge's square opens a popover with a sentence and a line for every queue served, taking the focus; Escape closes it and gives the focus back",
-      !!overview?.open && overview.expanded === "true" && overview.focused && /^(Running|Idle)/.test(overview.lede ?? "") &&
+      !!overview?.open && overview.expanded === "true" && overview.focused && /^(Working|Idle)/.test(overview.lede ?? "") &&
         overview.lines.some((line) => line.startsWith("My tasks")) && overview.lines.length >= 2 &&
-        overview.lines.every((line) => /\d+ to do/.test(line) || / s$| min$|starting$/.test(line)) &&
+        overview.lines.every((line) => /\d+ to do/.test(line) || / s$| min$|starting$| ago$|just now$/.test(line)) &&
         overview.closed && overview.refocused,
       `popover ${J(overview)}`,
     );

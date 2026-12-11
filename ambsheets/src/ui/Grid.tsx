@@ -15,16 +15,46 @@ import {
   onCleanup,
 } from 'solid-js';
 import { moveRefs } from '../lang/rewrite';
-import { addrOf, isError, posOf, printNumber, printValue, type Pos, type RawValue } from '../lang/values';
-import { isRangeValued } from '../model/analysis';
+import { addrOf, isError, isRange, posOf, printNumber, printRangeShape, printShort, printValue, type Pos, type RawValue, printApprox } from '../lang/values';
+import { isRangeValued, valueCounts } from '../model/analysis';
 import type { CellInfo } from '../model/compile';
 import { useSheet } from './state';
 
 const colName = (col: number) => String.fromCharCode(65 + col);
 
+/** (each grid's cells get ids of their own: there can be more than one sheet on a page) */
+let grids = 0;
+
 export function Grid() {
   const s = useSheet();
   let container!: HTMLDivElement;
+  const gridId = grids++;
+  const idOf = (addr: string) => `ambsheet${gridId}-${addr}`;
+
+  /**
+   * The selected cell, in words, for a screen reader: the grid is one focusable thing whose
+   * active cell is its aria-activedescendant, and what that cell is (its name, and what it
+   * holds, in every scenario or in the one on show) is read from this.
+   */
+  const describeCell = (addr: string): string => {
+    const info = s.run().compiled.cells.get(addr);
+    if (!info) return `${addr}, empty`;
+    const called = info.name ?? info.caption;
+    const head = called ? `${addr}, ${called}` : addr;
+    if (info.kind === 'const') return `${head}: ${printValue(info.value) || 'empty'}`;
+    if (s.scenarioRow() !== null) return `${head}: ${printValue(s.scenarioValue(addr))}, in the scenario on show`;
+    const summary = s.summaries().get(addr);
+    if (!summary) return head;
+    const values = summary.values;
+    if (values && values.length <= 6)
+      return values.length === 1
+        ? `${head}: ${printValue(values[0].value)}`
+        : `${head}: one of ${values.map((v) => printValue(v.value)).join(', ')}. Alt+Down to filter on one.`;
+    const stats = summary.passingStats ?? summary.stats;
+    if (stats)
+      return `${head}: from ${printNumber(stats.min)} to ${printNumber(stats.max)}, average ${s.run().mode === 'montecarlo' ? printApprox(stats.avg) : printNumber(stats.avg)}`;
+    return `${head}: ${values ? printNumber(values.length) : 'many'} different values`;
+  };
 
   const rows = createMemo(() => Array.from({ length: s.numRows() }, (_, i) => i));
   const cols = createMemo(() => Array.from({ length: s.numCols() }, (_, i) => i));
@@ -103,6 +133,14 @@ export function Grid() {
     if ((e.target as Element).classList?.contains('fill-handle')) {
       s.commitEdit();
       filling = true;
+      e.preventDefault();
+      container.focus();
+      return;
+    }
+    if ((e.target as Element).closest?.('th.corner')) {
+      // the corner above the row numbers selects every cell
+      s.commitEdit();
+      s.selectAll();
       e.preventDefault();
       container.focus();
       return;
@@ -199,6 +237,23 @@ export function Grid() {
         e.preventDefault();
         return;
       }
+    }
+    // Alt+Down, as in other spreadsheets, goes into the filter of the cell: its values' chips
+    // (then arrows go from one to the next, Enter or Space keeps one, and Escape comes back).
+    if (e.altKey && e.key === 'ArrowDown' && !command) {
+      const chip = container.querySelector<HTMLElement>(`td[data-addr="${addrOf(s.selection())}"] .chip`);
+      if (chip) {
+        chip.focus();
+        e.preventDefault();
+        return;
+      }
+    }
+    // Cmd/Ctrl+A selects the sheet's cells, as in other spreadsheets, rather than everything
+    // on the page around them.
+    if (command && !e.altKey && e.key.toLowerCase() === 'a') {
+      s.selectAll();
+      e.preventDefault();
+      return;
     }
     if (command && e.key.toLowerCase() === 'd') {
       s.fillDown();
@@ -332,16 +387,17 @@ export function Grid() {
         const corner = container.querySelector<HTMLElement>('th');
         if (!td || !corner || container.clientHeight === 0) return;
         const [headHeight, headWidth] = [corner.offsetHeight, corner.offsetWidth];
-        if (td.offsetTop - headHeight < container.scrollTop) {
-          container.scrollTop = td.offsetTop - headHeight;
-        } else if (td.offsetTop + td.offsetHeight > container.scrollTop + container.clientHeight) {
-          container.scrollTop = td.offsetTop + td.offsetHeight - container.clientHeight;
-        }
-        if (td.offsetLeft - headWidth < container.scrollLeft) {
-          container.scrollLeft = td.offsetLeft - headWidth;
-        } else if (td.offsetLeft + td.offsetWidth > container.scrollLeft + container.clientWidth) {
-          container.scrollLeft = td.offsetLeft + td.offsetWidth - container.clientWidth;
-        }
+        // Where the cell is in the grid's scrolled content. (Not offsetTop and offsetLeft:
+        // those are from the cell's offsetParent, which is not the grid but something
+        // around it, so they were off by whatever is to the left of the grid and above it.)
+        const [box, cell] = [container.getBoundingClientRect(), td.getBoundingClientRect()];
+        const top = cell.top - box.top + container.scrollTop;
+        const left = cell.left - box.left + container.scrollLeft;
+        // A cell that can't be seen whole is shown from its top left corner.
+        const fit = (start: number, size: number, head: number, scroll: number, room: number) =>
+          start - head < scroll ? start - head : start + size > scroll + room ? Math.min(start - head, start + size - room) : scroll;
+        container.scrollTop = fit(top, cell.height, headHeight, container.scrollTop, container.clientHeight);
+        container.scrollLeft = fit(left, cell.width, headWidth, container.scrollLeft, container.clientWidth);
       },
       { defer: true },
     ),
@@ -352,6 +408,12 @@ export function Grid() {
       class="grid"
       ref={container}
       tabindex="0"
+      role="grid"
+      aria-label="Sheet"
+      aria-multiselectable="true"
+      aria-rowcount={s.numRows() + 1}
+      aria-colcount={s.numCols() + 1}
+      aria-activedescendant={idOf(s.activeAddr())}
       onMouseDown={onMouseDown}
       onMouseOver={onMouseOver}
       onDblClick={onDblClick}
@@ -361,24 +423,24 @@ export function Grid() {
       onCut={onCut}
       onPaste={onPaste}
     >
-      <table>
-        <thead>
-          <tr>
-            <th class="corner" />
+      <table role="presentation">
+        <thead role="rowgroup">
+          <tr role="row">
+            <th class="corner" role="columnheader" title="Select every cell (Cmd/Ctrl+A)" />
             <For each={cols()}>
               {(col) => (
-                <th data-col={col} data-active={s.selection().col === col ? '' : undefined}>
+                <th role="columnheader" data-col={col} data-active={s.selection().col === col ? '' : undefined}>
                   {colName(col)}
                 </th>
               )}
             </For>
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           <For each={rows()}>
             {(row) => (
-              <tr>
-                <th data-row={row} data-active={s.selection().row === row ? '' : undefined}>
+              <tr role="row">
+                <th role="rowheader" data-row={row} data-active={s.selection().row === row ? '' : undefined}>
                   {row + 1}
                 </th>
                 <For each={cols()}>
@@ -386,6 +448,10 @@ export function Grid() {
                     const addr = addrOf({ row, col });
                     return (
                       <td
+                        role="gridcell"
+                        id={idOf(addr)}
+                        aria-selected={isActive(addr) || isSelected(row, col)}
+                        aria-label={isActive(addr) && !isEditing(addr) ? describeCell(addr) : undefined}
                         data-addr={addr}
                         data-active={isActive(addr) ? '' : undefined}
                         data-selected={isSelected(row, col) ? '' : undefined}
@@ -489,6 +555,28 @@ function VaryingCell(props: { info: CellInfo }) {
     s.scenarioRow() === null && stats() !== null && (values() === null || values()!.length > 1);
   const equals = () => (s.run().mode === 'montecarlo' ? '≈' : '=');
   const outOfScenarios = () => summary()?.passing === 0;
+  /** How many different values there are, for a cell with too many to list (cards, hands). */
+  const distinct = createMemo(() =>
+    values() === null && !summary()?.stats && !isRangeValued(s.run(), addr()) && s.scenarioRow() === null ? valueCounts(s.view(), addr()).length : 0,
+  );
+
+  /** Keys while on a chip (see Alt+Down in the grid): from chip to chip, and back to the grid. */
+  function onChipKey(e: KeyboardEvent) {
+    const chips = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('.chip')];
+    const at = chips.indexOf(e.target as HTMLElement);
+    if (at < 0) return;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      chips[(at + (e.key === 'ArrowRight' ? 1 : -1) + chips.length) % chips.length].focus();
+      e.preventDefault();
+    } else if (e.key === 'Escape' || e.key === 'Tab' || (e.altKey && e.key === 'ArrowUp')) {
+      (e.currentTarget as HTMLElement).closest<HTMLElement>('.grid')?.focus();
+      e.preventDefault();
+    } else if (e.key !== 'Enter' && e.key !== ' ') {
+      return; // (anything else is the grid's: typing, say, starts editing the cell)
+    }
+    // (Enter and Space press the chip, as on any button, and are not the grid's)
+    e.stopPropagation();
+  }
 
   return (
     <div class="cell-amb" data-kind={props.info.kind}>
@@ -496,8 +584,21 @@ function VaryingCell(props: { info: CellInfo }) {
         <div class="cell-head">
           <span class="cell-name">{props.info.name}</span>
           <Show when={showAverage()}>
-            <span class="cell-avg" title="average">
-              <i>x̄</i> {equals()} {printNumber(stats()!.avg)}
+            <span
+              class="cell-avg"
+              data-filtered={s.filtering() ? '' : undefined}
+              title={
+                (s.filtering() ? 'The average over the scenarios that match the filters' : 'The average over every scenario') +
+                `: ${printNumber(stats()!.avg)}` +
+                (s.run().mode === 'montecarlo' ? ', estimated from a sample' : '')
+              }
+            >
+              <Show when={s.filtering()}>
+                <svg class="funnel" viewBox="0 0 10 10" width="9" height="9" aria-label="filtered">
+                  <path d="M1 1.5h8L6 5.2V9L4 8V5.2z" />
+                </svg>
+              </Show>
+              avg {equals()} {s.run().mode === 'montecarlo' ? printApprox(stats()!.avg) : printNumber(stats()!.avg)}
             </span>
           </Show>
         </div>
@@ -516,23 +617,32 @@ function VaryingCell(props: { info: CellInfo }) {
         </Match>
         <Match when={isRangeValued(s.run(), addr())}>
           <div class="cell-spread" title="Select this cell to see its values as a line chart">
-            {printValue(s.run().columns[addr()][0])}
+            {/* (the shape, not the values: those are different in every scenario) */}
+            {isRange(s.run().columns[addr()][0]) ? `${printRangeShape(s.run().columns[addr()][0] as RawValue[][])} each time` : printValue(s.run().columns[addr()][0])}
           </div>
         </Match>
         <Match when={values()}>
-          <div class="chips">
+          <div class="chips" role="group" aria-label={`Values of ${addr()}`} onKeyDown={onChipKey}>
             <Index each={shown()}>
               {(v) => (
-                <span
+                <button
                   class="chip"
+                  tabindex="-1"
                   data-type={typeOf(v().value)}
-                  data-out={v().passing === 0 ? '' : undefined}
+                  data-out={s.outness(v().passing)}
                   data-on={s.isValueSelected(addr(), v().key) ? '' : undefined}
-                  title="Click to filter on this value"
+                  aria-pressed={s.isValueSelected(addr(), v().key)}
+                  title={
+                    isError(v().value)
+                      ? `${printValue(v().value)}: ${(v().value as any).msg}`
+                      : 'Click to filter on this value (or select the cell and press Alt+↓)'
+                  }
                   onClick={() => s.toggleValue(addr(), v().value)}
+                  onFocus={() => s.hoverValues(addr(), [v().value])}
+                  onBlur={() => s.setHover(null)}
                 >
                   {printValue(v().value)}
-                </span>
+                </button>
               )}
             </Index>
             <Show when={values()!.length > shown().length}>
@@ -543,14 +653,17 @@ function VaryingCell(props: { info: CellInfo }) {
         <Match when={summary()?.passingStats ?? summary()?.stats}>
           {(spread) => (
             // (greyed, like a chip, when no scenario matches the filters)
-            <div class="cell-spread" title="smallest and largest value" data-out={outOfScenarios() ? '' : undefined}>
-              {printNumber(spread().min)} … {printNumber(spread().max)}
+            <div class="cell-spread" title="The smallest value and the largest" data-out={outOfScenarios() ? s.outness(0) : undefined}>
+              {/* (from a sample, to the figures a sample is worth) */}
+              {s.run().mode === 'montecarlo' ? printApprox(spread().min) : printNumber(spread().min)} …{' '}
+              {s.run().mode === 'montecarlo' ? printApprox(spread().max) : printNumber(spread().max)}
             </div>
           )}
         </Match>
         <Match when={(summary()?.n ?? 0) > 0}>
-          <div class="cell-spread" data-out={outOfScenarios() ? '' : undefined}>
-            many values
+          <div class="cell-spread" data-out={outOfScenarios() ? s.outness(0) : undefined} title="Select this cell to find one of them">
+            {/* (how many: from a sample, at least that many) */}
+            {printShort(distinct())} {s.run().mode === 'montecarlo' ? 'values seen' : 'values'}
           </div>
         </Match>
       </Switch>

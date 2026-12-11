@@ -807,7 +807,8 @@ describe("what this browser's pool is doing, said between its tabs", () => {
     }
   }
   const WORK = 'patchwork-tasks-work';
-  const RUN = { queue: QUEUE, task: 'automerge:2bG3qvCN6Jc9NqHZ8bBYFMvbaUkk', since: 1000 };
+  const RUN = { queue: QUEUE, task: 'automerge:2bG3qvCN6Jc9NqHZ8bBYFMvbaUkk', run: 'run-1', key: 'k', since: 1000 };
+  const DONE = { ...RUN, run: 'run-0', ended: 900, status: 'succeeded' };
 
   beforeEach(() => {
     SayingChannel.made = [];
@@ -825,15 +826,15 @@ describe("what this browser's pool is doing, said between its tabs", () => {
     const p = await page({ [QUEUE]: true });
     const worker = StandInWorker.made[0];
     worker.say({ type: 'ready' });
-    worker.say({ type: 'status', busy: 1, outdated: 0, runs: [RUN] });
-    const work = { name: p.last().name, slots: p.last().slots, runs: [RUN], serving: [QUEUE] };
+    worker.say({ type: 'status', busy: 1, outdated: 0, runs: [RUN], done: [DONE], paused: false });
+    const work = { name: p.last().name, slots: p.last().slots, runs: [RUN], done: [DONE], paused: false, serving: [QUEUE] };
     expect(p.last().work).toEqual(work);
     expect(SayingChannel.said(WORK).at(-1)).toEqual({ type: 'work', work });
     const before = SayingChannel.said(WORK).length;
-    worker.say({ type: 'status', busy: 1, outdated: 0, runs: [RUN] });
+    worker.say({ type: 'status', busy: 1, outdated: 0, runs: [RUN], done: [DONE], paused: false });
     expect(SayingChannel.said(WORK).length).toBe(before + 1); // said again: the beat others go by
 
-    worker.say({ type: 'status', busy: 0, outdated: 0, runs: [] });
+    worker.say({ type: 'status', busy: 0, outdated: 0, runs: [], done: [DONE], paused: false });
     p.release();
     await settle();
     // letting go, it still runs the pool until its worker has stopped
@@ -854,11 +855,20 @@ describe("what this browser's pool is doing, said between its tabs", () => {
     p.unwatch();
   });
 
+  it('asked by a tab that has just opened, a tab that does not run the pool says nothing, so what the others heard stands', async () => {
+    const p = await page({});
+    const before = SayingChannel.said(WORK).length;
+    SayingChannel.hear(WORK, { type: 'ask' });
+    expect(SayingChannel.said(WORK).length).toBe(before);
+    p.release();
+    p.unwatch();
+  });
+
   it('not running the pool, a tab shows what the tab that runs it says, until that tab says it stopped or goes quiet', async () => {
     const p = await page({});
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      const work = { name: 'Chrome on this Mac', slots: 4, runs: [RUN], serving: [QUEUE] };
+      const work = { name: 'Chrome on this Mac', slots: 4, runs: [RUN], done: [DONE], paused: false, serving: [QUEUE] };
       SayingChannel.hear(WORK, { type: 'work', work });
       expect(p.last().work).toEqual(work);
       SayingChannel.hear(WORK, { type: 'work', work: null });
@@ -872,5 +882,47 @@ describe("what this browser's pool is doing, said between its tabs", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  it('a run that begins and ends between two polls is shown, and said to the other tabs, the moment the worker says so unasked', async () => {
+    const p = await page({ [QUEUE]: true });
+    const worker = StandInWorker.made[0];
+    worker.say({ type: 'ready' });
+    const asked = worker.told.filter((message) => message.type === 'status').length;
+    const before = SayingChannel.said(WORK).length;
+    // the worker's status, said unasked as the run ended (pool-worker.ts): nothing running, one run done
+    worker.say({ type: 'status', busy: 0, outdated: 0, runs: [], done: [DONE], paused: false });
+    expect(worker.told.filter((message) => message.type === 'status')).toHaveLength(asked); // no poll came between
+    expect(p.last().work).toMatchObject({ runs: [], done: [DONE] });
+    expect(SayingChannel.said(WORK)).toHaveLength(before + 1);
+    expect(SayingChannel.said(WORK).at(-1)).toMatchObject({ type: 'work', work: { runs: [], done: [DONE] } });
+    p.release();
+    p.unwatch();
+  });
+
+  it('shows the pool paused while its worker says so, and says so to the other tabs', async () => {
+    const p = await page({ [QUEUE]: true });
+    const worker = StandInWorker.made[0];
+    worker.say({ type: 'ready' });
+    worker.say({ type: 'status', busy: 0, outdated: 0, runs: [], done: [], paused: true });
+    expect(p.last()).toMatchObject({ paused: true, work: { paused: true } });
+    expect(SayingChannel.said(WORK).at(-1)).toMatchObject({ work: { paused: true } });
+    worker.say({ type: 'status', busy: 0, outdated: 0, runs: [], done: [], paused: false });
+    expect(p.last().paused).toBeUndefined();
+    expect(p.last().work?.paused).toBe(false);
+    p.release();
+    p.unwatch();
+  });
+
+  it('a tab of an older build, which says nothing of the runs done or of being paused, is heard as having none and not paused', async () => {
+    const p = await page({});
+    const old = { name: 'Chrome on this Mac', slots: 4, runs: [RUN], serving: [QUEUE] };
+    SayingChannel.hear(WORK, { type: 'work', work: old });
+    expect(p.last().work).toEqual({ ...old, done: [], paused: false });
+    expect(p.last().paused).toBeUndefined();
+    // and one that says it is paused is shown so
+    SayingChannel.hear(WORK, { type: 'work', work: { ...old, done: [DONE], paused: true } });
+    expect(p.last()).toMatchObject({ paused: true, work: { done: [DONE], paused: true } });
+    p.release();
+    p.unwatch();
   });
 });

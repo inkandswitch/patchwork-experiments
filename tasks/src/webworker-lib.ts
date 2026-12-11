@@ -128,8 +128,9 @@ export async function getRepo(peerId: string, link: MessagePort, _place?: PlaceS
   ]);
 
   const [automergeWasm, subductionWasm] = await Promise.all([
-    fetch('/automerge.wasm').then((r) => r.arrayBuffer()),
-    fetch('/subduction.wasm').then((r) => r.arrayBuffer()),
+    // the site's, at its root: against the origin, since a worker started from a blob has no path to resolve '/' against
+    fetch(new URL('/automerge.wasm', self.location.origin)).then((r) => r.arrayBuffer()),
+    fetch(new URL('/subduction.wasm', self.location.origin)).then((r) => r.arrayBuffer()),
   ]);
 
   subduction.initSync(new Uint8Array(subductionWasm));

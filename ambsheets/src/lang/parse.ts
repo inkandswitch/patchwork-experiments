@@ -10,6 +10,7 @@
 //       =uniform(0, 1)            a uniform distribution (continuous)
 //       =triangular(2, 5, 12)     and =lognormal(1, 0.5): two more distributions
 //       =permutation(A1:A9)       the values in every possible order
+//       =combination(5, A1:A52)   5 of the values, in no particular order (a hand of cards)
 //   - an ordinary spreadsheet expression like =SUM(B3:B5) or =IF(B7 < 4200, "ok", "no").
 // Ambs are expressions too, so they can be part of a larger formula: =B2 * normal(1, 0.1),
 // or =100 + {1, 2, 3}. So is deambify(B3), which collects all of a cell's values into a range.
@@ -55,10 +56,16 @@ export type AmbNode =
   /** A probability distribution, like normal(100, 15). Its parameters are expressions. */
   | { type: 'dist'; name: string; args: Expr[]; source: string }
   /** Some values in every possible order. */
-  | { type: 'permutation'; args: Expr[]; source: string };
+  | { type: 'permutation'; args: Expr[]; source: string }
+  /** k of some values, in no particular order. (The first argument is k.) */
+  | { type: 'combination'; args: Expr[]; source: string };
 
 export const isAmbNode = (node: Expr): node is AmbNode =>
-  node.type === 'amb' || node.type === 'ambify' || node.type === 'dist' || node.type === 'permutation';
+  node.type === 'amb' ||
+  node.type === 'ambify' ||
+  node.type === 'dist' ||
+  node.type === 'permutation' ||
+  node.type === 'combination';
 
 export type Parsed =
   | { kind: 'empty' }
@@ -109,6 +116,7 @@ const grammar = ohm.grammar(String.raw`
       | deambify "(" cellRef ")"                            -- deambify
       | dist "(" ListOf<Exp, ","> ")"                       -- dist
       | permutation "(" ListOf<Exp, ","> ")"                -- permutation
+      | combination "(" ListOf<Exp, ","> ")"                -- combination
       | Literal                                             -- const
       | CellRange
       | cellRef
@@ -165,7 +173,7 @@ const grammar = ohm.grammar(String.raw`
     dist = normal | uniform | triangular | lognormal
 
     keyword
-      = ambify | by | deambify | false | if | lognormal | normal | permutation | to
+      = ambify | by | combination | deambify | false | if | lognormal | normal | permutation | to
       | triangular | true | uniform | x
     ambify = caseInsensitive<"ambify"> ~identRest
     deambify = caseInsensitive<"deambify"> ~identRest
@@ -179,6 +187,7 @@ const grammar = ohm.grammar(String.raw`
     triangular = caseInsensitive<"triangular"> ~identRest
     lognormal = caseInsensitive<"lognormal"> ~identRest
     permutation = caseInsensitive<"permutation"> ~identRest
+    combination = caseInsensitive<"combination"> ~identRest
     x = caseInsensitive<"x"> ~letter
   }
 `);
@@ -234,6 +243,13 @@ const semantics = grammar.createSemantics().addOperation<any>('ast', {
   },
   PriExp_deambify(_deambify, _lp, ref, _rp): Expr {
     return { type: 'deambify', ref: ref.ast() };
+  },
+  PriExp_combination(_combination, _lp, args, _rp): Expr {
+    return {
+      type: 'combination',
+      args: args.asIteration().children.map((arg: N) => arg.ast()),
+      source: this.sourceString,
+    };
   },
   PriExp_permutation(_permutation, _lp, args, _rp): Expr {
     return {
