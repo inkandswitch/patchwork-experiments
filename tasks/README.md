@@ -358,18 +358,18 @@ lends while it is shown, once its person has said yes. Whichever pool has a free
 next piece, so nothing is divided among people ahead of time, and a key that is the same for
 everyone makes a piece asked by five pages run once.
 
-A queue made for a document says so: `for` is that document's automerge url. `makeQueueFor`
-writes it and no title, so that the queue keeps no name the document's next rename would leave
-behind; `makeQueue(repo, title, { for: docUrl })` writes it beside a title (and leaves it out when
-it is not a document's url), for a tool that must work with a Tasks package from before
-`makeQueueFor`. It is advice for people, which no rule reads: the badge's popover and the queue's
-page name such a queue by its document as it is titled now, and not
-by any title it was made with. Where only the queue can be read (Patchwork's own title bar, which
-asks the queue's datatype), one with no title is a task queue. `queueFor(queueDoc)` reads it (null where a queue names none). A queue made before
-queues could say it is told with `markQueueFor(repo, queueUrl, docUrl)`, which finds the queue
-and writes `for` only if it names no document yet; it rejects, writing nothing, for a `docUrl`
-that is not a document's url. A tool that keeps a queue's url in its document calls it once it
-has the queue, and harms nothing by calling it again.
+A queue made for a document says so: `for` is that document's automerge url. `makeQueueFor` writes
+it and no title, so that the queue keeps no name the document's next rename would leave behind;
+`makeQueue(repo, title, { for: docUrl })` writes it beside a title (and leaves it out when it is not
+a document's url), for a tool that must work with a Tasks package from before `makeQueueFor`. It is
+advice for people, which no rule reads: the badge's popover and the queue's page name such a queue
+by its document as it is titled now, and not by any title it was made with. Where only the queue can
+be read (Patchwork's own title bar, which asks the queue's datatype), one with no title is a task
+queue. `queueFor(queueDoc)` reads it (null where a queue names none). A queue made before queues
+could say it is told with `markQueueFor(repo, queueUrl, docUrl)`, which finds the queue and writes
+`for` only if it names no document yet; it rejects, writing nothing, for a `docUrl` that is not a
+document's url. A tool that keeps a queue's url in its document calls it once it has the queue, and
+harms nothing by calling it again.
 
 `doWork` and `run` also take `until`, a signal that stops the waiting and nothing else: the task
 goes on, and can be followed again under its key.
