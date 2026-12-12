@@ -35,4 +35,10 @@ describe("the popover's sentence, idle", () => {
     expect(summary(pool(0), { ...tally, toDo: 0, lastEnded: 12_000 })).toBe('Idle now. The last task here ended 12 s ago.');
     expect(summary(pool(0), { ...tally, toDo: 0, lastEnded: null })).toBe('Idle, with nothing to do in its 2 queues.');
   });
+  it('another tab runs the pool and has not said what it does yet: says so, not that nothing runs', () => {
+    const waiting = { state: 'waiting' } as never;
+    expect(summary(waiting, { ...tally, toDo: 0, lastEnded: null })).toBe('This browser runs its tasks in another tab.');
+    expect(summary({ state: 'out of sight' } as never, { ...tally, toDo: 0, lastEnded: null })).toBe('This view can’t see what this browser is running.');
+    expect(summary({ state: 'serves nothing' } as never, { ...tally, toDo: 0, lastEnded: null })).toBe('This browser isn’t running tasks just now.');
+  });
 });

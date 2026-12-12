@@ -179,7 +179,13 @@ const TasksButton = (props: {
   const toDo = () =>
     props.toDo === null ? '' : ` · ${props.toDo > 0 ? `${props.toDo} to do` : 'nothing waiting'}`;
   const words = () =>
-    `Tasks: ${running() > 0 ? `${running()} running here` : 'nothing running here'}${toDo()}`;
+    `Tasks: ${
+      running() > 0
+        ? `${running()} running here`
+        : props.pool.state === 'out of sight'
+          ? "can't see what runs here"
+          : 'nothing running here'
+    }${toDo()}`;
   const [at, setAt] = createSignal<Place | null>(null);
   let button!: HTMLButtonElement;
   let popover: HTMLDivElement | undefined;

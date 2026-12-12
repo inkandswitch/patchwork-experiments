@@ -130,6 +130,14 @@ function lentQueues(): Promise<ServedQueues> {
   }, []);
 }
 
+/**
+ * Whether some tab of this origin holds the pool's lock now, and so runs this
+ * browser's pool; null where there are no Web Locks to ask.
+ */
+function poolHeld(): Promise<boolean | null> {
+  return fromLocks(({ held = [] }) => held.some((lock) => lock.name === POOL_LOCK), null);
+}
+
 /** Whether a host of a newer build than this one wants the pool now: it holds, or waits for, its WANTS_LOCK. */
 function newerWants(): Promise<boolean> {
   return fromLocks(
@@ -417,9 +425,11 @@ class BrowserPoolHost implements PoolHost {
   private unwant: (() => void) | null = null;
   private readonly builds = new BroadcastChannel(BUILD_CHANNEL);
   private readonly work = new BroadcastChannel(WORK_CHANNEL);
-  /** What the tab running the pool last said it does, while this one doesn't run it; forgotten when that tab goes quiet. */
+  /** What the tab running the pool last said it does, while this one doesn't run it; forgotten once no tab runs it (`listen`). */
   private heard: BrowserWork | null = null;
   private heardFor: ReturnType<typeof setTimeout> | undefined;
+  /** Counts what has been heard, so that a look at the locks that took a while knows whether anything was said meanwhile. */
+  private heardTimes = 0;
   /** What this tab last said about its pool, so that it says when it stops. */
   private said = 'null';
   private retry: ReturnType<typeof setTimeout> | undefined;
@@ -441,8 +451,8 @@ class BrowserPoolHost implements PoolHost {
         }
       } else if (data?.type === 'work' && !this.held) {
         this.heard = heardWork(data.work);
-        clearTimeout(this.heardFor);
-        this.heardFor = this.heard ? setTimeout(() => ((this.heard = null), this.show()), LAPSE_MS) : undefined;
+        this.heardTimes += 1;
+        this.listen();
         this.show();
       }
     };
@@ -688,6 +698,40 @@ class BrowserPoolHost implements PoolHost {
   }
 
   /**
+   * While this tab shows what another tab's pool is doing: after a lapse with
+   * nothing more said, asks that tab again, and forgets what it said only if
+   * no tab holds the pool's lock any more. Quiet is no sign that the tab has
+   * gone: the tab that runs the pool is often hidden, and a hidden page's
+   * timers slow to one a minute, so its beat can fall silent for most of a
+   * minute while it runs. What it is asked it answers at once, as a message
+   * wakes a hidden page as a timer does not. A tab that has gone lets go of
+   * the lock (a closed tab's locks are let go by the browser), so the lock is
+   * what says whether anyone still runs it. Where there are no Web Locks, no
+   * pool runs either, and quiet is all there is to go by.
+   */
+  private listen() {
+    clearTimeout(this.heardFor);
+    this.heardFor = undefined;
+    if (!this.heard) {
+      return;
+    }
+    const times = this.heardTimes;
+    this.heardFor = setTimeout(async () => {
+      this.work.postMessage({ type: 'ask' });
+      const someone = await poolHeld();
+      if (times !== this.heardTimes || !this.heard) {
+        return; // something was said meanwhile, which set its own wait
+      }
+      if (someone) {
+        this.listen();
+      } else {
+        this.heard = null;
+        this.show();
+      }
+    }, LAPSE_MS);
+  }
+
+  /**
    * Says the status that follows from what is now. A failure stands only
    * while the pool is wanted and none runs here: `decide` clears it when the
    * pool is not wanted, and a pool is started only when there is none.
@@ -843,6 +887,13 @@ class BrowserPoolHost implements PoolHost {
         },
       };
       this.held = held;
+      // what another tab said of the pool is past: this tab runs it now. It
+      // says so to the others at once, as it has nothing to say until its
+      // worker is ready: a tab that ran the pool and crashed said nothing as
+      // it went, and its last runs would otherwise stand in the other tabs.
+      this.heard = null;
+      this.listen();
+      this.said = 'taken';
       this.current = { ...this.current, id, name }; // said with the state that follows, at once
       this.show();
 

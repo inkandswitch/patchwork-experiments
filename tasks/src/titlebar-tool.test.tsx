@@ -173,7 +173,7 @@ describe('the badge', () => {
 
     setStatus({ state: 'out of sight' });
     expect(badge().title).toBe(
-      "Tasks: nothing running here · 2 to do. This view is in a frame walled off from the page around it, so it cannot see this browser's pool from here.",
+      "Tasks: can't see what runs here · 2 to do. This view is in a frame walled off from the page around it, so it cannot see this browser's pool from here.",
     );
 
     setStatus({ state: 'letting go' });

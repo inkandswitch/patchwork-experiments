@@ -864,22 +864,99 @@ describe("what this browser's pool is doing, said between its tabs", () => {
     p.unwatch();
   });
 
-  it('not running the pool, a tab shows what the tab that runs it says, until that tab says it stopped or goes quiet', async () => {
+  it('not running the pool, a tab shows what the tab that runs it says, until that tab says it stopped', async () => {
+    const p = await page({});
+    const work = { name: 'Chrome on this Mac', slots: 4, runs: [RUN], done: [DONE], paused: false, serving: [QUEUE] };
+    SayingChannel.hear(WORK, { type: 'work', work });
+    expect(p.last().work).toEqual(work);
+    SayingChannel.hear(WORK, { type: 'work', work: null });
+    expect(p.last().work).toBeUndefined();
+    p.release();
+    p.unwatch();
+  });
+
+  it('the tab that runs the pool gone quiet (hidden, its timers slowed to one a minute) but still holding the lock: what it said stands, and it is asked again each lapse', async () => {
     const p = await page({});
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const running = locks.other('patchwork-tasks-pool'); // another tab runs the pool
     try {
       const work = { name: 'Chrome on this Mac', slots: 4, runs: [RUN], done: [DONE], paused: false, serving: [QUEUE] };
       SayingChannel.hear(WORK, { type: 'work', work });
+      const asks = () => SayingChannel.said(WORK).filter((said) => said?.type === 'ask').length;
+      const before = asks();
+      await vi.advanceTimersByTimeAsync(10_000);
       expect(p.last().work).toEqual(work);
-      SayingChannel.hear(WORK, { type: 'work', work: null });
-      expect(p.last().work).toBeUndefined();
+      expect(asks()).toBe(before + 1);
+      await vi.advanceTimersByTimeAsync(50_000);
+      expect(p.last().work).toEqual(work);
+      expect(asks()).toBe(before + 6);
+      // and what it says when asked is shown
+      const later = { ...work, runs: [], done: [DONE, DONE] };
+      SayingChannel.hear(WORK, { type: 'work', work: later });
+      expect(p.last().work).toEqual(later);
+      p.release();
+      p.unwatch();
+    } finally {
+      running();
+      vi.useRealTimers();
+    }
+  });
 
+  it('the tab that ran the pool gone without a word (closed, crashed): once no tab holds the lock, what it said is forgotten within a lapse', async () => {
+    const p = await page({});
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const running = locks.other('patchwork-tasks-pool');
+    try {
+      const work = { name: 'Chrome on this Mac', slots: 4, runs: [RUN], done: [DONE], paused: false, serving: [QUEUE] };
       SayingChannel.hear(WORK, { type: 'work', work });
-      vi.advanceTimersByTime(10_000);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(p.last().work).toEqual(work);
+      running(); // its tab closed: the browser lets its lock go
+      await vi.advanceTimersByTimeAsync(10_000);
       expect(p.last().work).toBeUndefined();
       p.release();
       p.unwatch();
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a tab that takes the pool forgets what it heard of another, and tells the others at once that it has nothing yet (a tab that crashed said nothing as it went)', async () => {
+    const p = await page({});
+    const work = { name: 'Chrome on this Mac', slots: 4, runs: [RUN], done: [DONE], paused: false, serving: [QUEUE] };
+    SayingChannel.hear(WORK, { type: 'work', work });
+    expect(p.last().work).toEqual(work);
+    const before = SayingChannel.said(WORK).length;
+    // the account comes to list a queue: this tab asks for the lock, which is free, and runs the pool
+    await p.serve({ [QUEUE]: true });
+    expect(StandInWorker.made).toHaveLength(1);
+    expect(p.last().work).toBeUndefined(); // not ready yet: nothing to show, and nothing of the other tab
+    expect(SayingChannel.said(WORK).slice(before)).toContainEqual({ type: 'work', work: null });
+    // let go before its worker said it was ready: what it heard does not come back
+    p.release();
+    await settle();
+    StandInWorker.made[0].say({ type: 'stopped' });
+    await settle();
+    expect(p.last().work).toBeUndefined();
+    p.unwatch();
+  });
+
+  it('where there are no Web Locks to ask, what was heard is forgotten after a lapse of quiet, as before', async () => {
+    const p = await page({});
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const query = locks.query;
+    locks.query = async () => {
+      throw new Error('no Web Locks');
+    };
+    try {
+      const work = { name: 'Chrome on this Mac', slots: 4, runs: [RUN], done: [DONE], paused: false, serving: [QUEUE] };
+      SayingChannel.hear(WORK, { type: 'work', work });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(p.last().work).toBeUndefined();
+      p.release();
+      p.unwatch();
+    } finally {
+      locks.query = query;
       vi.useRealTimers();
     }
   });

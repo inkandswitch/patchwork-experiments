@@ -203,6 +203,11 @@ export type Tally = {
 export function summary(pool: PoolHostStatus, tally: Tally): string {
   const work = pool.work;
   if (!work) {
+    // another tab runs the pool and has not been heard from yet (it is asked
+    // at once, and a tab of an older build may never say)
+    if (pool.state === 'waiting') return 'This browser runs its tasks in another tab.';
+    // a frame walled off from its page hears none of its tabs
+    if (pool.state === 'out of sight') return 'This view can’t see what this browser is running.';
     return pool.state === 'unavailable' || pool.outdated
       ? 'This browser can’t run tasks just now.'
       : 'This browser isn’t running tasks just now.';
