@@ -23,7 +23,7 @@ describe('the running-tasks skill', () => {
     const { documentation } = await entry.load();
     expect(documentation).toMatch(/^---\nname: running-tasks\n/);
     const named = new Set([...documentation.matchAll(/\btasks\.(\w+)\(/g)].map((m) => m[1]));
-    expect([...named].sort()).toEqual(['doWork', 'inSamePackage', 'lend', 'makeQueue', 'markQueueFor', 'poolHere', 'progressParts', 'stopWork', 'watchWork']);
+    expect([...named].sort()).toEqual(['doWork', 'inSamePackage', 'lend', 'makeQueue', 'makeQueueFor', 'markQueueFor', 'poolHere', 'progressParts', 'stopWork', 'watchWork']);
     for (const name of named) expect(typeof (client as Record<string, unknown>)[name], name).toBe('function');
   });
 });

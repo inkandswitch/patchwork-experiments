@@ -907,10 +907,39 @@ const LOAD_MS = 30_000;
  */
 export async function makeQueue(repo, title, options = {}) {
   const docUrl = options.for;
+  return savedQueue(repo, { title, ...(isDocUrl(docUrl) ? { for: docUrl } : {}) });
+}
+
+/**
+ * A new queue for the work of the document at `docUrl`, as `makeQueue`
+ * makes one, but with no title of its own: it is named by that document,
+ * as it is titled now, wherever the Tasks views show it (`queueFor`), and
+ * so is never left with a name the document no longer has. Where only the
+ * queue can be read (Patchwork's own title bar, say) it is a task queue.
+ * Rejects, having made nothing, for a `docUrl` that is not a document's
+ * automerge url.
+ * @param {any} repo
+ * @param {string} docUrl
+ * @returns {Promise<string>} the queue's url
+ */
+export async function makeQueueFor(repo, docUrl) {
+  if (!isDocUrl(docUrl)) {
+    throw new Error(`${String(docUrl)} is not a document's automerge: url`);
+  }
+  return savedQueue(repo, { for: docUrl });
+}
+
+/**
+ * Makes a queue with `fields` besides its type and its list, and saves it
+ * before its url is given (see `makeQueue`).
+ * @param {any} repo
+ * @param {{ title?: string, for?: string }} fields
+ * @returns {Promise<string>}
+ */
+async function savedQueue(repo, fields) {
   const queue = repo.create({
     '@patchwork': { type: QUEUE_DATATYPE_ID, draftContent: false },
-    title,
-    ...(isDocUrl(docUrl) ? { for: docUrl } : {}),
+    ...fields,
     jobs: {},
   });
   /** @type {ReturnType<typeof setTimeout> | undefined} */

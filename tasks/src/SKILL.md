@@ -264,9 +264,11 @@ under the key runs the work again.
 Work that several people want done together (every scenario of a model, each
 person's machine computing some) goes to a queue of its own, whose url the
 shared document keeps. Make it with
-`tasks.makeQueue(repo, title, { for: handle.url })`: `for` names the document
-the work is for, so the Tasks views name the queue by that document as it is
-titled now. For a queue made without it, `tasks.markQueueFor(repo, queueUrl, handle.url)`
+`tasks.makeQueueFor(repo, handle.url)`: the queue names the document the work
+is for and keeps no title of its own, so the Tasks views name it by that
+document as it is titled now. (`tasks.makeQueue(repo, title, { for: handle.url })`
+does the same but keeps `title` too, for a Tasks package from before `makeQueueFor`.)
+For a queue made without `for`, `tasks.markQueueFor(repo, queueUrl, handle.url)`
 writes it once (it keeps one already there). Each page showing the document
 asks that queue, and lends its browser to it while it is open:
 

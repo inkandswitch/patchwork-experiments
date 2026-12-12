@@ -29,6 +29,7 @@ import {
   leaveQueue,
   lend,
   makeQueue,
+  makeQueueFor,
   markQueueFor,
   queueFor,
   LEND_LOCK,
@@ -54,6 +55,7 @@ import {
 } from './task-client.js';
 import { LOCAL_MESSAGES_CHANNEL, listen, send, stamper } from './messages.js';
 import { getTaskQueues, isOnTaskQueue, joinTaskQueue, leaveTaskQueue } from './helpers';
+import { TaskQueueDatatype } from './datatype';
 import { BEAT_MS, LAPSE_MS, LOST_TOO_OFTEN, MAX_LOG_LINES, claimRun, delistTask, endRun, listTask, type Queue, type RunStatus, type Task } from './task-rules.js';
 import { NetworkAdapter, type StorageAdapterInterface } from '@automerge/automerge-repo';
 import { Repo as SiteRepo, initSubduction as initSiteSubduction } from 'site-automerge-repo';
@@ -2351,6 +2353,25 @@ describe('doWork', () => {
     // with no options, as before
     const before = await repo.find<any>((await makeQueue(repo, 'Old')) as AutomergeUrl);
     expect(Object.keys(before.doc()).sort()).toEqual(['@patchwork', 'jobs', 'title']);
+  });
+
+  it('makeQueueFor: a queue that names the document its work is for and keeps no title of its own; a url that is no document\'s makes nothing', async () => {
+    const { repo } = page('an own queue');
+    const sheet = repo.create<any>({ title: 'A sheet' });
+    const url = await makeQueueFor(repo, sheet.url);
+    const queue = await repo.find<any>(url as AutomergeUrl);
+    expect(queue.doc()).toEqual({ '@patchwork': { type: QUEUE_DATATYPE_ID, draftContent: false }, for: sheet.url, jobs: {} });
+    expect(queueFor(queue.doc())).toBe(sheet.url);
+    // (where only the queue can be read, it is a task queue)
+    expect(TaskQueueDatatype.getTitle(queue.doc())).toBe('Task Queue');
+    const asked = await ask(repo, url, { importUrl: 'data:text/javascript,export default () => 1', key: 'one' });
+    expect(queue.doc()!.jobs.one.taskUrl).toBe(asked.taskUrl);
+    const create = vi.spyOn(repo, 'create');
+    for (const bad of ['', 'https://example.invalid/sheet', `${sheet.url}#heads`, 'automerge:nope', 7, null, undefined]) {
+      await expect(makeQueueFor(repo, bad as never), String(bad)).rejects.toThrow(/not a document's automerge: url/);
+    }
+    expect(create).not.toHaveBeenCalled();
+    create.mockRestore();
   });
 
   it('queueFor: the document a queue is for, or null where it names none or something that is no document\'s url', () => {
