@@ -1,8 +1,8 @@
-// Fetch data as a task, end to end, in Node: a tasks host (TASKS_HOST, by
-// default ../tasks/dist-node/host.mjs, built there by `pnpm build:node`)
+// Fetch data as a task, end to end, in Node: a tasks host (TASKS_HOST:
+// patchwork-base's tasks/dist-node/host.mjs, built there by `pnpm build:node`)
 // serving a new queue and running this directory as a made-up package
 // (--local), asked by this process from a Repo of its own through
-// ../tasks/dist-node/task-client.mjs, the way a Terrain tool on another
+// the task-client.mjs beside that host, the way a Terrain tool on another
 // machine would ask, through the real sync server and the real data sources
 // (NOAA NCEI and Overpass, for a 65 × 65 grid 8 m apart off Cadboro Bay).
 // The task's code, in the host's run thread, gets the task client from that
@@ -36,7 +36,8 @@ const arg = (n, d = null) => {
 };
 const SYNC = arg("--sync") ?? process.env.PATCHWORK_SYNC ?? "wss://subduction.sync.inkandswitch.com";
 const VERBOSE = process.argv.includes("--verbose");
-const HOST = resolve(process.env.TASKS_HOST ?? join(PACKAGE_DIR, "../tasks/dist-node/host.mjs"));
+if (!process.env.TASKS_HOST) throw new Error("set TASKS_HOST to the Tasks package's Node host: tasks/dist-node/host.mjs in patchwork-base, built there by `pnpm build:node`");
+const HOST = resolve(process.env.TASKS_HOST);
 const { ask, cancel, run } = await import(join(dirname(HOST), "task-client.mjs"));
 
 // a made-up package that this directory stands for, and the task's file in it as a browser names it

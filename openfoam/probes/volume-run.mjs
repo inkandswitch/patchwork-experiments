@@ -6,18 +6,19 @@
 //   node probes/volume-run.mjs read --url automerge:<volume> --case <same dir> [--fields p,U] [--pieces 0,1]
 //
 // Each prints one JSON line of timings at the end. Docs are found with the
-// task client from the tasks package's Node build (beside TASKS_HOST, or
-// ../tasks/dist-node): this process is not a pool and has no registry.
+// task client from the tasks package's Node build (beside TASKS_HOST): this
+// process is not a pool and has no registry.
 
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { Repo, initSubduction } from "@automerge/automerge-repo";
 import { keepVolume } from "../daemon/volume.mjs";
 import { readVolume, volumeBytes, parseFoam } from "../src/volume.js";
 import { serverWatch, freshPeer } from "../src/segments.js";
 
-const TASKS_HOST = process.env.TASKS_HOST ?? fileURLToPath(new URL("../../tasks/dist-node/host.mjs", import.meta.url));
+if (!process.env.TASKS_HOST) throw new Error("set TASKS_HOST to the Tasks package's Node host: tasks/dist-node/host.mjs in patchwork-base, built there by `pnpm build:node`");
+const TASKS_HOST = resolve(process.env.TASKS_HOST);
 const { findWhenThere } = await import(pathToFileURL(join(dirname(TASKS_HOST), "task-client.mjs")).href);
 
 const [cmd, ...rest] = process.argv.slice(2);

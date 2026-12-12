@@ -408,8 +408,9 @@ that table lays out with the browser's own image backend, one decode at a
 time against several. `publish-table.mjs`, `publish-office.mjs` and
 `publish-liars.mjs` publish examples to a sync server (`--dry-run` to only
 check). `chrome-guard.mjs` makes sure Chrome never outlives its driver.
-`tts-import-run.mjs` (Node, after `pnpm build` here and `pnpm build:node` in
-`../tasks`) runs the built import task on a tasks host serving a new queue,
+`tts-import-run.mjs` (Node, after `pnpm build` here, with `TASKS_HOST` naming
+patchwork-base's `tasks/dist-node/host.mjs`, built there by `pnpm
+build:node`) runs the built import task on a tasks host serving a new queue,
 through the sync server, with nothing fetched from the internet: the fixture
 mod imports to the game the importer's tests expect; asked again once ended,
 the same game and no second; asked again while it runs, the same task; a

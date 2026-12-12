@@ -119,9 +119,9 @@ browser or in node; `scripts/` vendors the two bundled engines.
 pnpm install
 pnpm test                                    # every unit and mount test, no network
 npx vitest run kernel/                       # one layer and what is under it
-node probes/session-task-node.mjs            # bursts on Node hosts, with and without --modules, a stand-in model (tasks/ built)
-node probes/session-task-browser.mjs         # bursts in a browser pool's run worker, a package's tools among them (tasks/ built)
-node probes/session-task-second-tab.mjs      # askWork from a tab not holding the pool, no network (tasks/ built)
+node probes/session-task-node.mjs            # bursts on Node hosts, with and without --modules, a stand-in model (needs TASKS_HOST)
+node probes/session-task-browser.mjs         # bursts in a browser pool's run worker, a package's tools among them (needs TASKS_HOST, with probes)
+node probes/session-task-second-tab.mjs      # askWork from a tab not holding the pool, no network (needs TASKS_HOST, with probes)
 node probes/session-view.mjs                 # the session view in headless Chrome: clicks, typing, redraws
 OPENROUTER_KEY_FILE=… node probes/patchwork-e2e.mjs    # the whole thing, in real Patchwork
 ```
@@ -129,11 +129,17 @@ OPENROUTER_KEY_FILE=… node probes/patchwork-e2e.mjs    # the whole thing, in r
 Tests run on Node 24. The probes that open a browser use the Chrome installed
 on the machine and take one at a time.
 
+The Tasks package is patchwork-base's `tasks/`. `TASKS_HOST` names its built
+Node host (`tasks/dist-node/host.mjs`, after `pnpm build && pnpm build:node`
+there). The browser probes also serve that package's stand-in page, which
+patchwork-base's copy does not carry: for them `TASKS_HOST` names a built
+checkout of `tasks/` from patchwork-experiments' `aw-tasks` branch.
+
 Without a browser open, a Node host serving the person's queue runs their
 bursts (the tasks package's README):
 
 ```sh
-node tasks/dist-node/host.mjs --queue <own queue> --workers 4
+node $TASKS_HOST --queue <own queue> --workers 4
 ```
 
 It gives a burst `nodeFetch` (every name resolved and checked, redirects

@@ -1090,9 +1090,9 @@ node probes/fetch-cadboro.mjs [--cache <dir>] [--offline] [--out <dir>]
 #   (SHA-256); the DEM lines up with OSM (and flipped, mirrored or shifted it would be refused);
 #   every islet clears the land floor; 13 places known to be land or water; the mooring field
 #   deep enough for a 2 m keel at the lowest normal tide
-node probes/fetch-task-run.mjs [--sync wss://…] [--verbose]     # build ../tasks first: pnpm build:node there
+TASKS_HOST=…/tasks/dist-node/host.mjs node probes/fetch-task-run.mjs [--sync wss://…] [--verbose]
 #   Fetch data as a task through the real sync server and the real sources (a 65 × 65 grid
-#   off Cadboro Bay): starts a tasks host (TASKS_HOST, default ../tasks/dist-node/host.mjs)
+#   off Cadboro Bay): starts a tasks host (TASKS_HOST: patchwork-base's tasks/, built by pnpm build:node)
 #   on a new queue with this directory as a made-up package (--local), asks from a Repo of
 #   its own, and checks: the Terrain doc points at file docs whose bytes match their SHA-256;
 #   asking again under the key while it runs is the same task; a cancel mid-fetch ends the

@@ -1,7 +1,7 @@
 // Sharing the work of evaluating a sheet with the other people who have it open: what
 // Patchwork, as a host, has to offer for that (see ../host.ts, and ../tool.tsx).
 //
-// This is optional twice over. It needs the Tasks package (../tasks), which is looked for
+// This is optional twice over. It needs the Tasks package (patchwork-base's tasks/), which is looked for
 // in Patchwork's plugin registry and never imported: where it isn't installed, none of
 // this exists as far as the rest of the tool can tell, and the sheet is evaluated on this
 // machine, with the help of its other cores (pool.ts). And where it is installed, nothing

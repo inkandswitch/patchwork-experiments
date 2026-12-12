@@ -1,9 +1,10 @@
 // The session task (runners/session-task.js) on two Node hosts, through the
 // real sync server: steps 2b and 3b of notes/SPEC-AGENT.md.
 //
-//   (after `pnpm build:node` in tasks/) node probes/session-task-node.mjs [--sync wss://…] [--verbose]
+//   TASKS_HOST=…/tasks/dist-node/host.mjs node probes/session-task-node.mjs [--sync wss://…] [--verbose]
 //
-// Two hosts (tasks/dist-node/host.mjs, real processes with fresh data
+// Two hosts (TASKS_HOST: the Tasks package's Node host, built by `pnpm
+// build:node` in patchwork-base's tasks/; real processes with fresh data
 // directories) serve one queue the first makes (`--new-queue`), each with this
 // directory as its copy of a made-up package (`--local`). The model is a
 // stand-in (probes/stand-in-provider.mjs) on this machine, reached through the
@@ -36,8 +37,8 @@
 // Every host, the stand-in and the Repo are stopped at the end, pass or fail;
 // the process exits 1 if any check failed.
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Repo, initSubduction, stringifyAutomergeUrl } from "@automerge/automerge-repo";
@@ -56,7 +57,12 @@ import { standIn } from "./stand-in-provider.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGENT = join(HERE, "..");
-const HOST = join(AGENT, "../tasks/dist-node/host.mjs");
+// The Tasks package lives in patchwork-base (tasks/): TASKS_HOST names its built Node host.
+const HOST = process.env.TASKS_HOST && resolve(process.env.TASKS_HOST);
+if (!HOST || !existsSync(HOST)) {
+  console.error("set TASKS_HOST to the Tasks package's Node host: tasks/dist-node/host.mjs in patchwork-base, built there by `pnpm build:node`");
+  process.exit(2);
+}
 // The tasks package's Node build of its client: a probe is no pool, and has no registry.
 const { run } = await import(pathToFileURL(join(dirname(HOST), "task-client.mjs")).href);
 const arg = (n, d = null) => {

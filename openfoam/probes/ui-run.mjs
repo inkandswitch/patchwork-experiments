@@ -1,9 +1,9 @@
 // The case tool in headless Chrome: the BUILT package (dist/) on an
 // in-memory repo (probes/ui-probe.html), with a real camber GLB as the hull,
-// the task client from the tasks package's built dist (../tasks/dist), and,
+// the task client from the tasks package's built dist (beside TASKS_HOST), and,
 // when given, real runs dumped by probes/local-run.mjs --dump.
 //
-//   pnpm build && node probes/ui-run.mjs [--done run.json] [--done2 run2.json] [--shots dir] [--show]
+//   pnpm build && TASKS_HOST=…/tasks/dist-node/host.mjs node probes/ui-run.mjs [--done run.json] [--done2 run2.json] [--shots dir] [--show]
 //
 // Checks: before the Tasks package is installed, the tool says it needs it,
 // and carries on when it arrives; the hull is read and measured; the pre-flight figures; Run makes a
@@ -34,10 +34,13 @@ mkdirSync(runs, { recursive: true });
 if (DONE) copyFileSync(DONE, join(runs, "done.json"));
 if (DONE2) copyFileSync(DONE2, join(runs, "done2.json"));
 if (!existsSync(join(PKG, "dist/index.js"))) throw new Error("build first: pnpm build");
-if (!existsSync(join(PKG, "../tasks/dist/index.js"))) throw new Error("build the tasks package first: pnpm build in ../tasks");
+// The Tasks package is patchwork-base's tasks/: TASKS_HOST names its Node host, and its page build is beside that.
+if (!process.env.TASKS_HOST) throw new Error("set TASKS_HOST to the Tasks package's Node host: tasks/dist-node/host.mjs in patchwork-base, built there by `pnpm build:node`");
+const TASKS_DIST = resolve(dirname(process.env.TASKS_HOST), "../dist");
+if (!existsSync(join(TASKS_DIST, "index.js"))) throw new Error(`no built Tasks package at ${TASKS_DIST}: pnpm build there`);
 
 const W = 1300, H = 950;
-const b = await browser({ root: PKG, port: Number(process.env.PROBE_PORT) || 4795, cdp: Number(process.env.PROBE_CDP) || 9795, page: "/probes/ui-probe.html", width: W, height: H, show: process.argv.includes("--show"), timeout: 300_000, mounts: { "/hulls/": HULLS, "/runs/": runs, "/automerge:openfoamProbePackage/": PKG, "/tasks/": resolve(PKG, "../tasks/dist") } });
+const b = await browser({ root: PKG, port: Number(process.env.PROBE_PORT) || 4795, cdp: Number(process.env.PROBE_CDP) || 9795, page: "/probes/ui-probe.html", width: W, height: H, show: process.argv.includes("--show"), timeout: 300_000, mounts: { "/hulls/": HULLS, "/runs/": runs, "/automerge:openfoamProbePackage/": PKG, "/tasks/": TASKS_DIST } });
 const js = (expr) => b.js(expr);
 const P = (e) => js(`window.__p.${e}`);
 const until = (expr, ms = 20_000) => b.waitFor(expr, ms, 60);

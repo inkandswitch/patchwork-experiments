@@ -1,6 +1,6 @@
 // Sharing an ambsheet's work through the Tasks package, proved on this machine without
 // publishing anything: a throwaway Chrome profile opens a stand-in page (share-run/)
-// that loads the BUILT ambsheets and the BUILT Tasks package (../tasks), and a sheet
+// that loads the BUILT ambsheets and the BUILT Tasks package (TASKS_HOST), and a sheet
 // whose filter hardly any scenario satisfies is searched three ways:
 //
 //   1  with no Tasks package: the sheet works as it always did, and nothing offers to share
@@ -24,8 +24,11 @@
 // several people here: its pool has as many workers as the machine has cores to spare,
 // which is what a second and third person's browsers would add.
 //
-//   (in ambsheets/, after `pnpm build` here and in ../tasks)
-//   node probes/share-run.mjs [--show] [--example "Poker hands"]
+//   (in ambsheets/, after `pnpm build` here)
+//   TASKS_HOST=…/tasks/dist-node/host.mjs node probes/share-run.mjs [--show] [--example "Poker hands"]
+// TASKS_HOST names the Node host of a built checkout of the Tasks package that has its
+// probes: this one borrows that package's CDP driver and its copies of the site's modules.
+// patchwork-base's tasks/ carries no probes; patchwork-experiments' aw-tasks branch does.
 //
 // With --example the sheet is one of the examples that ask about something rare
 // (src/examples.ts), filtered on its rare question.
@@ -43,11 +46,15 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { browser, sleep } from '../../tasks/probes/cdp.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PKG = resolve(HERE, '..');
-const TASKS = resolve(PKG, '../tasks');
+if (!process.env.TASKS_HOST) {
+  console.error("set TASKS_HOST to …/tasks/dist-node/host.mjs of a built Tasks checkout that has probes/ (patchwork-experiments' aw-tasks branch; patchwork-base's copy has none)");
+  process.exit(2);
+}
+const TASKS = resolve(dirname(process.env.TASKS_HOST), '..');
+const { browser, sleep } = await import(pathToFileURL(join(TASKS, 'probes/cdp.mjs')).href);
 const { build } = await import(join(TASKS, 'node_modules/esbuild/lib/main.js'));
 const J = JSON.stringify;
 const log = (...a) => console.error(new Date().toISOString().slice(11, 23), ...a);
@@ -59,7 +66,7 @@ for (const [name, dir] of [['ambsheets', PKG], ['tasks', TASKS]]) {
   }
 }
 
-// ── what is served (as ../tasks/probes/browser-run.mjs serves it) ──
+// ── what is served (as the Tasks package's probes/browser-run.mjs serves it) ──
 
 const root = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'ambsheets-share-run-'));
 const modules = join(TASKS, 'node_modules');

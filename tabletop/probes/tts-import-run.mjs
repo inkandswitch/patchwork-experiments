@@ -1,8 +1,8 @@
-// A TTS import as a task, end to end, in Node: a tasks host (TASKS_HOST, by
-// default ../tasks/dist-node/host.mjs, built there by `pnpm build:node`)
+// A TTS import as a task, end to end, in Node: a tasks host (TASKS_HOST:
+// patchwork-base's tasks/dist-node/host.mjs, built there by `pnpm build:node`)
 // serving a new queue and running this directory as a made-up package
 // (--local), asked by this process from a Repo of its own through
-// ../tasks/dist-node/task-client.mjs, the way the TTS import tool on another
+// the task-client.mjs beside that host, the way the TTS import tool on another
 // machine would ask, through the real sync server. The task is the built
 // dist/import-task.js (run `pnpm build` first), the path a page asks for; it
 // gets the task client from the run thread's plugin registry (tasks-next,
@@ -48,7 +48,8 @@ const arg = (n, d = null) => {
 };
 const SYNC = arg("--sync") ?? process.env.PATCHWORK_SYNC ?? "wss://subduction.sync.inkandswitch.com";
 const VERBOSE = process.argv.includes("--verbose");
-const HOST = resolve(process.env.TASKS_HOST ?? join(PACKAGE_DIR, "../tasks/dist-node/host.mjs"));
+if (!process.env.TASKS_HOST) throw new Error("set TASKS_HOST to the Tasks package's Node host: tasks/dist-node/host.mjs in patchwork-base, built there by `pnpm build:node`");
+const HOST = resolve(process.env.TASKS_HOST);
 const { ask, run } = await import(join(dirname(HOST), "task-client.mjs"));
 
 // a made-up package that this directory stands for, and the built task in it as a browser names it

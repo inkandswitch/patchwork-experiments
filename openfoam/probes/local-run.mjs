@@ -14,8 +14,8 @@
 // --finish-after N asks for "finish now" once the solver passes iteration N;
 // --cancel-after N cancels then (aborts the signal, as a cancelled task's is). Default hull: naval's camber fixture
 // narrow-transom.glb (a 12 m sloop hull, open transom). The runner is handed
-// the task client from the tasks package's Node build (beside TASKS_HOST, or
-// ../tasks/dist-node): this process is not a pool and has no registry.
+// the task client from the tasks package's Node build (beside TASKS_HOST):
+// this process is not a pool and has no registry.
 
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
@@ -31,7 +31,8 @@ import { foamEnvironment, defaultCores } from "../daemon/foam.mjs";
 import { runJob } from "../daemon/runner.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const tasks = await import(pathToFileURL(join(dirname(process.env.TASKS_HOST ?? join(HERE, "../../tasks/dist-node/host.mjs")), "task-client.mjs")).href);
+if (!process.env.TASKS_HOST) throw new Error("set TASKS_HOST to the Tasks package's Node host: tasks/dist-node/host.mjs in patchwork-base, built there by `pnpm build:node`");
+const tasks = await import(pathToFileURL(join(dirname(resolve(process.env.TASKS_HOST)), "task-client.mjs")).href);
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith("--") ? [...acc, [a.slice(2), all[i + 1] && !all[i + 1].startsWith("--") ? all[i + 1] : true]] : acc), []));
 const glb = resolve(args.glb ?? join(HERE, "../../naval/src/test/fixtures/camber/narrow-transom.glb"));
 const mode = args.mode ?? "double-body";

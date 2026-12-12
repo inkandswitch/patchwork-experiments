@@ -486,8 +486,8 @@ one run and a sweep, the results table, every refusal), and the case tool in
 a page (happy-dom) doing the same through its form. The task client in tests
 is a stand-in (`src/test/tasks-stand-in.js`), registered as an installed
 Tasks package would be; the probes run against the tasks package's build
-(`../tasks/dist-node/task-client.mjs` beside `TASKS_HOST` in Node, and
-`../tasks/dist` in the UI probe's page).
+(`task-client.mjs` beside `TASKS_HOST` in Node, and the `dist` beside its
+`dist-node` in the UI probe's page; the package is patchwork-base's `tasks/`).
 
 Probes (need OpenFOAM, or Chrome):
 

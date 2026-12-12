@@ -1,12 +1,13 @@
 // What the probes share: one run through the real runner (real gmsh, real
 // CalculiX) on an in-memory repo, with no sync server; and the Tasks package
 // they use. A probe is not a pool: it has no registry, and imports that
-// package's Node build from beside TASKS_HOST, or from ../tasks.
+// package's Node build from beside TASKS_HOST (the package is patchwork-base's
+// tasks/; TASKS_HOST names its dist-node/host.mjs).
 
 import { mkdirSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { Repo, initSubduction } from "@automerge/automerge-repo";
 import { readPart } from "../src/part/faces.js";
 import { encodePart, decodePart } from "../src/part/kept.js";
@@ -17,7 +18,8 @@ import { findGmsh, findCcx, gmshVersion, ccxVersion, defaultCores } from "../dae
 import { runJob } from "../daemon/runner.mjs";
 
 /** The Tasks package's directory, and its client's Node build. */
-export const TASKS = process.env.TASKS_HOST ? resolve(dirname(process.env.TASKS_HOST), "..") : fileURLToPath(new URL("../../tasks", import.meta.url));
+if (!process.env.TASKS_HOST) throw new Error("set TASKS_HOST to the Tasks package's Node host: tasks/dist-node/host.mjs in patchwork-base, built there by `pnpm build:node`");
+export const TASKS = resolve(dirname(process.env.TASKS_HOST), "..");
 export const tasksClient = () => import(pathToFileURL(join(TASKS, "dist-node/task-client.mjs")).href);
 
 let repoPromise = null;

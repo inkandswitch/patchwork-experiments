@@ -165,7 +165,7 @@ most six, each let go after half a minute of nothing to do). The status bar says
 did ("20,000 found on other cores"). Nothing leaves the machine and there is nothing to
 turn on.
 
-Where the Tasks package is installed (`../tasks`, the library `tasks-next`), the status bar
+Where the Tasks package is installed (patchwork-base's `tasks/`, the library `tasks-next`), the status bar
 also has a **Share the work** button, and with it on the pieces go to the people who have
 the sheet open instead. Without the package there is no button: Ambsheets never imports
 Tasks, it asks Patchwork's library registry for it (`src/ui/sharing.ts`).

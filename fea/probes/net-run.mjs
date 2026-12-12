@@ -45,8 +45,8 @@ import * as model from "../src/study-model.js";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PKG = resolve(HERE, "..");
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith("--") ? [...acc, [a.slice(2), all[i + 1] && !all[i + 1].startsWith("--") ? all[i + 1] : true]] : acc), []));
-const TASKS_HOST = resolve(process.env.TASKS_HOST ?? join(PKG, "../tasks/dist-node/host.mjs"));
-if (!existsSync(TASKS_HOST)) throw new Error(`no tasks host at ${TASKS_HOST}: set TASKS_HOST`);
+const TASKS_HOST = process.env.TASKS_HOST && resolve(process.env.TASKS_HOST);
+if (!TASKS_HOST || !existsSync(TASKS_HOST)) throw new Error("set TASKS_HOST to the Tasks package's Node host: tasks/dist-node/host.mjs in patchwork-base, built there by `pnpm build:node`");
 // this probe is not a pool: it has no registry, and takes the client's Node build from beside the host
 const tasks = await import(pathToFileURL(join(dirname(TASKS_HOST), "task-client.mjs")).href);
 const { hearServing, findWhenThere, served, isRunEnded, taskState, allHeard, LAPSE_MS, MACHINE_STOPPED, NOT_RESTARTED } = tasks;

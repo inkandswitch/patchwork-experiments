@@ -34,7 +34,7 @@ mkdirSync(runs, { recursive: true });
 if (DONE) copyFileSync(DONE, join(runs, "done.json"));
 if (MODAL) copyFileSync(MODAL, join(runs, "modal.json"));
 if (!existsSync(join(PKG, "dist/index.js"))) throw new Error("build first: pnpm build");
-if (!existsSync(join(TASKS, "dist/index.js"))) throw new Error(`no built Tasks package at ${TASKS}: set TASKS_HOST, or build ../tasks`);
+if (!existsSync(join(TASKS, "dist/index.js"))) throw new Error(`no built Tasks package at ${TASKS}: pnpm build there (TASKS_HOST names its dist-node/host.mjs)`);
 
 const W = 1300, H = 900;
 // the package is also served under a made-up automerge url, as Patchwork serves it (probes/ui-probe.html)

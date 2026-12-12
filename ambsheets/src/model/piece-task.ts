@@ -1,4 +1,4 @@
-// A piece of an evaluation, as a task for the Tasks package (../tasks): what a machine
+// A piece of an evaluation, as a task for the Tasks package (patchwork-base's tasks/): what a machine
 // that is lending a hand runs. See pieces.ts for what a piece is, and share.ts for who
 // asks for one and when.
 //

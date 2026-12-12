@@ -350,7 +350,7 @@ the echo, missing tools) and the runner told to stop, with its processes
 gone; the drawing and the scene's GLB; the agent's tools over a
 fake repo. Where they need the Tasks package's client they have a stand-in
 (`src/test/tasks-stand-in.js`); the probes use its real build, the one
-`TASKS_HOST` names or `../tasks`.
+`TASKS_HOST` names.
 
 Probes (need gmsh and CalculiX, or Chrome):
 
