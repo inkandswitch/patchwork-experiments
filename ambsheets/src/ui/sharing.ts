@@ -39,6 +39,8 @@ interface Tasks extends PieceTasks {
   served(repo: unknown, queueUrl: string, onChange: (pools: Serving[]) => void): () => void;
   inSamePackage(fromUrl: string, path: string): string | null;
   // What a newer Tasks package has besides, and is used where it is there:
+  /** A queue for a document's work, named by that document as it is titled now: it keeps no title of its own. */
+  makeQueueFor?(repo: unknown, docUrl: string): Promise<string>;
   /** Says, on a queue made before queues could say it, which document its work is for. */
   markQueueFor?(repo: unknown, queueUrl: string, docUrl: string): Promise<void>;
   /** This browser's pool, by its id (null: it has none yet). */
@@ -159,8 +161,14 @@ export function createSharing(handle: AmbsheetHandle, repo: unknown, doc: Access
     setProblem(null);
     try {
       if (queue() === null) {
-        // (the title is what the queue is called where the sheet can't be read)
-        const made = await client.makeQueue(repo, `Work on “${untrack(doc)?.title || 'an ambsheet'}”`, { for: handle.url });
+        // The queue is named by the sheet, as the sheet is titled now: it keeps no name of
+        // its own, which a rename would leave behind. A Tasks package from before that is
+        // given one, as it needs (the sheet's title now: what the queue is called where the
+        // sheet can't be read).
+        const made =
+          typeof client.makeQueueFor === 'function' && handle.url
+            ? await client.makeQueueFor(repo, handle.url)
+            : await client.makeQueue(repo, `Work on “${untrack(doc)?.title || 'an ambsheet'}”`, { for: handle.url });
         // (if someone else turned sharing on in the meantime, theirs is the sheet's queue)
         handle.change((d) => {
           if (typeof d.taskQueue !== 'string') d.taskQueue = made;
@@ -206,8 +214,19 @@ export function createSharing(handle: AmbsheetHandle, repo: unknown, doc: Access
     on,
     turnOn,
     turnOff,
-    /** How many other machines are doing work for this sheet right now (this one not counted). */
-    others: () => Math.max(0, pools().length - (on() ? 1 : 0)),
+    /**
+     * How many other machines are doing work for this sheet right now (this one not
+     * counted). This browser's pool is told apart by its id, so it is left out whether or
+     * not it is heard yet (it says nothing for its first moments on a queue, and nothing
+     * while it is paused). A Tasks package that can't say which pool is this browser's
+     * counts this one in, while sharing is on.
+     */
+    others: () => {
+      const list = pools();
+      const client = tasks();
+      const here = typeof client?.poolIdHere === 'function' ? client.poolIdHere() : null;
+      return here !== null ? list.filter((pool) => pool.pool !== here).length : Math.max(0, list.length - (on() ? 1 : 0));
+    },
     /** Why sharing could not be turned on, in words (or null). */
     problem,
     env,

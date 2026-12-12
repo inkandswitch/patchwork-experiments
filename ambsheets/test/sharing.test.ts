@@ -23,9 +23,17 @@ import { sheet } from './sheet';
 const SHEET = 'automerge:2hu3cc4AL4ueLLp4pvP5Nr9tgvP5';
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-/** A Tasks client that records what it is asked: an old one (as before titles and `for`), or a new one. */
-function tasks(newer: boolean, pool: string | null = 'pool-here') {
+/**
+ * A Tasks client that records what it is asked: an old one (as before titles and `for`), a
+ * newer one, or, with `makeQueueFor`, the newest. `heard` is who it says serves the queue.
+ */
+function tasks(
+  newer: boolean,
+  pool: string | null = 'pool-here',
+  { makeQueueFor = false, heard = [{ pool: 'pool-here', slots: 4 }] }: { makeQueueFor?: boolean; heard?: { pool: string; slots: number }[] } = {},
+) {
   const made: unknown[][] = [];
+  const madeFor: unknown[][] = [];
   const marked: string[][] = [];
   const asked: { request: any; options: any; resolve(value: unknown): void }[] = [];
   const client: Record<string, unknown> = {
@@ -36,15 +44,18 @@ function tasks(newer: boolean, pool: string | null = 'pool-here') {
     findWhenThere: async () => ({ doc: () => undefined }),
     makeQueue: async (...args: unknown[]) => (made.push(args.slice(1)), 'automerge:queue'),
     lend: () => () => {},
-    served: (_repo: unknown, _url: string, onChange: (pools: unknown[]) => void) => (onChange([{ pool: 'pool-here', slots: 4 }]), () => {}),
+    served: (_repo: unknown, _url: string, onChange: (pools: unknown[]) => void) => (onChange(heard), () => {}),
     inSamePackage: () => null,
   };
   if (newer) {
     client.markQueueFor = async (...args: string[]) => void marked.push(args.slice(1));
     client.poolIdHere = () => pool;
   }
+  if (makeQueueFor) {
+    client.makeQueueFor = async (...args: unknown[]) => (madeFor.push(args.slice(1)), 'automerge:queue');
+  }
   registry.module = client;
-  return { made, marked, asked };
+  return { made, madeFor, marked, asked };
 }
 
 /** A sheet's handle, with `taskQueue` in its document if it has one already; and its sharing, once the Tasks package is found. */
@@ -68,7 +79,17 @@ async function share(taskQueue?: string) {
 }
 
 describe('sharing through the Tasks package', () => {
-  test("the queue made for a sheet says it is for the sheet, and keeps a title to be named by where the sheet can't be read", async () => {
+  test('the queue made for a sheet names the sheet and keeps no name of its own, where the Tasks package can make one so', async () => {
+    const { made, madeFor } = tasks(true, 'pool-here', { makeQueueFor: true });
+    const { sharing, doc, dispose } = await share();
+    await sharing.turnOn();
+    expect(madeFor).toEqual([[SHEET]]);
+    expect(made).toEqual([]);
+    expect(doc().taskQueue).toBe('automerge:queue');
+    dispose();
+  });
+
+  test("with a Tasks package from before makeQueueFor, the queue says it is for the sheet, and keeps a title to be named by where the sheet can't be read", async () => {
     const { made, marked } = tasks(true);
     const { sharing, doc, dispose } = await share();
     await sharing.turnOn();
@@ -106,6 +127,29 @@ describe('sharing through the Tasks package', () => {
     asked[0].resolve({ n: 100, matching: 3 });
     expect((await asking.found)?.by).toBe('others');
     dispose();
+  });
+
+  test("the others are every pool heard serving the queue but this browser's, whether or not this browser's is heard yet", async () => {
+    const counted = async (heard: { pool: string; slots: number }[], newer = true) => {
+      tasks(newer, 'pool-here', { heard });
+      const { sharing, dispose } = await share('automerge:queue');
+      await sharing.turnOn();
+      await tick();
+      const others = sharing.others();
+      dispose();
+      return others;
+    };
+    const here = { pool: 'pool-here', slots: 4 };
+    const there = { pool: 'pool-there', slots: 2 };
+    const yonder = { pool: 'pool-yonder', slots: 8 };
+    expect(await counted([here])).toBe(0);
+    expect(await counted([here, there])).toBe(1);
+    // (this browser's pool says nothing for its first moments on a queue, and nothing while paused)
+    expect(await counted([there])).toBe(1);
+    expect(await counted([there, yonder])).toBe(2);
+    expect(await counted([])).toBe(0);
+    // a Tasks package that can't say which pool is this browser's: this one is taken to be among them
+    expect(await counted([here, there], false)).toBe(1);
   });
 
   test("what this browser's own pool did is not credited to others; what another pool did is", async () => {
