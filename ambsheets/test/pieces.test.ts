@@ -49,10 +49,14 @@ const byKey = (histogram: Map<any, number> | undefined) =>
   histogram && new Map([...histogram].map(([value, count]) => [valueKey(value), count]));
 
 describe('describing a piece', () => {
-  test('a sheet is described by its cells, without the empty rows and columns at its end', () => {
+  test('a sheet is described by its cells, without the empty cells at the end of each row, and by its size', () => {
     const data = sheet({ A1: '1', C2: '=A1 + 1' }, 100, 26);
-    expect(cellsOf(data)).toEqual([['1'], [null, null, '=A1 + 1']]);
-    expect(cellsOf([['', undefined], [null]])).toEqual([]);
+    const [first, second, ...rest] = cellsOf(data);
+    expect(first).toEqual(['1', ...new Array(25).fill(null)]);
+    expect(second).toEqual([null, null, '=A1 + 1']);
+    expect(rest).toEqual(new Array(98).fill([]));
+    expect(cellsOf([['', undefined], [null]])).toEqual([[null, null], []]);
+    expect(cellsOf([])).toEqual([]);
     expect(cellsOf('not a sheet')).toEqual([]);
     // (and it compiles to the same sheet)
     expect(compileSheet(cellsOf(data)).cells.get('C2')?.value).toBe(2);
@@ -87,6 +91,27 @@ describe('describing a piece', () => {
       pieceName(focusPiece(cells, new Map(), 0.5, 0, 1_000), '/pkg/dist/piece-task.js'),
     ];
     expect(new Set([name, ...others]).size).toBe(7);
+  });
+
+  test('a piece is of a sheet the size the sheet is: empty cells past the last line are empty, not off the sheet', () => {
+    const data = sheet({ A1: '={1, 2} + SUM(C1:C40)', B1: '={1, 2} + D90' }, 100, 26);
+    const values = (compiled: ReturnType<typeof compileSheet>, addr: string) =>
+      [...compiled.engine!.scenarios()].map((scenario: Record<string, unknown>) => String(scenario[addr]));
+    const [page, piece] = [compileSheet(data), compileSheet(cellsOf(data))];
+    expect(values(piece, 'A1')).toEqual(values(page, 'A1'));
+    expect(values(piece, 'B1')).toEqual(values(page, 'B1'));
+    expect(values(page, 'A1')).not.toContain('#REF!');
+    // (and it is small all the same: a hundred empty rows are a hundred [])
+    expect(JSON.stringify(cellsOf(data)).length).toBeLessThan(600);
+  });
+
+  test("a piece is named by the sheet's scenarios: a label typed since leaves its name as it was", () => {
+    const code = '/pkg/dist/piece-task.js';
+    const name = pieceName(samplePiece(cellsOf(sheet(MODEL)), 0.5, 0, 1_000), code);
+    const labelled = cellsOf(sheet({ ...MODEL, F9: 'a note', G2: '42' }));
+    expect(pieceName(samplePiece(labelled, 0.5, 0, 1_000), code)).toBe(name);
+    // (and it still says the text it was given, which is what its title is made from)
+    expect(samplePiece(labelled, 0.5, 0, 1_000).cells).toBe(labelled);
   });
 });
 

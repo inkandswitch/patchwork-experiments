@@ -76,13 +76,9 @@ export class ExactEvaluation {
     filters: Filters,
     blocks?: Pattern[],
   ) {
+    // (a filter on a cell that doesn't vary, left from when it did, is not in effect: as in the sample)
     this.checks = [...filters].filter(([id]) => compiled.subjectsById.has(id));
-    // a filter on a cell with a single value passes in every scenario or in none
-    const impossible = [...filters].some(([id, filter]) => {
-      const cell = compiled.cells.get(id);
-      return cell?.kind === 'const' && !passes(filter, cell.value);
-    });
-    const countable = compiled.engine !== null && !compiled.continuous && !impossible;
+    const countable = compiled.engine !== null && !compiled.continuous;
     if (countable) this.blocks = blocks ?? blocksOf(compiled);
     this.counted = this.blocks.map(() => false);
     const cardinality = blocks ? this.blocks.reduce((n, block) => n + patternSize(compiled, block), 0) : compiled.cardinality;

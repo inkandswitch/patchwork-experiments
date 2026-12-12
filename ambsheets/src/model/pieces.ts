@@ -53,19 +53,26 @@ export type Piece =
   | { kind: 'count'; cells: Cells; filters: SavedFilters; pattern: Pattern };
 
 /**
- * A sheet's cells with the empty rows and columns at its end left off: what a piece says
+ * A sheet's cells, with the empty ones at the end of each row left off: what a piece says
  * about the sheet. (A new sheet is a hundred rows of twenty-six cells, nearly all empty.)
+ * The sheet keeps its size, though: every row is there, if only as [], and the first row
+ * is as wide as the widest. A formula that reads past the last cell with anything in it
+ * (=SUM(C1:C40) of a sheet whose last line is row 12) reads empty cells, and one that
+ * reads past the edge of the sheet reads #REF!, and a piece has to tell the two apart as
+ * the sheet does.
  */
 export function cellsOf(data: unknown): Cells {
   const cells: Cells = [];
+  let width = 0;
   for (const row of Array.isArray(data) ? data : []) {
     const texts: (string | null)[] = (Array.isArray(row) ? row : []).map((text) =>
       text === null || text === undefined || text === '' ? null : String(text),
     );
+    width = Math.max(width, texts.length);
     while (texts.length > 0 && texts[texts.length - 1] === null) texts.pop();
     cells.push(texts);
   }
-  while (cells.length > 0 && cells[cells.length - 1].length === 0) cells.pop();
+  while (cells.length > 0 && cells[0].length < width) cells[0].push(null);
   return cells;
 }
 
@@ -223,9 +230,22 @@ export const fingerprint = (text: string): string => hash(text, 1) + hash(text, 
  * A name for a piece that is the same for everyone who describes the same piece, to be
  * worked out by the same code (`code` says where that is), and different for any other.
  * Asked for under this name by several people at once, a piece is worked out once.
+ *
+ * The sheet goes into the name as its model (CompiledSheet.model), not as its text: two
+ * sheets that differ only in a label, a note, or a number nothing varying reads have the
+ * same scenarios, and so the same pieces. (Which of them a piece carries makes no
+ * difference to what it comes to.)
  */
 export const pieceName = (piece: Piece, code: string): string =>
-  `ambsheet:${piece.kind}:${fingerprint(JSON.stringify([code, piece]))}`;
+  `ambsheet:${piece.kind}:${fingerprint(JSON.stringify([code, { ...piece, cells: modelOfCells(piece.cells) }]))}`;
+
+/** (Pieces of one sheet share their cells, so its model is worked out once for them all.) */
+const models = new WeakMap<Cells, string>();
+const modelOfCells = (cells: Cells): string => {
+  let model = models.get(cells);
+  if (model === undefined) models.set(cells, (model = compileSheet(cells).model));
+  return model;
+};
 
 // --- carrying what was found ---
 //

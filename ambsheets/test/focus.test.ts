@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from 'vitest';
 import { printShare, valueKey, type RawValue } from '../src/lang/values';
-import { aggregate, histogram, pivot, summarize, viewOf, type Filter, type Filters, type View } from '../src/model/analysis';
+import { aggregate, histogram, passMask, pivot, summarize, viewOf, type Filter, type Filters, type View } from '../src/model/analysis';
 import { compileSheet } from '../src/model/compile';
 import { conditionsFor, findMatching } from '../src/model/focus';
 import { evaluate } from '../src/model/run';
@@ -217,9 +217,11 @@ describe('counting exactly', () => {
     expect(canCountExactly(compileSheet(sheet({ A1: '=normal(0, 1)' })))).toBe(false);
     expect(canCountExactly(compileSheet(sheet({ A1: '5' })))).toBe(false);
 
-    // a filter that a single-valued cell fails rules everything out
+    // a filter left on a cell that no longer varies is not in effect, here as in the sample
+    // (and so what is counted depends only on the sheet's model: see compile.ts)
     const compiled = compileSheet(sheet({ A1: '{1, 2}', B1: '7' }));
-    expect(countExactly(compiled, new Map([['B1', only(8)]]))).toMatchObject({ matching: 0, done: true });
+    expect(countExactly(compiled, new Map([['A1', only(1)], ['B1', only(8)]]))).toMatchObject({ matching: 1, done: true });
+    expect(passMask(evaluate(compiled, { mode: 'exhaustive', samples: 0, seed: 0 }), new Map([['A1', only(1)], ['B1', only(8)]]))).toEqual(new Uint8Array([1, 0]));
 
     // and it works a slice at a time
     const dice: Record<string, string> = {};

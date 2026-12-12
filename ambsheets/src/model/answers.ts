@@ -9,9 +9,10 @@
 //
 //   - Answers only, never scenarios. A sample of a sheet is megabytes; a count is two
 //     numbers under a short name.
-//   - Only about the sheet as it is. Answers are filed under a name for the text of the
-//     sheet's cells, and the first answer about a sheet that has changed replaces all the
-//     answers about the one before.
+//   - Only about the sheet as it is. Answers are filed under a name for the sheet's
+//     scenarios (its model: compile.ts), so that a label or a note typed since doesn't
+//     lose them, and the first answer about a sheet whose scenarios have changed
+//     replaces all the answers about the one before.
 //   - No more than MOST of them.
 //   - Only what took real work: a count that is done in a moment is done again.
 //
@@ -22,7 +23,7 @@
 
 import type { Filters } from './analysis';
 import { BLOCK, type ExactCount } from './exact';
-import { fingerprint, type Cells } from './pieces';
+import { fingerprint } from './pieces';
 import { filtersSignature } from './savedFilters';
 
 export interface SavedAnswers {
@@ -34,10 +35,13 @@ export interface SavedAnswers {
 
 const MOST = 16;
 /** (Counted in: answers that were worked out in a way that has since changed are not found.) */
-const VERSION = 1;
+const VERSION = 2;
 
-/** A name for a sheet that is the same for the same cells, and different for any others. */
-export const sheetName = (cells: Cells) => fingerprint(JSON.stringify([VERSION, cells]));
+/**
+ * A name for a sheet that is the same for the same scenarios, and different for any
+ * others: from its model (CompiledSheet.model).
+ */
+export const sheetName = (model: string) => fingerprint(JSON.stringify([VERSION, model]));
 
 const filtersName = (filters: Filters) => fingerprint(filtersSignature(filters));
 

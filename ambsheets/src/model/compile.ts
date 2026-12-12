@@ -172,6 +172,13 @@ export interface CompiledSheet {
   continuous: boolean;
   /** Null when nothing varies, i.e. there is exactly one scenario and no work to do. */
   engine: AmbEngine<any, any> | null;
+  /**
+   * What evaluating the sheet depends on, as one string: the same for two sheets whose
+   * scenarios are the same, values and all (see modelOf). A label, a note, or a number
+   * that nothing varying reads can change without changing it, and then whatever was
+   * worked out about the sheet before still holds.
+   */
+  model: string;
 }
 
 export const ambKey = (id: string) => '?' + id;
@@ -810,7 +817,70 @@ export function compileSheet(data: unknown): CompiledSheet {
     cardinality,
     continuous: ambs.some((amb) => isContinuous(amb.spec)),
     engine: varying.length > 0 ? makeEngine(ambs, varying) : null,
+    model: modelOf(varying, cells, (addr) => {
+      const { row, col } = posOf(addr);
+      return cellText(table, row, col);
+    }, (addr) => referenced(parsed.get(addr)!, resolveRef, rangeCells, true)),
   };
+}
+
+/** (Counted in, so that a change to what the key covers makes every key new.) */
+const MODEL_VERSION = 1;
+
+/** A reference in a formula, for the model: a cell, a range (by its corners, and its cells), or what is wrong with it. */
+type Reference = string | ASError | { span: string; addrs: string[] };
+
+/**
+ * The key of what a sheet's scenarios are (CompiledSheet.model). A scenario is made of
+ * the varying cells' values, and each of those is worked out from the cell's text and
+ * from the cells its text refers to. A varying cell it refers to is itself in the key; a
+ * constant one (folded into the formula when it was compiled) is in it by its value, and
+ * an empty one as empty, and one that leads nowhere (out of the sheet, a name that isn't
+ * declared, or is declared twice) by what is wrong with it. So the key is the varying
+ * cells, in sheet order, each with its text and its references (a range by its corners),
+ * and then what each cell they refer to comes to, once however many refer to it.
+ * Whatever else is on the sheet (labels, notes, constants nothing varying reads) is not
+ * in it.
+ */
+function modelOf(
+  varying: CellInfo[],
+  cells: Map<string, CellInfo>,
+  textOf: (addr: string) => string,
+  refsOf: (addr: string) => Reference[],
+): string {
+  const values = new Map<string, string>();
+  const spans = new Set<string>();
+  const note = (addr: string) => {
+    if (values.has(addr)) return;
+    const info = cells.get(addr);
+    values.set(addr, !info ? '' : info.kind !== 'const' ? '*' : modelKey(info.value));
+  };
+  const reference = (ref: Reference): string | [string] => {
+    if (isError(ref)) return [modelKey(ref)];
+    if (typeof ref === 'string') {
+      note(ref);
+      return ref;
+    }
+    if (!spans.has(ref.span)) {
+      spans.add(ref.span);
+      ref.addrs.forEach(note);
+    }
+    return ref.span;
+  };
+  const read = varying.map((info) => [info.addr, textOf(info.addr), refsOf(info.addr).map(reference)]);
+  return JSON.stringify([MODEL_VERSION, read, [...values]]);
+}
+
+/**
+ * A value as the model has it: as valueKey, but telling apart what valueKey (which groups
+ * values for people to read) lets go: -0 from 0, an error's message, and, inside a
+ * range, NaN, Infinity and -0 (which JSON writes as null, null and 0).
+ */
+function modelKey(value: RawValue | BasicRawValue): string {
+  if (isError(value)) return `e${value.shortMsg}:${value.msg}`;
+  if (Object.is(value, -0)) return 'n-0';
+  if (isRange(value)) return 'r' + JSON.stringify(value.map((row) => row.map(modelKey)));
+  return valueKey(value);
 }
 
 function constant(addr: string, name: string | null, value: RawValue): CellInfo {
@@ -1001,15 +1071,31 @@ function staticRefs(
   resolveRef: (ref: Ref) => string | ASError,
   rangeCells: (range: RangeNode) => { addrs: string[] } | ASError,
 ): string[] {
+  return referenced(p, resolveRef, rangeCells, false).filter((ref): ref is string => typeof ref === 'string');
+}
+
+/**
+ * The references a formula makes, in the order it makes them: each to a cell, or to a
+ * range (as a span, or, if not `spans`, as its cells one by one), or what is wrong with
+ * it, if it leads nowhere.
+ */
+function referenced(
+  p: Parsed,
+  resolveRef: (ref: Ref) => string | ASError,
+  rangeCells: (range: RangeNode) => { addrs: string[] } | ASError,
+  spans: boolean,
+): Reference[] {
   if (p.kind !== 'formula') return [];
-  const refs: string[] = [];
+  const refs: Reference[] = [];
   const addRef = (ref: Ref) => {
-    const addr = resolveRef(ref);
-    if (!isError(addr)) refs.push(addr);
+    refs.push(resolveRef(ref));
   };
   const addRange = (range: RangeNode) => {
     const cells = rangeCells(range);
-    if (!isError(cells)) refs.push(...cells.addrs);
+    if (isError(cells)) refs.push(cells);
+    else if (!spans) refs.push(...cells.addrs);
+    else if (cells.addrs.length > 0) refs.push({ span: `${cells.addrs[0]}:${cells.addrs[cells.addrs.length - 1]}`, addrs: cells.addrs });
+    else refs.push({ span: '', addrs: [] });
   };
   const walk = (node: Expr) => {
     switch (node.type) {

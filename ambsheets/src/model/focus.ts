@@ -67,7 +67,8 @@ function condition(subject: Subject, filter: Filter): (scenario: Scenario) => nu
 
 /**
  * The conditions that stand for a set of filters. Null if there is nothing to look for:
- * no filter applies to a cell that varies, or one of them rules out every scenario.
+ * no filter applies to a cell that varies. (A filter on a cell that doesn't vary, left from
+ * when it did, is not in effect, as in the sample: see passMask.)
  */
 export function conditionsFor(
   compiled: CompiledSheet,
@@ -76,13 +77,7 @@ export function conditionsFor(
   const conditions: ((scenario: Scenario) => number)[] = [];
   for (const [id, filter] of filters) {
     const subject = compiled.subjectsById.get(id);
-    if (subject) {
-      conditions.push(condition(subject, filter));
-      continue;
-    }
-    // a cell with a single value either passes its filter in every scenario or in none
-    const cell = compiled.cells.get(id);
-    if (cell && !passes(filter, cell.value)) return null;
+    if (subject) conditions.push(condition(subject, filter));
   }
   return conditions.length > 0 ? conditions : null;
 }
