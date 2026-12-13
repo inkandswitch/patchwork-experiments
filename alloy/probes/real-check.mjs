@@ -51,7 +51,7 @@ try {
 	})()`)
 	const t0 = Date.now()
 	const registered = await b.waitFor(
-		`(async () => { const P = ${REGISTRY}; return P.getRegistry("patchwork:tool").all().some((p) => p.id === "alloy") && P.getRegistry("patchwork:library").all().some((p) => p.id === "tasks-next") && P.getRegistry("patchwork:skill").all().some((p) => p.id === "alloy" && p.methods?.run); })()`,
+		`(async () => { const P = ${REGISTRY}; return P.getRegistry("patchwork:tool").all().some((p) => p.id === "alloy") && P.getRegistry("patchwork:library").all().some((p) => p.id === "tasks") && P.getRegistry("patchwork:skill").all().some((p) => p.id === "alloy" && p.methods?.run); })()`,
 		120_000,
 		500,
 	)
