@@ -64,10 +64,10 @@ export function residualSeries(table) {
 export function withTasks(element, mount) {
   const libraries = getRegistry("patchwork:library");
   const note = Object.assign(document.createElement("p"), { className: "hint", textContent: "OpenFOAM needs the Tasks package, which is not installed here." });
-  if (!libraries.has("tasks-next")) element.append(note);
+  if (!libraries.has("tasks")) element.append(note);
   let open = true;
   let unmount = null;
-  libraries.loadWhenReady("tasks-next").then(({ module: tasks }) => {
+  libraries.loadWhenReady("tasks").then(({ module: tasks }) => {
     if (!open) return;
     note.remove();
     unmount = mount(tasks);

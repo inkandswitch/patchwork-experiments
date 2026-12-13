@@ -3,7 +3,7 @@
 // While it hasn't ended, its task is followed too: what the run doc can't
 // say (cancelled before it started, a machine that stopped) is read from it
 // (shownRun), and Cancel is said to it. The Tasks package's client is the
-// library tasks-next, had as the tool opens and kept until it closes; where
+// library tasks, had as the tool opens and kept until it closes; where
 // the package isn't installed the tool says so and waits.
 
 import { getRegistry } from "@inkandswitch/patchwork-plugins";
@@ -76,8 +76,8 @@ export default function RunTool(handle, element) {
   };
   root.addEventListener("click", click);
   const libraries = getRegistry("patchwork:library");
-  if (!libraries.has("tasks-next")) root.textContent = "This needs the Tasks package, which is not installed here.";
-  libraries.loadWhenReady("tasks-next").then(({ module }) => {
+  if (!libraries.has("tasks")) root.textContent = "This needs the Tasks package, which is not installed here.";
+  libraries.loadWhenReady("tasks").then(({ module }) => {
     if (closed) return;
     tasks = module;
     const first = handle.doc();

@@ -7,7 +7,7 @@
 // finds the run doc, never starts a run twice unasked, echoes progress to the
 // task's view, lets go of the machine when told to stop, and returns within
 // the host's grace whatever the runner is waiting on. It comes from the
-// library tasks-next in the pool's own registry, which every pool has. What is
+// library tasks in the pool's own registry, which every pool has. What is
 // this package's: the run doc's type, gmsh and CalculiX on this machine, the
 // runner (runner.mjs), and the echo (`progressOf`: the status and the stage).
 //
@@ -165,6 +165,6 @@ export const RUN_TASK = Object.freeze({ type: RUN_TYPE, what: "an FEA run", mach
 
 /** The task's code: makeRunTask from this pool's registry, around this package's runner. */
 export default async function runTask(input, ctx) {
-  const { module: tasks } = await getRegistry("patchwork:library").loadWhenReady("tasks-next");
+  const { module: tasks } = await getRegistry("patchwork:library").loadWhenReady("tasks");
   return tasks.makeRunTask({ ...RUN_TASK, runJob: solve({ tasks }) })(input, ctx);
 }

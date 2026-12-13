@@ -1,4 +1,4 @@
-// A stand-in for the task client, the Tasks package's library `tasks-next`,
+// A stand-in for the task client, the Tasks package's library `tasks`,
 // for this package's tests: what this package calls of it, each as plainly
 // as the tests need, recording what it is asked. The real client is the tasks
 // package's own to test; this package's probes (net-run, volume-run, ui-run)
@@ -72,8 +72,8 @@ export function standInTasks({ packageUrl = "automerge:openfoamTestPackage", poo
   return tasks;
 }
 
-/** Registers a stand-in as the registry's `tasks-next`, as an installed Tasks package would be. */
+/** Registers a stand-in as the registry's `tasks`, as an installed Tasks package would be. */
 export function installTasks(tasks = standInTasks()) {
-  getRegistry("patchwork:library").register({ type: "patchwork:library", id: "tasks-next", name: "Tasks client (stand-in)", load: async () => tasks });
+  getRegistry("patchwork:library").register({ type: "patchwork:library", id: "tasks", name: "Tasks client (stand-in)", load: async () => tasks });
   return tasks;
 }

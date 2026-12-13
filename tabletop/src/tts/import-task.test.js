@@ -2,7 +2,7 @@
 // The TTS import as a task (import-task.js), on the tiny fixture mod kept as
 // file docs the way the tool keeps a drop (dropped.js), with a stand-in
 // fetch, a stand-in ctx and a stand-in task client registered as the library
-// tasks-next (the real one runs in probes/tts-import-run.mjs): the game it
+// tasks (the real one runs in probes/tts-import-run.mjs): the game it
 // makes is the importer's own; it writes the outcome only while the doc
 // still asks for this import; a second run makes no second game; a stop is
 // prompt and writes nothing; a fetch that fails says what it says today;
@@ -19,7 +19,7 @@ import { runImport } from "./importer.js";
 import tinyGame from "../../contract/v2/fixtures/valid/tts-tiny-mod.json" with { type: "json" };
 
 // the client's findWhenThere, standing in: the doc if the repo has it
-getRegistry("patchwork:library").register({ type: "patchwork:library", id: "tasks-next", name: "Tasks client (stand-in)", load: async () => ({ findWhenThere: (repo, url) => repo.find(url) }) }, "test:tasks");
+getRegistry("patchwork:library").register({ type: "patchwork:library", id: "tasks", name: "Tasks client (stand-in)", load: async () => ({ findWhenThere: (repo, url) => repo.find(url) }) }, "test:tasks");
 
 const notFound = async () => ({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) });
 

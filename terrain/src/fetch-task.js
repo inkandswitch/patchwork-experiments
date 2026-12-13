@@ -3,7 +3,7 @@
 // so it runs on the person's own queue when one of their machines serves it
 // (in a browser's run worker, or a Node run thread). So it touches no DOM, and
 // imports by bare name only the plugin registry, which every pool has: the
-// task client is the library "tasks-next" there, and the rest is in this
+// task client is the library "tasks" there, and the rest is in this
 // package.
 //
 // Its input is { terrain: <the Terrain doc's url>, spec: <what it asks for> }
@@ -55,7 +55,7 @@ export async function fetchTerrain(input, ctx, fetch = (...a) => globalThis.fetc
   const spec = input?.spec;
   if (typeof url !== "string" || !url.startsWith("automerge:") || !spec || typeof spec !== "object") throw new Error("No terrain was named to fetch data for.");
   ctx.progress(STAGES.finding);
-  const { module: tasks } = await getRegistry("patchwork:library").loadWhenReady("tasks-next");
+  const { module: tasks } = await getRegistry("patchwork:library").loadWhenReady("tasks");
   // what findWhenThere throws names the doc by its url, which is no message for a person
   const handle = await tasks.findWhenThere(ctx.repo, url).catch(() => {
     throw new Error(UNREACHABLE);

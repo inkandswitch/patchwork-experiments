@@ -52,7 +52,7 @@ export default {
     return null;
   },
   async build({ doc, params, repo }) {
-    const find = (await getRegistry("patchwork:library").loadWhenReady("tasks-next")).module.findWhenThere;
+    const find = (await getRegistry("patchwork:library").loadWhenReady("tasks")).module.findWhenThere;
     const run = typeOf(doc) === RUN_TYPE ? doc : await pickRun(doc, repo);
     const notes = [];
     if (run?.status === "done" && run.layers?.skin) {

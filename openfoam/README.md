@@ -381,7 +381,7 @@ never overlaps:
 | run | `control.finish`, `task` (once, when it is asked for) | status, stages, progress, mesh, summary, layers, volume, error |
 
 The task and the queue are the tasks package's documents, written and read
-through its task client: the library `tasks-next` (type `patchwork:library`),
+through its task client: the library `tasks` (type `patchwork:library`),
 which this package asks the plugin registry for and never carries a copy of.
 The case and run tools get it as they mount and keep it until they close;
 where the Tasks package isn't installed, each says "OpenFOAM needs the Tasks

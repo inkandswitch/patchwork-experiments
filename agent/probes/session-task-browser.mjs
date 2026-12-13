@@ -335,7 +335,7 @@ try {
   check(
     2,
     "it imports Automerge by bare name in the run worker (host/modules.js), resolved by the page's import map, and reads its task's runs with the task client its registry gives (host/import.js)",
-    !!result && fromAgent.includes("/agent/host/modules.js") && fromAgent.includes("/agent/host/import.js") && !fromAgent.some((p) => /task-(client|rules)/.test(p)) && !workerErrors.some((e) => /automerge|resolve|import|tasks-next/i.test(e)),
+    !!result && fromAgent.includes("/agent/host/modules.js") && fromAgent.includes("/agent/host/import.js") && !fromAgent.some((p) => /task-(client|rules)/.test(p)) && !workerErrors.some((e) => /automerge|resolve|import|tasks/i.test(e)),
     `${fromAgent.length} of this package's files served, host/modules.js among them ${fromAgent.includes("/agent/host/modules.js")}, host/import.js ${fromAgent.includes("/agent/host/import.js")}, a task file of its own ${fromAgent.some((p) => /task-(client|rules)/.test(p))} (expected false), node-fetch.mjs among them ${fromAgent.includes("/agent/net/node-fetch.mjs")} (expected false); workers' errors ${workerErrors.length ? J(workerErrors.slice(0, 5)) : "none"}`,
   );
   const lengths = [...new Set(got.seen.map((s) => s.length))].filter((n) => n > 0);

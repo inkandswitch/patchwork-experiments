@@ -16,7 +16,7 @@ import { GRID, OSM, frame, heightAtLocal, terrainDoc } from "./test/fixture.js";
 import { writeTiff } from "./test/tiff-writer.js";
 
 getRegistry("patchwork:library").register(
-  { type: "patchwork:library", id: "tasks-next", name: "Tasks client (stand-in)", load: async () => ({ findWhenThere: (repo, url) => repo.find(url) }) },
+  { type: "patchwork:library", id: "tasks", name: "Tasks client (stand-in)", load: async () => ({ findWhenThere: (repo, url) => repo.find(url) }) },
   "https://site.example/tasks/dist/index.js",
 );
 

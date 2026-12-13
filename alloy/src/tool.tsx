@@ -83,7 +83,7 @@ function AlloyView(props: {handle: DocHandle<AlloyDoc>; element: {repo?: unknown
 	onCleanup(() => (dead = true))
 	try {
 		getRegistry("patchwork:library")
-			.loadWhenReady("tasks-next")
+			.loadWhenReady("tasks")
 			.then(({module}: {module: TasksClient}) => !dead && setTasks(() => module))
 			.catch(() => {})
 	} catch {

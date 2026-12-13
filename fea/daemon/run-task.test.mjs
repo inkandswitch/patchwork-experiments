@@ -31,7 +31,7 @@ const job = (o) => solve({ tasks, ...o })({ repo, handle: run, facts: MACHINE, s
 
 describe("the task's code", () => {
   it("is makeRunTask from the pool's registry, made of this package's own", async () => {
-    getRegistry("patchwork:library").register({ type: "patchwork:library", id: "tasks-next", load: async () => tasks });
+    getRegistry("patchwork:library").register({ type: "patchwork:library", id: "tasks", load: async () => tasks });
     const ctx = { repo };
     const r = await runTask({ run: run.url }, ctx);
     expect(r.input).toEqual({ run: run.url });

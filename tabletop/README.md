@@ -337,7 +337,7 @@ request, asked with the task client's `doWork` under a key made from the
 same request, on the person's own queue (made the first time it is needed),
 and one of their machines runs it: this browser's pool among them, with no
 network too.
-The client is the Tasks package's, the library `tasks-next` in the plugin
+The client is the Tasks package's, the library `tasks` in the plugin
 registry, in the page and in the pool that runs the task alike; where the
 Tasks package is not installed, the tool says only "Importing a Tabletop
 Simulator mod needs the Tasks package, which is not installed here." and

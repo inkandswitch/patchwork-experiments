@@ -19,7 +19,7 @@ export const UNREACHABLE = "The Alloy model could not be opened to run its comma
 export default async function runAllTask(input: {doc?: string}, ctx: RunAllCtx & {repo: unknown}) {
 	const url = input?.doc
 	if (typeof url !== "string" || !url.startsWith("automerge:")) throw new Error("No Alloy model was named to run.")
-	const {module: tasks} = (await getRegistry("patchwork:library").loadWhenReady("tasks-next")) as {module: {findWhenThere(repo: unknown, url: string): Promise<DocHandle<AlloyDoc>>}}
+	const {module: tasks} = (await getRegistry("patchwork:library").loadWhenReady("tasks")) as {module: {findWhenThere(repo: unknown, url: string): Promise<DocHandle<AlloyDoc>>}}
 	// what findWhenThere throws names the doc by its url, which is no message for a person
 	const handle = await tasks.findWhenThere(ctx.repo, url).catch(() => {
 		throw new Error(UNREACHABLE)

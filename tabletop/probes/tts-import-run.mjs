@@ -5,7 +5,7 @@
 // the task-client.mjs beside that host, the way the TTS import tool on another
 // machine would ask, through the real sync server. The task is the built
 // dist/import-task.js (run `pnpm build` first), the path a page asks for; it
-// gets the task client from the run thread's plugin registry (tasks-next,
+// gets the task client from the run thread's plugin registry (tasks,
 // the host's own build: this package names no tasks package).
 //
 // The mod is the tiny fixture (fixtures/tiny-mod), kept as file docs as the

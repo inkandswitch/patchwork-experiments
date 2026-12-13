@@ -7,7 +7,7 @@ import { plugins } from "../index.js";
 import { FakeRepo } from "../test/fake-repo.js";
 
 // the Tasks package's client, standing in: it knows of no work (tool-import.test.js asks it more)
-getRegistry("patchwork:library").register({ type: "patchwork:library", id: "tasks-next", name: "Tasks client (stand-in)", load: async () => ({ watchWork: () => () => {} }) }, "test:tasks");
+getRegistry("patchwork:library").register({ type: "patchwork:library", id: "tasks", name: "Tasks client (stand-in)", load: async () => ({ watchWork: () => () => {} }) }, "test:tasks");
 
 /** The tool mounted on an import doc (with `seed`), once it has the client. */
 async function mount(seed = {}) {

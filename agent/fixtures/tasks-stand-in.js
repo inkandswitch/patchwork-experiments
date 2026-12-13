@@ -26,9 +26,9 @@ export function install(client) {
 export function getRegistry(type) {
   if (type !== "patchwork:library") throw new Error(`no registry ${type} here`)
   return {
-    has: (id) => id === "tasks-next" && installed != null,
+    has: (id) => id === "tasks" && installed != null,
     loadWhenReady: async (id) => {
-      if (id !== "tasks-next") return new Promise(() => {})
+      if (id !== "tasks") return new Promise(() => {})
       await arrival
       return { id, module: installed }
     },

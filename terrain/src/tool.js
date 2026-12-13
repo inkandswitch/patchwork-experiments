@@ -9,7 +9,7 @@
 // closes and two pages asking are one fetch. A fetch already under way for
 // this doc and frame, asked from another tab or before a reload, is shown
 // (watchWork) rather than offered again. The task client is the Tasks
-// package's library "tasks-next", from the plugin registry: until it is there,
+// package's library "tasks", from the plugin registry: until it is there,
 // Fetch data says it needs that package and asks nothing.
 
 import css from "./tool.css?inline";
@@ -352,11 +352,11 @@ export default function TerrainTool(handle, element) {
   }
 
   const libraries = getRegistry("patchwork:library");
-  if (!libraries.has("tasks-next")) {
+  if (!libraries.has("tasks")) {
     whereEl.hidden = false;
     whereEl.textContent = NO_TASKS;
   }
-  libraries.loadWhenReady("tasks-next").then(({ module }) => {
+  libraries.loadWhenReady("tasks").then(({ module }) => {
     if (dead) return;
     tasks = module;
     whereEl.hidden = true;

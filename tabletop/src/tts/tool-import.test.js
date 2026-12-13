@@ -1,5 +1,5 @@
 // The TTS import tool's drop, through the task system's doWork, watchWork
-// and stopWork: a stand-in client registered as the library tasks-next (the
+// and stopWork: a stand-in client registered as the library tasks (the
 // real one's tests are the tasks package's; probes/tts-import-run.mjs runs
 // the real build), on a page with the stand-in Repo: what a drop keeps and
 // asks for, under which key; what a person sees while it waits for and runs
@@ -38,7 +38,7 @@ const client = {
     return true;
   },
 };
-const install = (registry = getRegistry) => registry("patchwork:library").register({ type: "patchwork:library", id: "tasks-next", name: "Tasks client (stand-in)", load: async () => client }, "test:tasks");
+const install = (registry = getRegistry) => registry("patchwork:library").register({ type: "patchwork:library", id: "tasks", name: "Tasks client (stand-in)", load: async () => client }, "test:tasks");
 install();
 
 const { default: TtsImportTool, importTaskUrl, NOT_FROM_A_PACKAGE, NEEDS_TASKS } = await import("./tool.js");
@@ -371,7 +371,7 @@ describe("where the import task's code is", () => {
 describe("where the Tasks package is not installed", () => {
   it("says only that it needs it, takes no drop and follows nothing; when it arrives, carries on", async () => {
     const libraries = getRegistry("patchwork:library");
-    libraries.remove("tasks-next");
+    libraries.remove("tasks");
     const request = await importRequest([{ path: "Workshop/1.json", url: "automerge:f", size: 1 }], DEFAULT_SETTINGS);
     const { handle, element, $, text } = await mounted({ seed: { request } });
     expect(text()).toBe(NEEDS_TASKS);

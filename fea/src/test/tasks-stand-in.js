@@ -1,4 +1,4 @@
-// A stand-in for the Tasks package's client (the library tasks-next) in this
+// A stand-in for the Tasks package's client (the library tasks) in this
 // package's tests, over a FakeRepo: what this package calls of it, each as
 // plainly as it can be, and what it was asked, kept for a test to read. The
 // real client is tested in the Tasks package; the probes run this package

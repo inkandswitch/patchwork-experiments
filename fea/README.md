@@ -269,7 +269,7 @@ code wrote anything) is read from the task, and the status a person sees is
 The Tasks package's client asks, cancels and reads the queue, and makes the
 run's task code around the runner. This package carries no copy of it: the
 study tool, the run tool, the agent's tools and the scene source ask the
-plugin registry for the library `tasks-next`, and so does a run's code, in a
+plugin registry for the library `tasks`, and so does a run's code, in a
 pool, which always has it. Where the Tasks package isn't installed, the study
 and run tools say so and carry on once it arrives; the agent's tools refuse,
 saying so; a scene's build of an FEA source waits for it and says nothing,

@@ -24,7 +24,7 @@ function installTasks(repo: Repo) {
     [
       {
         type: "patchwork:library",
-        id: "tasks-next",
+        id: "tasks",
         name: "Tasks (stand-in)",
         load: async () => ({
           inSamePackage: () => null,

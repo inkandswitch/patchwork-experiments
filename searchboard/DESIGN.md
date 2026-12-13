@@ -184,7 +184,7 @@ The searchboard indexes what the person opens, one level deep, in the background
 
 Nothing is indexed recursively unless someone asks. All of these take turns, so one `indexFolder` runs at a time; opened folders wait in a queue, in the order opened. A document a person opens is re-checked a few seconds later, so its index follows its edits. The background reindex loop, which re-checks every document in the folders already indexed, runs only where a person has started it in the index panel (`searchboard:reindex-loop` set to `on` in localStorage): each check loads the document into the tab's Repo, which keeps every document it has loaded, so a pass over a large tree can run the tab out of memory. While a job runs, a line under the search box says how far it has got ("Indexing 40/120…", and "with embeddings" when the model is on); it shows nothing when idle.
 
-Embeddings (`nomic-embed-1.5`) run where the Tasks package is installed (`tasks-next` in the `patchwork:library` registry, re-checked as the registry changes, since the library may register after the sidebar mounts), unless the person turns them off with the toggle (`searchboard:embeddings` in localStorage). The model only ever runs in the person's pool, so without Tasks there are no embeddings: the toggle is disabled and says they need the Tasks package.
+Embeddings (`nomic-embed-1.5`) run where the Tasks package is installed (`tasks` in the `patchwork:library` registry, re-checked as the registry changes, since the library may register after the sidebar mounts), unless the person turns them off with the toggle (`searchboard:embeddings` in localStorage). The model only ever runs in the person's pool, so without Tasks there are no embeddings: the toggle is disabled and says they need the Tasks package.
 
 ## Performance Architecture
 
@@ -223,7 +223,7 @@ type IndexerContext<S> = {
 };
 ```
 
-The worker can't reach the plugin registry, so it posts the ask to the tab (`indexer-client.ts`), which asks the Tasks client library `tasks-next` (`search/tasks.ts`). The embedding asks say `atOnce: 1`, so a machine runs one of them at a time and loads the model in one worker; the rest wait in the queue, or go to another of the person's machines. The task's code is named by the package's automerge url, so any of the person's pools can run it. Where Tasks isn't installed (or its library hasn't registered yet), `runTask` rejects with `NO_TASKS`. An indexer that gets it from `extract` lets it through, and the engine leaves the doc unrecorded, without a warning, for a later pass.
+The worker can't reach the plugin registry, so it posts the ask to the tab (`indexer-client.ts`), which asks the Tasks client library `tasks` (`search/tasks.ts`). The embedding asks say `atOnce: 1`, so a machine runs one of them at a time and loads the model in one worker; the rest wait in the queue, or go to another of the person's machines. The task's code is named by the package's automerge url, so any of the person's pools can run it. Where Tasks isn't installed (or its library hasn't registered yet), `runTask` rejects with `NO_TASKS`. An indexer that gets it from `extract` lets it through, and the engine leaves the doc unrecorded, without a warning, for a later pass.
 
 `nomic-embed-1.5` (`indexers/vector.ts`) works this way:
 

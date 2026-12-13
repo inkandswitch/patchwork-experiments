@@ -777,7 +777,7 @@ url and what the doc asks for (`fetchRequest` in `src/fetch-spec.js`: the
 place, the grid, the datum, OSM's date, a layered place's heights and look).
 The tool asks for it with the task client's `doWork`, under a key made of
 the doc's url and the SHA-256 of that same spec, so a task fetches exactly
-what its key names. The client is the Tasks package's library `tasks-next`
+what its key names. The client is the Tasks package's library `tasks`
 (type `patchwork:library`), which the tool gets from the plugin registry as
 it opens and the task gets from its pool's registry as it runs; this package
 carries no copy of it. Where the Tasks package is not installed in this
@@ -927,7 +927,7 @@ land in the mesh is stretched; the heightfield stays true.
   error is the message a person sees; the key changes with each field a
   fetch reads and with none of the others (its `findWhenThere`, from the
   registry, stood in for); the tool's button through a stand-in client
-  registered as `tasks-next` (`tool-fetch.test.js`): the sentence where the
+  registered as `tasks` (`tool-fetch.test.js`): the sentence where the
   Tasks package is not installed and carrying on when it arrives, on the
   person's queue, waiting, a rejection shown as written, a copy not from a package, Cancel, a fetch already under
   way shown, where the task's code is, a doc whose data does not say what it was fetched for shown as

@@ -13,7 +13,7 @@
 // `served`), not read. A run that hasn't ended has its task followed too
 // (`watch`): what its run doc can't say (cancelled before it started, a
 // machine that stopped) is read from both (shownRun). The Tasks package's
-// client is the library tasks-next, had as the panel opens and kept until it
+// client is the library tasks, had as the panel opens and kept until it
 // closes; where the package isn't installed the panel says so and waits.
 //
 //   stage = {
@@ -963,8 +963,8 @@ export function mountStudyPanel(host, { repo, handle, stage, element = host }) {
   // times ("done in 12 s", "online") move on their own
   let clock = null;
   const libraries = getRegistry("patchwork:library");
-  if (!libraries.has("tasks-next")) root.textContent = "This needs the Tasks package, which is not installed here.";
-  libraries.loadWhenReady("tasks-next").then(({ module }) => {
+  if (!libraries.has("tasks")) root.textContent = "This needs the Tasks package, which is not installed here.";
+  libraries.loadWhenReady("tasks").then(({ module }) => {
     if (local.disposed) return;
     tasks = module;
     root.innerHTML = layout;

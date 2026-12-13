@@ -4,7 +4,7 @@
 // face report, setting up on its face numbers, running, the results, stopping,
 // and every refusal (each says what is allowed and writes nothing). The Tasks
 // package's client is a stand-in (src/test/tasks-stand-in.js), registered as
-// the library tasks-next.
+// the library tasks.
 
 import { readFileSync } from "node:fs";
 import { getRegistry } from "@inkandswitch/patchwork-plugins";
@@ -30,7 +30,7 @@ let repo, ctx, boxUrl, plateUrl, server, folder, tasks;
 const serveQueue = ({ name = "Test machine", slots = 1, busy = 0 } = {}) => (tasks.pools = [{ name, slots, busy }]);
 beforeEach(() => {
   tasks = standIn();
-  getRegistry("patchwork:library").register({ type: "patchwork:library", id: "tasks-next", load: async () => tasks });
+  getRegistry("patchwork:library").register({ type: "patchwork:library", id: "tasks", load: async () => tasks });
   repo = new FakeRepo();
   ctx = { repo, session: { url: SESSION, doc: () => ({}) } };
   // 100 × 20 × 10 mm, from the origin
@@ -518,7 +518,7 @@ describe("change messages", () => {
 
 describe("where the Tasks package isn't installed", () => {
   it("every tool refuses, saying so, and writes nothing", async () => {
-    getRegistry("patchwork:library").unregister("tasks-next");
+    getRegistry("patchwork:library").unregister("tasks");
     const before = snapshot(server, folder);
     for (const [tool, input] of [[studyTool, { part: boxUrl }], [setupTool, { study: server.url }], [runTool, { study: server.url }], [resultsTool, { runs: [server.url] }], [stopTool, { runs: [server.url] }]])
       await expect(tool.execute(input, ctx)).rejects.toThrow("This needs the Tasks package, which is not installed here.");

@@ -13,7 +13,7 @@
 // (status.js) from the doc and from whether that work is going on; an import
 // asked from another tab or before a reload is followed by its key
 // (watchWork) and shown, not offered again. These are the Tasks package's
-// client (the registry's library tasks-next); until it is here, the tool
+// client (the registry's library tasks); until it is here, the tool
 // says it needs that package and does nothing else.
 
 import css from "./styles.css?inline";
@@ -374,8 +374,8 @@ export default function TtsImportTool(handle, element) {
   }
 
   const libraries = getRegistry("patchwork:library");
-  if (!libraries.has("tasks-next")) root.textContent = NEEDS_TASKS;
-  libraries.loadWhenReady("tasks-next").then(({ module }) => {
+  if (!libraries.has("tasks")) root.textContent = NEEDS_TASKS;
+  libraries.loadWhenReady("tasks").then(({ module }) => {
     if (dead) return;
     tasks = module;
     root.addEventListener("dragover", onDragOver);

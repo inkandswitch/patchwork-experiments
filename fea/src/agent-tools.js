@@ -16,7 +16,7 @@
 // Every input is something another tool produces: automerge: URLs, numbers
 // with their units, face numbers and ids that fea_study's report lists.
 // Every write is a change whose message names the agent session and what it
-// did. The Tasks package's client (the library tasks-next) is had when a tool
+// did. The Tasks package's client (the library tasks) is had when a tool
 // runs, and refused, not waited for, where that package isn't installed.
 
 import { getRegistry } from "@inkandswitch/patchwork-plugins";
@@ -74,7 +74,7 @@ async function findTyped(ctx, url, type, label, hint) {
 
 /** The tool's context with the Tasks package's client beside it, as `tasks`. */
 async function withTasks(ctx) {
-  const library = await getRegistry("patchwork:library").load("tasks-next");
+  const library = await getRegistry("patchwork:library").load("tasks");
   if (!library) throw new Error("This needs the Tasks package, which is not installed here.");
   return { ...ctx, tasks: library.module };
 }

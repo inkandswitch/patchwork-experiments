@@ -1,6 +1,6 @@
 // The Terrain tool's Fetch data, through the task client's doWork, watchWork,
 // stopWork and inSamePackage (a stand-in registered as the library
-// "tasks-next": the real client's own tests are the tasks package's), on a
+// "tasks": the real client's own tests are the tasks package's), on a
 // page with the stand-in Repo: what it says where the Tasks package is not
 // installed and that it carries on when it arrives, what it asks for and
 // under which key, what a person sees while it waits for and runs on their
@@ -34,7 +34,7 @@ const client = {
   },
 };
 const libraries = getRegistry("patchwork:library");
-const installTasks = () => libraries.register({ type: "patchwork:library", id: "tasks-next", name: "Tasks client (stand-in)", load: async () => client }, "https://site.example/tasks/dist/index.js");
+const installTasks = () => libraries.register({ type: "patchwork:library", id: "tasks", name: "Tasks client (stand-in)", load: async () => client }, "https://site.example/tasks/dist/index.js");
 
 const { default: TerrainTool, fetchTaskUrl, NOT_FROM_A_PACKAGE, NO_TASKS } = await import("./tool.js");
 
@@ -53,7 +53,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   document.body.innerHTML = "";
-  libraries.remove("tasks-next");
+  libraries.remove("tasks");
 });
 
 /** The tool mounted on a Terrain doc with no data, once it has the task client. */
@@ -73,7 +73,7 @@ async function mounted(Tool = TerrainTool) {
 
 describe("Fetch data", () => {
   it("where the Tasks package is not installed, says so, asks and follows nothing, and carries on when it arrives", async () => {
-    libraries.remove("tasks-next");
+    libraries.remove("tasks");
     const { $, fetchButton } = await mounted();
     expect($(".where").hidden).toBe(false);
     expect($(".where").textContent).toBe(NO_TASKS);

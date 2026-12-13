@@ -21,7 +21,7 @@ import { asker, type PieceTasks, type ShareEnv } from '../model/share';
 import { pagePool } from './pool';
 
 /** The Tasks package's library, by its id in the registry. */
-const TASKS_LIBRARY = 'tasks-next';
+const TASKS_LIBRARY = 'tasks';
 /** (Not a literal in the import below, so that nothing tries to find it when this is built or tested.) */
 const PLUGINS = '@inkandswitch/patchwork-plugins';
 

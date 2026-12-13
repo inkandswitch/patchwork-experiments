@@ -79,7 +79,7 @@ window.probe = {
       document.body.append(element);
       (await plugin.load())(element, repo);
     }
-    return getRegistry('patchwork:library').has('tasks-next');
+    return getRegistry('patchwork:library').has('tasks');
   },
 
   /** A new ambsheet with these cells and filters; its url. */
@@ -249,4 +249,4 @@ window.probe = {
 /** The tasks being kept (see watchTasks). */
 let seen = null;
 /** The Tasks package's library, once it is installed. */
-const library = async () => (await getRegistry('patchwork:library').loadWhenReady('tasks-next')).module;
+const library = async () => (await getRegistry('patchwork:library').loadWhenReady('tasks')).module;

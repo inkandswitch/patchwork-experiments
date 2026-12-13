@@ -1,5 +1,5 @@
 // How the tab has the indexers' heavy work done (see TaskAsk in types.ts): as
-// tasks of the Tasks package, through its client library "tasks-next" in the
+// tasks of the Tasks package, through its client library "tasks" in the
 // plugin registry. Nothing of that package is imported; where it isn't
 // installed, every ask rejects with NO_TASKS.
 import type { Repo } from "@automerge/automerge-repo/slim";
@@ -7,7 +7,7 @@ import { getRegistry } from "@inkandswitch/patchwork-plugins";
 import type { RunTask } from "./indexer-service.ts";
 import { NO_TASKS, type TaskAsk } from "./types.ts";
 
-export const TASKS_LIBRARY = "tasks-next";
+export const TASKS_LIBRARY = "tasks";
 
 /** The parts of the Tasks client used here. */
 export interface TaskClient {

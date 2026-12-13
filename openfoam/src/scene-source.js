@@ -56,7 +56,7 @@ export default {
     const picked = await pickRun(doc, url, repo);
     if (!picked?.run) return buildResultsGLB({ layers: {}, params, mode: "double-body", notes: ["no runs yet"] });
     const { run } = picked;
-    const find = (await getRegistry("patchwork:library").loadWhenReady("tasks-next")).module.findWhenThere;
+    const find = (await getRegistry("patchwork:library").loadWhenReady("tasks")).module.findWhenThere;
     const notes = [];
     const layers = {};
     if (run.status === "done") {

@@ -5,7 +5,7 @@
 //
 // Each takes a context `ctx`:
 //   { repo, handle,            the study's handle
-//     tasks,                   the Tasks package's client (the library tasks-next):
+//     tasks,                   the Tasks package's client (the library tasks):
 //                              finds documents, asks for runs and cancels them
 //     now?: () => number,      (Date.now)
 //     by?: string|null,        who is acting, for the run and change messages
