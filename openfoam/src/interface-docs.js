@@ -23,5 +23,5 @@ An openfoam-case document is a CFD resistance analysis of a hull in OpenFOAM: a 
 
 ## What a method may read from its context
 
-All methods run on the host except \`openfoam_results\` and \`openfoam_stop\` (reading a model can take the page's geometry readers). All of them need the Tasks package (library \`tasks-next\`) and refuse, saying so, where it is not installed. A change's message names the agent session from \`ctx.session\` or \`ctx.actor.session\` when there is one; a person's call has neither.
+All methods run on the host except \`openfoam_results\` and \`openfoam_stop\` (reading a model can take the page's geometry readers). All of them need the Tasks package (library \`tasks\`) and refuse, saying so, where it is not installed. A change's message names the agent session from \`ctx.session\` or \`ctx.actor.session\` when there is one; a person's call has neither.
 `;

@@ -509,7 +509,7 @@ describe("openfoam_stop", () => {
 
 describe("without the Tasks package", () => {
   it("each tool says so at once, and nothing is made", async () => {
-    getRegistry("patchwork:library").unregister("tasks-next");
+    getRegistry("patchwork:library").unregister("tasks");
     for (const t of [caseTool, setupTool, runTool, resultsTool, stopTool]) await expect(t.execute({ title: "Box", case: hullUrl, runs: [hullUrl], keep: false }, ctx)).rejects.toThrow("OpenFOAM needs the Tasks package, which is not installed here.");
     expect(repo.created).toEqual([]);
   });

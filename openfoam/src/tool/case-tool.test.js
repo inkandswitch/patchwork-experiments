@@ -54,7 +54,7 @@ beforeEach(async () => {
 afterEach(() => {
   dispose?.();
   el.remove();
-  getRegistry("patchwork:library").unregister("tasks-next");
+  getRegistry("patchwork:library").unregister("tasks");
 });
 
 const $ = (s) => el.querySelector(s);
@@ -164,7 +164,7 @@ describe("running from the case tool", () => {
 
 describe("without the Tasks package", () => {
   it("says the tool needs it and does nothing else; once it is installed, the tool carries on", async () => {
-    getRegistry("patchwork:library").unregister("tasks-next");
+    getRegistry("patchwork:library").unregister("tasks");
     const other = document.createElement("div");
     const close = CaseTool(handle, other);
     expect(other.textContent).toBe("OpenFOAM needs the Tasks package, which is not installed here.");
@@ -176,7 +176,7 @@ describe("without the Tasks package", () => {
     expect(other.childNodes.length).toBe(0);
   });
   it("closed before the package arrives, mounts nothing when it does", async () => {
-    getRegistry("patchwork:library").unregister("tasks-next");
+    getRegistry("patchwork:library").unregister("tasks");
     const other = document.createElement("div");
     CaseTool(handle, other)();
     installTasks(tasks);

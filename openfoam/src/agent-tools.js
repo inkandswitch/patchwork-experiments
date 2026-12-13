@@ -43,7 +43,7 @@ const message = (ctx, why) => {
 const MADE = { tool: "openfoam", version: TOOL_VERSION };
 /** The task client, or a refusal saying the Tasks package isn't here. */
 async function taskClient() {
-  const tasks = (await getRegistry("patchwork:library").load("tasks-next"))?.module;
+  const tasks = (await getRegistry("patchwork:library").load("tasks"))?.module;
   if (!tasks) throw new Error("OpenFOAM needs the Tasks package, which is not installed here.");
   return tasks;
 }

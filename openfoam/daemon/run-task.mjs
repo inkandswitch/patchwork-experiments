@@ -3,7 +3,7 @@
 // queue (daemon/start.sh) and calls this module's default export with the
 // task's input, `{ run: <the run doc's url> }`, and its context.
 //
-// The task client's makeRunTask (the library `tasks-next`, which every
+// The task client's makeRunTask (the library `tasks`, which every
 // pool's registry has) does what any run asked as a task does: finds the run
 // doc, never starts a run twice unasked, echoes progress to the task's view, lets go of the machine when told to stop, and returns
 // within the host's grace whatever the runner is waiting on. What is this
@@ -156,6 +156,6 @@ export function solve({ tasks, runJob = realRunJob, peer = checkerPeer }) {
 export const runTask = (tasks) => ({ type: RUN_TYPE, what: "an OpenFOAM run", machine: thisMachine, runJob: solve({ tasks }), progressOf, interrupted: (run, now) => markInterrupted(tasks, run, now), awake: stayAwake, stopWait: STOP_WAIT_MS });
 
 export default async function (input, ctx) {
-  const { module: tasks } = await getRegistry("patchwork:library").loadWhenReady("tasks-next");
+  const { module: tasks } = await getRegistry("patchwork:library").loadWhenReady("tasks");
   return tasks.makeRunTask(runTask(tasks))(input, ctx);
 }

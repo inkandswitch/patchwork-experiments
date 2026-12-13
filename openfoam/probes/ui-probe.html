@@ -44,7 +44,7 @@
   import { getRegistry } from "/probes/plugins-stub.js";
   // served as a package's files are, so the tool can name its run's code (inSamePackage)
   import { plugins } from "/automerge%3AopenfoamProbePackage/dist/index.js";
-  // the Tasks package's build, whose library `tasks-next` is the task client
+  // the Tasks package's build, whose library `tasks` is the task client
   import { plugins as taskPlugins } from "/tasks/index.js";
 
   const errors = [];
@@ -79,7 +79,7 @@
     },
     /** registers the Tasks package's library, as installing that package does */
     installTasks() {
-      getRegistry("patchwork:library").register(taskPlugins.find((p) => p.id === "tasks-next"));
+      getRegistry("patchwork:library").register(taskPlugins.find((p) => p.id === "tasks"));
     },
     /** withoutTasks: the Tasks package isn't installed until installTasks() */
     async setup({ hull = "/hulls/narrow-transom.glb", online = true, withoutTasks = false } = {}) {

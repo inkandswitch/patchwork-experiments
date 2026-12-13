@@ -23,7 +23,7 @@ beforeEach(() => {
   run = repo.add(newRun({ caseUrl: "automerge:c", serverUrl: "automerge:q", setup: defaultSetup(), hull: {}, now: 1 }));
   tasks = standInTasks();
 });
-afterEach(() => getRegistry("patchwork:library").unregister("tasks-next"));
+afterEach(() => getRegistry("patchwork:library").unregister("tasks"));
 
 describe("the task code", () => {
   it("asks the registry for the task client and makes itself from this package's runner, echo and interruption", async () => {

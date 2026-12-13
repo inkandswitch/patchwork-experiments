@@ -393,7 +393,7 @@ never overlaps:
 | run | `control.finish`, `task` (once, when it is asked for) | status, stages, progress, mesh, summary, layers, volume, error |
 
 The task and the queue are the tasks package's documents, written and read
-through its task client: the library `tasks-next` (type `patchwork:library`),
+through its task client: the library `tasks` (type `patchwork:library`),
 which this package asks the plugin registry for and never carries a copy of.
 The case and run tools get it as they mount and keep it until they close;
 where the Tasks package isn't installed, each says "OpenFOAM needs the Tasks
@@ -498,8 +498,8 @@ one run and a sweep, the results table, every refusal), and the case tool in
 a page (happy-dom) doing the same through its form. The task client in tests
 is a stand-in (`src/test/tasks-stand-in.js`), registered as an installed
 Tasks package would be; the probes run against the tasks package's build
-(`../tasks/dist-node/task-client.mjs` beside `TASKS_HOST` in Node, and
-`../tasks/dist` in the UI probe's page).
+(`task-client.mjs` beside `TASKS_HOST` in Node, and the `dist` beside its
+`dist-node` in the UI probe's page; the package is patchwork-base's `tasks/`).
 
 Probes (need OpenFOAM, or Chrome):
 
