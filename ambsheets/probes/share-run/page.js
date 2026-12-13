@@ -28,7 +28,7 @@ const repo = new Repo({
 const accountUrl = localStorage.getItem('tinyPatchworkAccountUrl');
 if (accountUrl) window.accountDocHandle = await repo.find(accountUrl);
 
-// The frame's tool-storage provider (as in ../../tasks/probes/browser-run/page.js).
+// The frame's tool-storage provider (as in the Tasks package's probes/browser-run/page.js).
 document.addEventListener('patchwork:subscribe', (event) => {
   const { selector, port } = event.detail ?? {};
   if (selector?.type !== 'patchwork:tool-storage' || typeof selector.toolId !== 'string' || !selector.toolId) return;
@@ -79,7 +79,7 @@ window.probe = {
       document.body.append(element);
       (await plugin.load())(element, repo);
     }
-    return getRegistry('patchwork:library').has('tasks-next');
+    return getRegistry('patchwork:library').has('tasks');
   },
 
   /** A new ambsheet with these cells and filters; its url. */

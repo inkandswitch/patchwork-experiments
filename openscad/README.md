@@ -73,7 +73,7 @@ yet — see "Possible follow-ups" below.
 ## Exports, as tasks
 
 **Download 3MF** and **Download STL** ask the person's pool (the Tasks
-package, `tasks-next`) for an export: a task renders the document as it is
+package, `tasks`) for an export: a task renders the document as it is
 now, writes the file, keeps it as a file document (`@patchwork.type` `file`,
 `name`, `extension`, `mimeType`, `content` bytes) and returns its url; the
 editor then downloads that file. The agent's `openscad_export` tool asks for
