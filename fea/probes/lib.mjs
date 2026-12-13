@@ -17,10 +17,13 @@ import { internalize } from "../src/segments.js";
 import { findGmsh, findCcx, gmshVersion, ccxVersion, defaultCores } from "../daemon/tools.mjs";
 import { runJob } from "../daemon/runner.mjs";
 
-/** The Tasks package's directory, and its client's Node build. */
-if (!process.env.TASKS_HOST) throw new Error("set TASKS_HOST to the Tasks package's Node host: tasks/dist-node/host.mjs in patchwork-base, built there by `pnpm build:node`");
-export const TASKS = resolve(dirname(process.env.TASKS_HOST), "..");
-export const tasksClient = () => import(pathToFileURL(join(TASKS, "dist-node/task-client.mjs")).href);
+/** The Tasks package's directory (null without TASKS_HOST), and its client's Node build. */
+export const NO_TASKS = "set TASKS_HOST to the Tasks package's Node host: tasks/dist-node/host.mjs in patchwork-base, built there by `pnpm build:node`";
+export const TASKS = process.env.TASKS_HOST ? resolve(dirname(process.env.TASKS_HOST), "..") : null;
+export const tasksClient = () => {
+  if (!TASKS) throw new Error(NO_TASKS);
+  return import(pathToFileURL(join(TASKS, "dist-node/task-client.mjs")).href);
+};
 
 let repoPromise = null;
 export function localRepo() {

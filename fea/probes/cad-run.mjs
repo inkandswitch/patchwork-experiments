@@ -18,7 +18,8 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { existsSync, mkdirSync } from "node:fs";
 import { browser, checklist, sleep } from "./cdp.mjs";
-import { localRun, TASKS } from "./lib.mjs";
+import { localRun, TASKS, NO_TASKS } from "./lib.mjs";
+if (!TASKS) throw new Error(NO_TASKS);
 
 const PKG = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const arg = (name, fallback = null) => {
