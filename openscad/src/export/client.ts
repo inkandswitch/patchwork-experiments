@@ -1,6 +1,6 @@
 // Asking for an export (task.ts) from a page: the editor's Download buttons
 // and the `openscad_export` agent tool. The Tasks package's client comes from
-// the plugin registry ("tasks-next"); nothing of that package is imported, so
+// the plugin registry ("tasks"); nothing of that package is imported, so
 // where it isn't installed taskClient() says so and the editor exports in the
 // page instead.
 
@@ -8,7 +8,7 @@ import {getRegistry} from "@inkandswitch/patchwork-plugins"
 import {hash53} from "../hash"
 import type {ExportFormat, ExportInput, ExportResult} from "./types"
 
-export const TASKS_LIBRARY = "tasks-next"
+export const TASKS_LIBRARY = "tasks"
 
 /** The parts of the Tasks client used here. */
 export type TaskClient = {

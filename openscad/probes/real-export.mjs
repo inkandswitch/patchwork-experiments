@@ -74,8 +74,8 @@ try {
     const t0 = Date.now();
     const registered = await b.waitFor(`(async () => {
       const P = ${REGISTRY};
-      return P.getRegistry("patchwork:component").all().some((p) => p.id === "task-pool-next")
-        && P.getRegistry("patchwork:library").has("tasks-next")
+      return P.getRegistry("patchwork:component").all().some((p) => p.id === "task-pool")
+        && P.getRegistry("patchwork:library").has("tasks")
         && P.getRegistry("patchwork:tool").all().some((p) => p.id === "openscad")
         && P.getRegistry("patchwork:skill").all().some((p) => p.id === "openscad-doc" && p.methods?.export);
     })()`, 120_000, 500);
@@ -91,7 +91,7 @@ try {
       providers.setAttribute("doc-url", ${J(accountUrl)});
       providers.style.display = "contents";
       const pool = document.createElement("patchwork-view");
-      pool.setAttribute("component", "task-pool-next");
+      pool.setAttribute("component", "task-pool");
       pool.style.display = "contents";
       providers.append(pool);
       (document.querySelector("repo-provider") ?? document.body).appendChild(providers);
