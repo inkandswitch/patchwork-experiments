@@ -48,7 +48,7 @@ function client({ own } = {}) {
 }
 
 describe("the task client", () => {
-  it("is the registry's library tasks-next: said missing until the Tasks package arrives, then had, and a newer one had when asked again", async () => {
+  it("is the registry's library tasks: said missing until the Tasks package arrives, then had, and a newer one had when asked again", async () => {
     setHostUrls({ "@inkandswitch/patchwork-plugins": join(process.cwd(), "fixtures", "tasks-stand-in.js") })
     let missing = 0
     const had = taskClient(() => missing++)

@@ -43,7 +43,7 @@ let libraries = null
 
 /**
  * The task client (tasks/README.md, "Using it from another package"): the
- * Tasks package's library `tasks-next` in this realm's plugin registry, asked
+ * Tasks package's library `tasks` in this realm's plugin registry, asked
  * for the same way in a page and in a pool's worker, on every call, so an
  * update is had the next time. Resolves once the package is installed here,
  * at once where it is, and tells `onMissing` first when it is not yet.
@@ -53,8 +53,8 @@ export function taskClient(onMissing = null) {
   libraries ??= hostImport("plugins").then(({ getRegistry }) => getRegistry("patchwork:library"))
   return libraries
     .then((registry) => {
-      if (!registry.has("tasks-next")) onMissing?.()
-      return registry.loadWhenReady("tasks-next")
+      if (!registry.has("tasks")) onMissing?.()
+      return registry.loadWhenReady("tasks")
     })
     .then(({ module }) => (client = module))
 }

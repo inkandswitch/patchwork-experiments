@@ -2,7 +2,7 @@
 // (runners/session-task.js) on two Node hosts through the real sync server,
 // pushed where the first probe does not go.
 //
-//   (after `pnpm build:node` in tasks/) node probes/session-task-node-attack.mjs [--only both,early,...] [--scratch dir] [--verbose]
+//   TASKS_HOST=…/tasks/dist-node/host.mjs node probes/session-task-node-attack.mjs [--only both,early,...] [--scratch dir] [--verbose]
 //
 // The model is a stand-in on this machine that can also answer with tool
 // calls, reached through the input's `providerUrl`, with made-up keys. This
@@ -33,8 +33,8 @@
 // hosts printed), and no session ever held a task's url or the queue's.
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Repo, initSubduction, stringifyAutomergeUrl } from "@automerge/automerge-repo";
@@ -48,7 +48,12 @@ import { workKey, askWork, forget } from "../runners/ask.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGENT = join(HERE, "..");
-const HOST = join(AGENT, "../tasks/dist-node/host.mjs");
+// The Tasks package lives in patchwork-base (tasks/): TASKS_HOST names its built Node host.
+const HOST = process.env.TASKS_HOST && resolve(process.env.TASKS_HOST);
+if (!HOST || !existsSync(HOST)) {
+  console.error("set TASKS_HOST to the Tasks package's Node host: tasks/dist-node/host.mjs in patchwork-base, built there by `pnpm build:node`");
+  process.exit(2);
+}
 // The tasks package's Node build of its client: a probe is no pool, and has no registry.
 const { run, watch, cancel, findWhenThere } = await import(pathToFileURL(join(dirname(HOST), "task-client.mjs")).href);
 const arg = (n, d = null) => {

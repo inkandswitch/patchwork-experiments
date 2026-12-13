@@ -7,7 +7,7 @@
 // declared for a worker and one for a page, each answering with the realm
 // and tab that ran it; it is installed in both tabs.
 //
-//   (in the chrome slot, after `pnpm build` in tasks/) node probes/checked-offline-tools-browser.mjs [--show] [--scratch <dir>]
+//   (in the chrome slot) TASKS_HOST=…/tasks/dist-node/host.mjs node probes/checked-offline-tools-browser.mjs [--show] [--scratch <dir>]
 //
 // Checks, one line each:
 //   O1 L holds the pool and M waits
@@ -31,7 +31,9 @@ import { makeTurn, textBlock } from "../session/blocks.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGENT = resolve(HERE, "..");
-const TASKS = resolve(AGENT, "../tasks");
+// A built checkout of the Tasks package that has its probes (the stand-in page), named by its Node
+// host: patchwork-base's tasks/ carries no probes; patchwork-experiments' aw-tasks branch does.
+const TASKS = process.env.TASKS_HOST ? resolve(dirname(process.env.TASKS_HOST), "..") : null;
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const SHOW = process.argv.includes("--show");
 const arg = (n, d = null) => {
@@ -53,8 +55,8 @@ const check = (n, name, ok, saw) => {
   console.error(`${ok ? "ok  " : "FAIL"} ${n}. ${name}: ${typeof saw === "string" ? saw : J(saw)}`);
 };
 
-if (!existsSync(join(TASKS, "dist/index.js"))) {
-  console.error("build the tasks package first: pnpm build in tasks/");
+if (!TASKS || !existsSync(join(TASKS, "dist/index.js")) || !existsSync(join(TASKS, "probes/browser-run/page.js"))) {
+  console.error("set TASKS_HOST to …/tasks/dist-node/host.mjs of a built Tasks checkout that has probes/ (patchwork-experiments' aw-tasks branch; patchwork-base's copy has none)");
   process.exit(2);
 }
 
