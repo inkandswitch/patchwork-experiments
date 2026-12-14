@@ -23,5 +23,5 @@ A fea-study document is a finite element analysis (CalculiX) of one solid part: 
 
 ## What a method may read from its context
 
-\`fea_study\`, \`fea_report\` and \`fea_link\` run on the host (linking a part can take the page's geometry readers). All methods need the Tasks package (library \`tasks-next\`) and refuse, saying so, where it is not installed. A change's message names the agent session from \`ctx.session\` or \`ctx.actor.session\` when there is one; a person's call has neither.
+\`fea_study\`, \`fea_report\` and \`fea_link\` run on the host (linking a part can take the page's geometry readers). All methods need the Tasks package (library \`tasks\`) and refuse, saying so, where it is not installed. A change's message names the agent session from \`ctx.session\` or \`ctx.actor.session\` when there is one; a person's call has neither.
 `;

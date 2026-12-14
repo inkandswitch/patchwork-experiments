@@ -49,7 +49,7 @@ describe("the methods, called as the agent calls them", () => {
   let repo, ctx, tasks;
   beforeEach(() => {
     tasks = standIn();
-    getRegistry("patchwork:library").register({ type: "patchwork:library", id: "tasks-next", load: async () => tasks });
+    getRegistry("patchwork:library").register({ type: "patchwork:library", id: "tasks", load: async () => tasks });
     repo = new FakeRepo();
     // the actor sits over the caller's context, as agent/interfaces/tools.js makes it
     const base = { repo, session: { url: "automerge:session", doc: () => ({}) } };
