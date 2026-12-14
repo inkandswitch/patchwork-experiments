@@ -21,6 +21,10 @@ export const plugins = [
     name: "Lean",
     icon: "Sigma",
     supportedDatatypes: ["lean", "file"],
+    // Of file docs, the ones it is for. The host picks a tool by datatype
+    // alone; the File tool reads this and hands a .lean file on to this tool.
+    // Any other file still opens here through "Open with…".
+    extensions: ["lean"],
     async load() {
       return (await import("./tool/lean-tool.js")).default;
     },

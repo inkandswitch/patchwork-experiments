@@ -34,7 +34,7 @@ import { LspClient } from "./lsp.mjs";
 import { Sessions } from "./sessions.mjs";
 import { Project } from "./projects.mjs";
 import { serveCommand } from "./sandbox.mjs";
-import { newServer, subscriptions, projectSubscriptions, sameHeads, PROJECT_TYPE, textOf, markChecking, writeResult, markFailed, HEARTBEAT_MS, PROTOCOL_VERSION, SERVER_TYPE, CHECK_TYPE } from "../src/protocol.js";
+import { newServer, setOpen, subscriptions, projectSubscriptions, sameHeads, PROJECT_TYPE, textOf, markChecking, writeResult, markFailed, HEARTBEAT_MS, PROTOCOL_VERSION, SERVER_TYPE, CHECK_TYPE } from "../src/protocol.js";
 
 const VERSION = "0.1.0";
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -324,15 +324,24 @@ export async function main(argv = process.argv.slice(2)) {
       projects.delete(id);
       say(`stopped building the project ${id} (no longer asked for)`);
     }
-    server.change((d) => {
-      const all = [...sessions.open.values(), ...[...projects.values()].flatMap((p) => (p?.sessions ? [...p.sessions.open.values()] : []))];
-      const open = Object.fromEntries(all.map((s) => [s.id, { since: s.edited }]));
-      if (JSON.stringify(open) !== JSON.stringify(d.open ?? {})) d.open = open;
-    });
+    const all = [...sessions.open.values(), ...[...projects.values()].flatMap((p) => (p?.sessions ? [...p.sessions.open.values()] : []))];
+    const open = Object.fromEntries(all.map((s) => [s.id, { since: s.edited }]));
+    // no change when nothing differs (setOpen), or this write would wake reconcile again
+    server.change((d) => void setOpen(d, open));
+  };
+  // reconcile after the change event, never inside it, and once for a burst of changes
+  let queued = false;
+  const reconcileSoon = () => {
+    if (queued) return;
+    queued = true;
+    setTimeout(() => {
+      queued = false;
+      reconcile();
+    }, 0);
   };
 
   await startLean();
-  server.on("change", reconcile);
+  server.on("change", reconcileSoon);
   const poll = setInterval(reconcile, 10_000);
   reconcile();
 

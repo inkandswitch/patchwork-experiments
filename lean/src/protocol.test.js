@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import * as Automerge from "@automerge/automerge";
 import {
   textOf,
   initLean,
@@ -27,6 +28,7 @@ import {
   subscribeProject,
   requestRebuild,
   projectSubscriptions,
+  setOpen,
 } from "./protocol.js";
 
 // made-up urls: never real documents
@@ -149,6 +151,35 @@ describe("the inbox", () => {
     expect(daemonOnline({ daemon: { heartbeat: 1000 } }, 1000 + ONLINE_MS - 1)).toBe(true);
     expect(daemonOnline({ daemon: { heartbeat: 1000 } }, 1000 + ONLINE_MS)).toBe(false);
     expect(daemonOnline({ daemon: { heartbeat: 0 } }, 1)).toBe(false);
+  });
+});
+
+describe("the files open in Lean", () => {
+  // The daemon writes this from inside its own listener on the inbox, so
+  // writing what is already there must make no change, or it never stops.
+  // Both key orders: Automerge sorts map keys; the daemon lists them in the
+  // order files were opened.
+  const A = "2Fake", B = "4Fake";
+  const orders = [
+    ["sorted", { [A]: { since: 1 }, [B]: { since: 2 } }],
+    ["unsorted", { [B]: { since: 2 }, [A]: { since: 1 } }],
+  ];
+  for (const [name, open] of orders) {
+    it(`writing the same files again is no change (${name})`, () => {
+      let doc = Automerge.from(newServer({ title: "t", daemon: {} }));
+      doc = Automerge.change(doc, (d) => expect(setOpen(d, open)).toBe(true));
+      const heads = Automerge.getHeads(doc);
+      doc = Automerge.change(doc, (d) => expect(setOpen(d, open)).toBe(false));
+      expect(Automerge.getHeads(doc)).toEqual(heads);
+      expect(doc.open).toEqual({ [A]: { since: 1 }, [B]: { since: 2 } });
+    });
+  }
+  it("closing, opening and editing are each a change", () => {
+    let doc = Automerge.from({ open: { [A]: { since: 1 }, [B]: { since: 2 } } });
+    doc = Automerge.change(doc, (d) => expect(setOpen(d, { [B]: { since: 3 }, C: { since: 4 } })).toBe(true));
+    expect(doc.open).toEqual({ [B]: { since: 3 }, C: { since: 4 } });
+    doc = Automerge.change(doc, (d) => expect(setOpen(d, {})).toBe(true));
+    expect(doc.open).toEqual({});
   });
 });
 
