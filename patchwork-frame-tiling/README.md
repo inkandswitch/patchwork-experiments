@@ -20,6 +20,10 @@ and resize freely.
   `patchwork:component` tagged `"system-tray"`, rendered as bare components (no
   document). There's nothing to configure — a component just declares the tag
   and shows up here, in threepane's tray too.
+- **Background** components are registry-driven the same way: every
+  `patchwork:component` tagged `"background"` is mounted once, inside the
+  frame's providers, with no chrome and nothing shown, for as long as the
+  frame lives (the task pool is one). Threepane mounts them too.
 - On open, the account's **root folder** is shown as a narrow **navigator**
   beside a (wide) **empty content frame**, so the folder never spans the full
   width and there's always a slot ready for the first document.
@@ -28,19 +32,87 @@ and resize freely.
   time. So sharing a layout (by copying its URL) never carries your folder
   document — the recipient sees **their own** folders in that pane.
 - Documents only ever open into **content** panels — never the root-folder
-  navigator. Opening one:
-  - **fills an empty content frame** if one is waiting (the seeded slot beside
-    the folder), otherwise
-  - navigates the **last-focused other content panel** (so clicking an entry in
-    the folder view opens it next to the folder, not in it), otherwise
-  - splits an existing **content** panel — never the folder — to open a new one.
+  navigator. Where one goes:
+  - opened from **inside a document** (a link, a folder shown in a panel),
+    it opens **in that same panel**, over the document it came from;
+  - opened from the **folder navigator**, it **fills an empty content frame**
+    if one is waiting (the seeded slot beside the folder), else goes to the
+    **last-focused content panel**;
+  - opened from the **URL** — the address bar edited, back/forward, a plain
+    `#doc=…` link, a deep link on load — it's a link followed from the
+    **focused document panel**, and opens there by the same rule. A new browser tab clones the
+    layout of the tab you were last looking at along with its focus, so a link
+    opened into it lands in the panel you were last in;
+  - opened from nowhere in particular (an overlay, say), it splits an
+    existing **content** panel — never the folder — into a new one.
 
-  A plain open *replaces* the panel's document; there's no back-history. To
-  keep a document around, open the next one without replacing it:
-  **Shift-click** stacks it into that panel, and **Alt-click** opens it beside
-  (Alt+Shift-click: below). Both work for anything a tool opens from a click,
-  and for `#doc=…` links. Tools isolated in an iframe don't share the frame's
-  clicks, so there they're ordinary clicks.
+  **Quick Open** (⌘P; Ctrl-P off a Mac) finds a document by name: every
+  open tab, the focused panel's first, then everything in your folder tree,
+  nearest first. Letters match in order, anywhere; a run at the start of a
+  name or word ranks first, then initials ("sp" for "Sail plan"). Enter opens
+  the choice as a folder click would (Shift keeps the tab it would replace,
+  Alt opens beside), and a document already open is only shown. With nothing
+  typed it starts on the one before the document in front of you, so ⌘P,
+  Enter goes back. Keys in an iframe-isolated tool don't reach the frame, so
+  ⌘P there prints. See `quickOpenItems.ts`.
+
+  **Tab keys.** The browser keeps ⌘W/Ctrl-W and its next/previous-tab keys
+  (Ctrl-Tab, ⌘⇧[ ]), so the frame uses the stand-ins editors in a browser
+  use: **⌥W / Alt+W** closes the tab showing (a panel's last tab closes the
+  panel, as its × does), **Ctrl+Shift+] / [** shows the next or previous tab
+  (Ctrl on a Mac too), and **⌃1–9** on a Mac (**Alt+1–9** elsewhere) shows
+  tab N, 9 the last. They act on the focused panel, or, with focus in the
+  folder, on the selected document's. A tool that takes one of these keys
+  (calls `preventDefault`) keeps it; Quick Open's keys are its own while it's
+  up. Like Quick Open's, they don't reach the frame from an iframe-isolated
+  tool. These keys, Quick Open's, Back and Forward, and a modifier held on
+  its own aren't engagement: stepping past a preview doesn't keep it. See
+  `tabKeys.ts`.
+
+  **Finding the keys.** **?** (anywhere but a text field) or the top bar's
+  keyboard button opens a sheet of every key and modified click the frame
+  answers to, spelled for your platform; Escape, ?, × or a click elsewhere
+  closes it. The buttons that do the same name their keys in their
+  tooltips: the showing tab's × (⌥W), a lone document's panel × (⌥W), each
+  tab its number (⌃1–8, ⌃9 for the last), the tab list ⌃⇧[ ]. All of it
+  comes from one table, `shortcuts.ts`, whose tests press every key it lists
+  through the frame's own matchers, so it can't name a key the frame doesn't
+  answer to.
+
+  **Closing the browser tab** (⌘W, which pages can't intercept) asks
+  first, while the frame is mounted: tools hold things outside their
+  documents (a call, unsent text, undo). It doesn't ask when the page itself
+  sent it: a reload key (⌘R, Ctrl-R, F5), or a click on a button or link just
+  before (the host's Reload for a new build, a link out). The layout itself
+  is never at risk: ⌘⇧T reopens the tab as it was. See `unloadGuard.ts`.
+
+  **Back and Forward** are the browser's. Each open you make (the folder, a
+  link, Shift, Alt, the top bar) is one history entry, recording the panel it
+  landed in; nothing else is one. Focusing another panel or switching tabs
+  rewrites the current entry, since the URL always names the selected
+  document. Back to a document still open shows it; Back to one replaced or
+  closed since reopens it as a preview in the panel it was in (or the focused
+  one, if that's gone). The frame makes the entry itself and keeps the open
+  from the host's router, then tells the host what's showing so it retitles
+  the page; the host's hash write is then the hash already there, which by
+  the spec is no navigation.
+
+  A document opens as a **preview**, its name in *italic*: until you engage
+  with it — a click or a key in the document, renaming it, or dragging it
+  somewhere — the next open in its panel **replaces** it. Once engaged, the
+  next open **stacks** over it as a new tab. So clicking through the folder
+  looking for something leaves one tab, while opening something after working
+  in a document starts a second. Scrolling isn't engaging. Nor is the click
+  that follows a link: following links from a preview replaces it each time,
+  so a chain of links you only skimmed also leaves one tab. A panel holds at
+  most one preview; one left behind another tab goes when the panel next
+  opens something.
+
+  **Shift-click** keeps the tab that would be replaced and stacks over it.
+  **Alt-click** opens beside the panel instead (Alt+Shift-click: below), as a
+  preview of its own. Both work for anything a tool opens from a click, and
+  for `#doc=…` links. Tools isolated in an iframe don't share the frame's
+  clicks, so there they're ordinary clicks (clicking into one does engage it).
 - A content panel can hold a **stack** of documents, one showing. The header
   lists them as plain text, the showing one in full ink; click one to show it,
   middle-click or its × to remove it. Every stacked document stays mounted, so
@@ -51,8 +123,18 @@ and resize freely.
   documents there, so a single document moves in and out of stacks the way a
   tab does. Dropping onto a panel's **header** puts them in its strip at the
   position marked between tabs (before or after a lone document's title), and
-  dragging a tab along its own strip reorders it. Opening a document that's
-  stacked somewhere shows its tab.
+  dragging a tab along its own strip reorders it. Every one of these drags
+  carries its document too (the datatype icon drags whatever it sits in), so
+  the view under the pointer gets first say: a view that takes documents (a
+  folder, a canvas, a text editor) takes the drop, and the layout is left
+  alone. Where the view doesn't take it, the panel splits or stacks as above.
+  A band along each edge of a panel always splits it, whatever its view takes,
+  and is faintly washed during a drag so it can be found. A view never takes
+  its own document: a panel showing what's being dragged is all the frame's.
+  Opening a document that's
+  stacked somewhere shows its tab. A stack too long for its header scrolls
+  sideways (a mouse wheel scrolls it too), fades at an edge with more beyond
+  it, and keeps the showing tab in view; a count at its end lists every tab.
 - Drag the handles between panels to **resize**.
 - The whole arrangement (panels, splits, sizes, stacks, active
   panel) is **persisted to its own document**, so a reload restores your
@@ -79,13 +161,13 @@ and resize freely.
   live in a document panel's **drawer**, along its right edge: a sheet a
   shade off the documents' white, so it reads as a layer over the panel
   without a shadow. Its spine is a **rail** of every context tool's icon,
-  naming each on hover. While the drawer is closed, the rail peeks in over the
-  panel's right edge when the pointer rests at that edge (within 16px, for a
-  moment, with no button held — so a scrollbar drag doesn't call it up), and
-  goes once the pointer moves away; on touch screens it's always there. Pick a
-  tool to open the drawer on it. Open, the rail runs down the
+  naming each on hover. The drawer button in the panel header (a panel with
+  its right strip, faint until the header is hovered, lit while open) opens
+  and closes it, on the tool it last showed. Nothing of the frame's lies over
+  the document's right edge while the drawer is closed: that edge belongs to
+  the document (its scrollbar, its own toolbars). Open, the rail runs down the
   drawer's outer edge with the shown tool lit; pick another to switch, or the
-  lit one to close the drawer. There's no separate toggle. The drawer shows
+  lit one to close the drawer. The drawer shows
   one tool at a time, under
   its name; a tool mounts the first time it's shown and stays mounted while
   the drawer is open. A drawer describes **its own panel's**
@@ -154,8 +236,10 @@ and resize freely.
     "root-folder"`, no url), so a shared layout resolves the folder to the
     viewer's own `rootFolderUrl` instead of embedding the author's.
 - `datatype.ts` — the **`patchwork-frame-tiling:layout`** datatype. Its
-  document (`TilingLayoutDoc`) is the **single source of truth**: it stores the
-  layout tree, the active panel id, and the focus order. The frame derives all
+  document (`TilingLayoutDoc`) is the **single source of truth** for the
+  layout tree. Focus is this browser tab's own: it lives in `sessionStorage`,
+  and the visible tab also leaves it in one `localStorage` slot for a new tab
+  that clones its layout to pick up. The frame derives all
   rendering from `useDocument`, and every op is a granular `handle.change(...)`
   — no React copy of the layout, and no whole-tree rewrites. Each tab has its
   own layout document, named in the URL (`layout=`); the account's

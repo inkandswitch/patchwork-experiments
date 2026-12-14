@@ -1,202 +1,86 @@
 /// <reference lib="webworker" />
-// Runs OpenSCAD (compiled to WebAssembly) off the main thread. The engine
-// itself is not bundled with this module: it's downloaded from a CDN on
-// first use and cached via the Cache API, matching the pattern used by the
-// pandoc and ffmpeg Patchwork tools for their own (much larger) WASM engines.
+// Runs OpenSCAD off the main thread for the editor and the scene. The engine
+// is vendored into this package (dist/<ENGINE_DIR>/, see engineFiles.ts); the
+// main thread resolves its URLs against the package bundle and sends them
+// with each render. Each render is one run of the engine (run.ts), then a
+// second, labelled run for the source map.
+
+import {parseOFF, type Model} from "./model"
+import {sourceFiles} from "./includes"
+import type {RenderImportInput as ImportInput} from "./engine"
+import {buildSourceMap, labelAll, type SourceMap} from "./sourceMap"
+import {onEngineProgress, runOpenscad as run, type EngineUrls, type LoadProgress} from "./run"
 
 declare const self: DedicatedWorkerGlobalScope
-
-/** openscad-wasm npm version we pin; a single ES module bundling engine + wasm */
-const OPENSCAD_WASM_VERSION = "0.0.4"
-const ENGINE_URLS = [
-	`https://cdn.jsdelivr.net/npm/openscad-wasm@${OPENSCAD_WASM_VERSION}/openscad.js`,
-	`https://unpkg.com/openscad-wasm@${OPENSCAD_WASM_VERSION}/openscad.js`,
-]
-const CACHE_NAME = "openscad-wasm"
-
-export type LoadProgress = {
-	phase: "downloading" | "starting"
-	loaded: number
-	total: number | null
-	fromCache: boolean
-}
-
-type ImportInput = {
-	/** valid OpenSCAD identifier, bound to `import("imports/<name>.json")` */
-	name: string
-	/** JSON text for that document's content */
-	json: string
-}
 
 type RenderRequest = {
 	id: number
 	type: "render"
 	source: string
 	imports?: ImportInput[]
+	engine: EngineUrls
 }
 
 type OutgoingMessage =
 	| {type: "progress"; progress: LoadProgress}
-	| {type: "result"; id: number; ok: true; stl: Uint8Array; logs: string[]; elapsedMillis: number}
+	| {type: "result"; id: number; ok: true; model: Model; logs: string[]; elapsedMillis: number}
 	| {type: "result"; id: number; ok: false; error: string; logs: string[]}
+	// after an ok result, from a second, labelled render (render/sourceMap.ts); null if that failed
+	| {type: "sourcemap"; id: number; map: SourceMap | null; error?: string}
 
 function post(msg: OutgoingMessage, transfer?: Transferable[]) {
 	// @ts-expect-error structured-clone postMessage overload
 	self.postMessage(msg, transfer)
 }
 
-async function openCache(): Promise<Cache | null> {
-	try {
-		return await caches.open(CACHE_NAME)
-	} catch {
-		return null
-	}
+onEngineProgress(progress => post({type: "progress", progress}))
+
+/**
+ * Which source made which of `model`'s triangles: the same render again,
+ * every file labelled (render/sourceMap.ts).
+ */
+async function sourceMapFor(model: Model, source: string, imports: ImportInput[], urls: EngineUrls): Promise<SourceMap> {
+	const labelled = labelAll(source, sourceFiles(imports))
+	const out = await run(labelled.source.text, imports, urls, labelled.files)
+	return buildSourceMap(
+		model.parts.map(p => p.positions),
+		parseOFF(out.off),
+		out.logs,
+		[labelled.source, ...labelled.files],
+	)
 }
 
-async function downloadText(
-	url: string,
-	onProgress: (p: LoadProgress) => void,
-): Promise<string> {
-	const response = await fetch(url)
-	if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`)
-
-	const total = Number(response.headers.get("content-length")) || null
-	let loaded = 0
-	const chunks: Uint8Array[] = []
-	const reader = response.body.getReader()
-	for (;;) {
-		const {done, value} = await reader.read()
-		if (done) break
-		chunks.push(value)
-		loaded += value.byteLength
-		onProgress({phase: "downloading", loaded, total, fromCache: false})
-	}
-	return new Blob(chunks as BlobPart[]).text()
-}
-
-async function fetchEngineSource(
-	onProgress: (p: LoadProgress) => void,
-): Promise<{text: string; fromCache: boolean}> {
-	const cache = await openCache()
-	if (cache) {
-		for (const url of ENGINE_URLS) {
-			const hit = await cache.match(url)
-			if (hit) return {text: await hit.text(), fromCache: true}
-		}
-	}
-
-	let lastError: unknown = null
-	for (const url of ENGINE_URLS) {
-		try {
-			const text = await downloadText(url, onProgress)
-			if (cache) {
-				try {
-					await cache.put(
-						url,
-						new Response(text, {headers: {"Content-Type": "text/javascript"}}),
-					)
-				} catch {
-					// quota exceeded etc - cache is best-effort
-				}
-			}
-			return {text, fromCache: false}
-		} catch (err) {
-			lastError = err
-		}
-	}
-	throw new Error(`Failed to download OpenSCAD engine: ${lastError}`)
-}
-
-type CreateOpenSCAD = (
-	opts: Record<string, unknown>,
-) => Promise<{getInstance(): any}>
-
-let factoryPromise: Promise<CreateOpenSCAD> | null = null
-
-function loadFactory(): Promise<CreateOpenSCAD> {
-	if (!factoryPromise) {
-		factoryPromise = (async () => {
-			const {text, fromCache} = await fetchEngineSource(progress => post({type: "progress", progress}))
-			post({type: "progress", progress: {phase: "starting", loaded: 0, total: null, fromCache}})
-			const blobUrl = URL.createObjectURL(new Blob([text], {type: "text/javascript"}))
-			try {
-				const mod = await import(/* @vite-ignore */ blobUrl)
-				return mod.createOpenSCAD as CreateOpenSCAD
-			} finally {
-				URL.revokeObjectURL(blobUrl)
-			}
-		})().catch(err => {
-			factoryPromise = null
-			throw err
-		})
-	}
-	return factoryPromise
-}
-
-async function render(
-	source: string,
-	imports: ImportInput[] = [],
-): Promise<{stl: Uint8Array; logs: string[]; elapsedMillis: number}> {
-	const createOpenSCAD = await loadFactory()
-	const logs: string[] = []
-	const start = performance.now()
-
-	// A fresh instance per render: reusing one instance's filesystem/runtime
-	// across multiple callMain() invocations is not reliable with this engine.
-	const engine = await createOpenSCAD({
-		print: (text: string) => logs.push(text),
-		printErr: (text: string) => logs.push(text),
-	})
-	const instance = engine.getInstance()
-
-	// Imported docs are written as JSON files and bound to a variable of the
-	// same name via a single generated line prepended to the source (so the
-	// offset is a constant +1, not +N, when at least one import is present).
-	// This relies on the experimental "import-function" feature, which makes
-	// import() return parsed JSON data instead of importing geometry.
-	let finalSource = source
-	if (imports.length > 0) {
-		instance.FS.mkdir("/imports")
-		const bindings: string[] = []
-		for (const imp of imports) {
-			instance.FS.writeFile(`/imports/${imp.name}.json`, imp.json)
-			bindings.push(`${imp.name} = import("imports/${imp.name}.json");`)
-		}
-		finalSource = `${bindings.join(" ")}\n${source}`
-	}
-
-	instance.FS.writeFile("/input.scad", finalSource)
-
-	const args = ["/input.scad"]
-	if (imports.length > 0) args.push("--enable=import-function")
-	args.push("--export-format=binstl", "-o", "/model.stl")
-
-	let exitCode: number
-	try {
-		exitCode = instance.callMain(args)
-	} catch (e) {
-		let message = `${e}`
-		if (typeof e === "number" && instance.formatException) {
-			message = instance.formatException(e)
-		}
-		throw new Error(`${message}\n${logs.join("\n")}`)
-	}
-
-	if (exitCode !== 0) {
-		throw new Error(logs.join("\n") || `OpenSCAD exited with code ${exitCode}`)
-	}
-
-	const stl = instance.FS.readFile("/model.stl") as Uint8Array
-	const elapsedMillis = performance.now() - start
-	return {stl, logs, elapsedMillis}
-}
+/** The newest request's id: a source map for an older one is skipped rather than make it wait. */
+let latest = 0
 
 self.addEventListener("message", async (e: MessageEvent<RenderRequest>) => {
-	const {id, source, imports} = e.data
+	const {id, source, imports = [], engine} = e.data
+	latest = Math.max(latest, id)
+	let model: Model
 	try {
-		const {stl, logs, elapsedMillis} = await render(source, imports)
-		post({type: "result", id, ok: true, stl, logs, elapsedMillis}, [stl.buffer])
+		const out = await run(source, imports, engine)
+		// parsed here, off the main thread; the editor and the scene both want the mesh
+		model = parseOFF(out.off)
+		// the buffers go to the page; the source map needs its own copy
+		const kept: Model = {...model, parts: model.parts.map(p => ({...p, positions: p.positions.slice()}))}
+		post({type: "result", id, ok: true, model, logs: out.logs, elapsedMillis: out.elapsedMillis}, model.parts.map(p => p.positions.buffer))
+		model = kept
 	} catch (err) {
 		post({type: "result", id, ok: false, error: String((err as Error)?.message ?? err), logs: []})
+		return
+	}
+	// Second: the source map. The model is already on its way, and this never
+	// fails it. Let any request that came in meanwhile go first: someone typing
+	// wants the next model, not this one's map.
+	await new Promise(resolve => setTimeout(resolve, 0))
+	if (latest > id) {
+		post({type: "sourcemap", id, map: null, error: "superseded"})
+		return
+	}
+	try {
+		const map = await sourceMapFor(model, source, imports, engine)
+		post({type: "sourcemap", id, map}, map.faces.map(f => f.buffer))
+	} catch (err) {
+		post({type: "sourcemap", id, map: null, error: String((err as Error)?.message ?? err)})
 	}
 })

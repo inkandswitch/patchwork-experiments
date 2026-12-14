@@ -170,6 +170,25 @@ patchwork-view {
   pointer-events: none;
 }
 
+/* TODO delete this rule. It works around contact-avatar drawing itself at a
+   fixed 2rem, which inkandswitch/patchwork-pkg-base#109 fixes upstream. It
+   does nothing today either: account's avatar rules are unlayered, so they
+   beat this layered one.
+   Safe to delete once the installed account package has the fix, i.e. its
+   stylesheet has a `.contact-avatar-view` rule and `.contact-avatar` no
+   longer sets `min-width: 2rem`. Check: with this rule gone, the avatar in
+   the top bar is a centred 22px circle, not an off-centre clipped one. */
+.tile-topbar__avatar-btn patchwork-view .contact-avatar {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+}
+
 /* The create-new menu: a ruled list, lightly lifted. */
 .tile-topbar__popover {
   position: absolute;
@@ -324,18 +343,106 @@ patchwork-view {
 /* A stack: its documents as text, the showing one in the header's ink and the
    rest fainter. No tab shapes; a hover wash shows each one's extent, and its
    × appears only then. */
+/* A long stack scrolls sideways rather than squeezing its tabs to nothing,
+   fading at an edge with more beyond it; the list button after it names
+   them all. */
 .tile-panel__tabs {
   flex: 0 1 auto;
   min-width: 0;
+  align-self: stretch;
   display: flex;
   align-items: center;
   gap: 0.125rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  --tile-strip-fade: 1.5rem;
+}
+
+.tile-panel__tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tile-panel__tabs--more-left {
+  mask-image: linear-gradient(to right, transparent, #000 var(--tile-strip-fade));
+}
+
+.tile-panel__tabs--more-right {
+  mask-image: linear-gradient(
+    to left,
+    transparent,
+    #000 var(--tile-strip-fade)
+  );
+}
+
+.tile-panel__tabs--more-left.tile-panel__tabs--more-right {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--tile-strip-fade),
+    #000 calc(100% - var(--tile-strip-fade)),
+    transparent
+  );
+}
+
+.tile-panel__tab-list-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  height: 20px;
+  padding: 0 0.3rem;
+  font: inherit;
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.tile-panel__tab-list-btn:hover,
+.tile-panel__tab-list-btn:focus-visible,
+.tile-panel__tab-list-btn[aria-expanded="true"] {
+  color: var(--tile-fg);
+  background: var(--tile-fill-offset);
+  outline: none;
+}
+
+/* The tab list hangs from the header's right end, and scrolls when long. */
+.tile-tool-menu.tile-tab-list {
+  left: auto;
+  right: 0.25rem;
+  max-width: min(20rem, 90%);
+  max-height: min(60vh, 24rem);
+  overflow-y: auto;
+}
+
+.tile-tool-menu__item.tile-tab-list__item {
+  align-items: center;
+  gap: 0;
+}
+
+.tile-tab-list__item .tile-tool-menu__name {
+  min-width: 0;
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A preview (a document opened but not yet engaged with, which the next open
+   in its panel replaces) is named in italic, as editors mark theirs. */
+.tile-panel__tab--preview .tile-panel__tab-label,
+.tile-panel__title--preview,
+.tile-tab-list__item--preview .tile-tool-menu__name {
+  font-style: italic;
 }
 
 .tile-panel__tab {
   flex: 0 1 auto;
-  min-width: 3rem;
+  min-width: 6rem;
   max-width: 12rem;
   display: inline-flex;
   align-items: center;
@@ -465,12 +572,34 @@ patchwork-view {
   cursor: pointer;
 }
 
-/* Inside a stack's showing tab, the label is part of its name. */
+/* A long tool name gives way before the document's: it shrinks first and ends
+   in an ellipsis (its tooltip has it whole). The document's name stops short
+   of the whole width, so a little of the tool's always shows. */
+.tile-panel__tool-label {
+  flex-shrink: 100;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+
+.tile-panel__title:has(+ .tile-panel__tool-label),
+.tile-panel__tab:has(> .tile-panel__tool-label) .tile-panel__tab-label {
+  flex-shrink: 0;
+  max-width: 65%;
+}
+
+/* Inside a stack's showing tab, the label is part of its name; the tab gets
+   a little more room to hold both. */
 .tile-panel__tab .tile-panel__tool-label {
   height: 18px;
   padding: 0 0.15rem;
   font-weight: 400;
-  white-space: nowrap;
+}
+
+.tile-panel__tab:has(> .tile-panel__tool-label) {
+  max-width: 18rem;
 }
 
 .tile-panel__tool-label::before {
@@ -601,6 +730,18 @@ patchwork-view {
   .tile-panel__actions .tile-panel__icon-btn {
     opacity: 1;
   }
+}
+
+/* The drawer button is the drawer's only way in, so it never hides: faint
+   until wanted, full ink while its drawer is open. */
+.tile-panel__actions .tile-panel__icon-btn--drawer {
+  opacity: 0.45;
+}
+
+.tile-panel__header:hover .tile-panel__actions .tile-panel__icon-btn--drawer,
+.tile-panel__header:focus-within .tile-panel__actions .tile-panel__icon-btn--drawer,
+.tile-panel__actions .tile-panel__icon-btn--drawer[aria-pressed="true"] {
+  opacity: 1;
 }
 
 .tile-panel__body {
@@ -772,35 +913,6 @@ patchwork-view {
   transform: translateY(-50%);
 }
 
-/* While the drawer is closed, the rail peeks in over the panel's right edge
-   when the pointer comes to that edge (`data-visible`, see usePeekAtEdge) or
-   focus is in it, laid over the document rather than pushing it aside, so
-   nothing reflows. Below the drop zones, which take over during a drag.
-   Always there on touch screens. */
-.tile-rail--peek {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 1;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.12s ease;
-}
-
-.tile-rail--peek[data-visible],
-.tile-rail--peek:focus-within {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-@media (hover: none) {
-  .tile-rail--peek {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-
 .tile-drawer__body {
   position: relative;
   flex: 1 1 auto;
@@ -871,9 +983,10 @@ patchwork-view {
 
 /* --- Drag & drop to rearrange panels --- */
 
-/* The header is the panel's handle (see TilePanel); the datatype icon drags
-   the document. */
-.tile-panel__header {
+/* The header is the panel's handle (see TilePanel), its datatype icon
+   included. */
+.tile-panel__header,
+.tile-panel__doc-icon {
   cursor: grab;
 }
 
@@ -882,26 +995,49 @@ patchwork-view {
   cursor: grabbing;
 }
 
-.tile-panel__doc-icon {
-  cursor: grab;
-}
-
 /* The panel being dragged recedes. */
 .tile-panel--dragging {
   opacity: 0.4;
 }
 
-/* Drop surface over a candidate target panel's body during a drag. */
+/* Covers a panel's body during a drag when its view mustn't see it. */
 .tile-dropzone {
   position: absolute;
   inset: 0;
   z-index: 2;
 }
 
+/* The bands along a target panel's edges that always split it, whatever its
+   view takes (the width matches EDGE_BAND_* in dropTarget.ts). Faintly
+   washed, so a split is findable over a view that takes the drop. */
+.tile-dropzone__band {
+  position: absolute;
+  z-index: 2;
+  background: var(--tile-accent-wash);
+  opacity: 0.35;
+}
+.tile-dropzone__band--left,
+.tile-dropzone__band--right {
+  top: 0;
+  bottom: 0;
+  width: min(36px, 15%);
+}
+.tile-dropzone__band--top,
+.tile-dropzone__band--bottom {
+  left: 0;
+  right: 0;
+  height: min(36px, 15%);
+}
+.tile-dropzone__band--left { left: 0; }
+.tile-dropzone__band--right { right: 0; }
+.tile-dropzone__band--top { top: 0; }
+.tile-dropzone__band--bottom { bottom: 0; }
+
 /* Edge preview: a wash over the half the drop will land in, ruled on the
    edge that will become the new seam. */
 .tile-dropzone__preview {
   position: absolute;
+  z-index: 2;
   background: var(--tile-accent-wash);
   pointer-events: none;
   transition: inset 0.08s ease;
@@ -1043,13 +1179,6 @@ patchwork-view {
     height: 28px;
   }
 
-  /* The rail stands beside the document rather than over its edge. */
-  .tile-rail--peek {
-    position: relative;
-    opacity: 1;
-    pointer-events: auto;
-  }
-
   /* An open drawer covers its document; its width is a wide screen's. */
   .tile-drawer {
     position: absolute;
@@ -1062,4 +1191,186 @@ patchwork-view {
   .tile-drawer__resize {
     display: none;
   }
+}
+
+/* Quick Open (⌘P): a box over the top of the frame, as in editors. */
+.tile-quick-open {
+  position: fixed;
+  z-index: 50;
+  top: 3rem;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(36rem, calc(100vw - 2rem));
+  display: flex;
+  flex-direction: column;
+  color: var(--tile-fg);
+  background: var(--tile-fill);
+  border: 1px solid var(--tile-border);
+  border-radius: 6px;
+  box-shadow: 0 8px 28px oklch(0 0 0 / 0.18);
+  overflow: hidden;
+}
+
+.tile-quick-open__input {
+  font: inherit;
+  padding: 0.6rem 0.8rem;
+  border: 0;
+  border-bottom: 1px solid var(--tile-border);
+  background: transparent;
+  color: inherit;
+  outline: none;
+}
+
+.tile-quick-open__list {
+  list-style: none;
+  margin: 0;
+  padding: 0.25rem 0;
+  max-height: min(60vh, 26rem);
+  overflow-y: auto;
+}
+
+.tile-quick-open__row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3rem 0.8rem;
+  cursor: pointer;
+}
+
+.tile-quick-open__row[aria-selected="true"] {
+  background: var(--tile-accent-wash);
+}
+
+.tile-quick-open__name,
+.tile-quick-open__where {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tile-quick-open__name mark {
+  background: none;
+  color: inherit;
+  font-weight: 700;
+}
+
+.tile-quick-open__where {
+  flex: 1 1 auto;
+  text-align: right;
+  font-size: 0.85em;
+  color: color-mix(in oklch, var(--tile-fg) 55%, transparent);
+}
+
+.tile-quick-open__none {
+  padding: 0.5rem 0.8rem;
+  color: color-mix(in oklch, var(--tile-fg) 55%, transparent);
+}
+
+/* The shortcuts sheet (? or the top bar's keyboard button). */
+.tile-shortcuts {
+  position: fixed;
+  z-index: 50;
+  top: 3rem;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(40rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 5rem);
+  display: flex;
+  flex-direction: column;
+  color: var(--tile-fg);
+  background: var(--tile-fill);
+  border: 1px solid var(--tile-border);
+  border-radius: 6px;
+  box-shadow: 0 8px 28px oklch(0 0 0 / 0.18);
+  overflow: hidden;
+  outline: none;
+}
+
+.tile-shortcuts__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 0.8rem;
+  border-bottom: 1px solid var(--tile-border);
+}
+
+.tile-shortcuts__header h2 {
+  margin: 0;
+  font-size: 1em;
+  font-weight: 600;
+}
+
+.tile-shortcuts__close {
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.tile-shortcuts__close:hover {
+  background: var(--tile-accent-wash);
+}
+
+.tile-shortcuts__groups {
+  overflow-y: auto;
+  padding: 0.25rem 0.8rem 0.5rem;
+  columns: 2 17rem;
+  column-gap: 1.5rem;
+}
+
+.tile-shortcuts__group {
+  break-inside: avoid;
+  padding-top: 0.5rem;
+}
+
+.tile-shortcuts__group h3 {
+  margin: 0 0 0.25rem;
+  font-size: 0.8em;
+  font-weight: 600;
+  color: color-mix(in oklch, var(--tile-fg) 55%, transparent);
+}
+
+.tile-shortcuts__group dl {
+  margin: 0;
+}
+
+.tile-shortcuts__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.15rem 0;
+}
+
+.tile-shortcuts__row dt {
+  min-width: 0;
+}
+
+.tile-shortcuts__row dd {
+  margin: 0;
+  flex: none;
+}
+
+.tile-shortcuts kbd {
+  font: inherit;
+  font-size: 0.85em;
+  padding: 0.05rem 0.35rem;
+  border: 1px solid var(--tile-border);
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.tile-shortcuts__note {
+  margin: 0;
+  padding: 0.5rem 0.8rem;
+  border-top: 1px solid var(--tile-border);
+  font-size: 0.85em;
+  color: color-mix(in oklch, var(--tile-fg) 55%, transparent);
 }

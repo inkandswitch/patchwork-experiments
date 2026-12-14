@@ -5,6 +5,7 @@ export const plugins: Plugin<any>[] = [
     type: "patchwork:datatype",
     id: "mergecraft",
     name: "Mergecraft",
+    description: "A shared voxel world of cubes to build in together, in the browser or in VR.",
     icon: "Glasses",
     async load() {
       const { MergecraftDatatype } = await import("./datatype");

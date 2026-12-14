@@ -1,3 +1,4 @@
+import { isValidAutomergeUrl } from "@automerge/automerge-repo";
 import type {
   DropSide,
   LayoutNode,
@@ -15,12 +16,37 @@ const sessionTag = Math.random().toString(36).slice(2, 8);
 const nextId = (prefix: string) =>
   `${prefix}-${sessionTag}-${(idCounter++).toString(36)}`;
 
-/** Build a clean (no `undefined`) view object safe to store in Automerge. */
+/**
+ * Whether a view's `url` can't name a document: present, but not an Automerge
+ * URL (a typo, a bare id, whatever some other writer left there). The repo
+ * throws on such a string, synchronously, from inside the hooks that render a
+ * tab — taking the whole frame down, and again on every reload, since the
+ * layout is persisted. So no stored view ever holds one: every write goes
+ * through {@link cleanView} or {@link writeView}, which drop it, and a layout
+ * written before (or by someone else) is put right by {@link repairLayout}.
+ */
+const hasBadUrl = (view: PanelView): boolean =>
+  view.url !== undefined && view.url !== null && !isValidAutomergeUrl(view.url);
+
+/**
+ * Build a clean (no `undefined`) view object safe to store in Automerge. A
+ * view whose url names no document becomes an empty one; its tool went with
+ * the document, so it goes too.
+ */
 const cleanView = (view: PanelView): PanelView => {
   const out: PanelView = {};
+  if (view.role !== undefined && view.role !== null) out.role = view.role;
+  if (hasBadUrl(view)) return out;
   if (view.url !== undefined && view.url !== null) out.url = view.url;
   if (view.toolId !== undefined && view.toolId !== null) out.toolId = view.toolId;
-  if (view.role !== undefined && view.role !== null) out.role = view.role;
+  if (view.preview === true && out.url) out.preview = true;
+  return out;
+};
+
+/** `view`, kept: a clean copy without the preview flag. */
+const kept = (view: PanelView): PanelView => {
+  const out = cleanView(view);
+  delete out.preview;
   return out;
 };
 
@@ -83,11 +109,9 @@ export const navigatorSizes = (
  */
 export const cloneLayout = (node: LayoutNode): LayoutNode => {
   if (node.kind === "leaf") {
-    const leaf: LeafNode = { kind: "leaf", id: node.id, view: cleanView(node.view) };
-    if (node.stack && node.stack.length > 0) {
-      leaf.stack = [...node.stack].map(cleanView);
-      leaf.stackAt = clampStackAt(node);
-    }
+    const leaf: LeafNode = { kind: "leaf", id: node.id, view: {} };
+    const { tabs, active } = leafTabs(node);
+    writeTabs(leaf, tabs, active);
     if (node.drawer) {
       leaf.drawer = { open: node.drawer.open, width: node.drawer.width };
       if (node.drawer.tool) leaf.drawer.tool = node.drawer.tool;
@@ -101,6 +125,37 @@ export const cloneLayout = (node: LayoutNode): LayoutNode => {
     sizes: [node.sizes[0], node.sizes[1]],
     children: [cloneLayout(node.children[0]), cloneLayout(node.children[1])],
   };
+};
+
+const someLeaf = (node: LayoutNode, test: (leaf: LeafNode) => boolean): boolean =>
+  node.kind === "leaf"
+    ? test(node)
+    : someLeaf(node.children[0], test) || someLeaf(node.children[1], test);
+
+const leafHasBadUrl = (leaf: LeafNode): boolean =>
+  hasBadUrl(leaf.view) || (leaf.stack ?? []).some(hasBadUrl);
+
+/**
+ * `layout` with every url that names no document taken out (see
+ * {@link hasBadUrl}): such a tab is dropped from its stack, and a panel whose
+ * only document it was becomes an empty frame. The same object when there's
+ * nothing to repair, so it's cheap to call on every render.
+ */
+export const repairLayout = <L extends LayoutNode | null>(layout: L): L =>
+  layout && someLeaf(layout, leafHasBadUrl) ? (cloneLayout(layout) as L) : layout;
+
+/** {@link repairLayout}, in place: only the leaves that need it are rewritten. */
+export const repairLayoutIn = (doc: TilingLayoutDoc): void => {
+  const visit = (node: LayoutNode): void => {
+    if (node.kind === "split") {
+      visit(node.children[0]);
+      visit(node.children[1]);
+    } else if (leafHasBadUrl(node)) {
+      const { tabs, active } = leafTabs(node);
+      writeTabs(node, tabs, active);
+    }
+  };
+  if (doc.layout) visit(doc.layout);
 };
 
 /** Collect the ids of every leaf panel, in tree order. */
@@ -137,7 +192,8 @@ export const leafTabs = (
  * document to show instead, no document appears twice (the showing one wins),
  * and a single remaining tab is stored as a plain leaf, with no stack.
  */
-const writeTabs = (leaf: LeafNode, tabs: PanelView[], requested: number): void => {
+const writeTabs = (leaf: LeafNode, given: PanelView[], requested: number): void => {
+  const tabs = given.map(cleanView);
   const firstDoc = tabs.findIndex((tab) => !!tab.url);
   const active = tabs[requested]?.url || firstDoc < 0 ? requested : firstDoc;
   const shownUrl = tabs[active]?.url;
@@ -147,12 +203,12 @@ const writeTabs = (leaf: LeafNode, tabs: PanelView[], requested: number): void =
   tabs.forEach((tab, i) => {
     if (i === active) {
       shown = kept.length;
-      kept.push(cleanView(tab));
+      kept.push(tab);
       return;
     }
     if (!tab.url || seen.has(tab.url)) return;
     seen.add(tab.url);
-    kept.push(cleanView(tab));
+    kept.push(tab);
   });
   if (kept.length === 0) return;
   leaf.view = kept[shown];
@@ -248,7 +304,8 @@ const childIndexOfLeaf = (split: SplitNode, leafId: string): 0 | 1 =>
   split.children[0].kind === "leaf" && split.children[0].id === leafId ? 0 : 1;
 
 /** Set `target.url`/`target.toolId` in place, avoiding `undefined` writes. */
-const writeView = (target: PanelView, view: PanelView): void => {
+const writeView = (target: PanelView, given: PanelView): void => {
+  const view = cleanView(given);
   const url = view.url;
   if (url === undefined || url === null) {
     if (target.url !== undefined) delete (target as { url?: string }).url;
@@ -261,6 +318,11 @@ const writeView = (target: PanelView, view: PanelView): void => {
       delete (target as { toolId?: string }).toolId;
   } else if (target.toolId !== toolId) {
     target.toolId = toolId;
+  }
+  if (view.preview) {
+    if (!target.preview) target.preview = true;
+  } else if (target.preview !== undefined) {
+    delete target.preview;
   }
 };
 
@@ -328,6 +390,59 @@ export const stackViewIn = (
 };
 
 /**
+ * How {@link openInLeafIn} treats the tab a panel is showing:
+ * - `"auto"`: replace it if it's a preview, else stack the new one over it;
+ * - `"keep"`: keep it (dropping its preview flag) and stack over it;
+ * - `"replace"`: replace it even though it's kept (the gesture that opened
+ *   this document is the one that kept it — see the frame's `engage`).
+ */
+export type OpenMode = "auto" | "keep" | "replace";
+
+/**
+ * Open a document in a panel, as a preview, by the preview rule: it replaces
+ * the showing tab if that's a preview (or with `mode`, see {@link OpenMode}),
+ * and otherwise goes in just after it. An empty frame is simply filled. A
+ * document the panel already holds is shown instead, as it is.
+ *
+ * A panel holds at most one preview, so any other preview tab in it — one
+ * that was browsed past and then left behind another — goes.
+ */
+export const openInLeafIn = (
+  doc: TilingLayoutDoc,
+  leafId: string,
+  view: PanelView,
+  mode: OpenMode = "auto",
+): void => {
+  const leaf = findLeaf(doc.layout, leafId);
+  if (!leaf || !view.url) return;
+  const incoming: PanelView = { ...kept(view), preview: true };
+  if (!leaf.view.url) {
+    writeTabs(leaf, [incoming], 0);
+    return;
+  }
+  const { tabs, active } = leafTabs(leaf);
+  const existing = tabs.findIndex((tab) => tab.url === view.url);
+  if (existing >= 0) {
+    writeTabs(leaf, tabs, existing);
+    return;
+  }
+  const showing = cleanView(tabs[active]);
+  const replace = mode === "replace" || (mode === "auto" && !!showing.preview);
+  const before = tabs.slice(0, active).map(cleanView).filter((t) => !t.preview);
+  const after = tabs.slice(active + 1).map(cleanView).filter((t) => !t.preview);
+  const next = replace
+    ? [...before, incoming, ...after]
+    : [...before, kept(showing), incoming, ...after];
+  writeTabs(leaf, next, replace ? before.length : before.length + 1);
+};
+
+/** Keep the tab a panel is showing: drop its preview flag. */
+export const keepShowingIn = (doc: TilingLayoutDoc, leafId: string): void => {
+  const leaf = findLeaf(doc.layout, leafId);
+  if (leaf?.view.preview !== undefined) delete leaf.view.preview;
+};
+
+/**
  * Remove tab `index` from a leaf's stack, returning it (copied). A leaf keeps
  * at least one tab, so a lone document isn't removable this way (close the
  * panel instead). Closing the showing tab shows its right-hand neighbour, or
@@ -384,19 +499,20 @@ export const stackIntoIn = (
     const tabs = from.tabs.map(cleanView);
     const [moving] = tabs.splice(tab, 1);
     const pos = Math.max(0, Math.min(at > tab ? at - 1 : at, tabs.length));
-    tabs.splice(pos, 0, moving);
+    tabs.splice(pos, 0, kept(moving));
     writeTabs(source, tabs, pos);
     return targetLeafId;
   }
 
+  // Dragging a document somewhere is engaging with it: what moves is kept.
   const moving = (tab === null ? from.tabs : [from.tabs[tab]])
-    .filter((view) => view.url)
-    .map(cleanView);
+    .map(kept)
+    .filter((view) => view.url);
   // An empty source brings nothing, and leaves the target showing what it was.
   const shownUrl =
     (tab === null ? from.tabs[from.active]?.url : moving[0]?.url) ?? target.view.url;
   const into = leafTabs(target);
-  const intoDocs = into.tabs.filter((view) => view.url).map(cleanView);
+  const intoDocs = into.tabs.map(cleanView).filter((view) => view.url);
   const incoming = moving.filter((m) => !intoDocs.some((t) => t.url === m.url));
   if (intoDocs.length + incoming.length === 0) return null;
   const defaultAt = tab === null || !target.view.url ? intoDocs.length : into.active + 1;
@@ -453,7 +569,7 @@ export const moveTabIn = (
   }
   const view = closeTabIn(doc, sourceLeafId, index);
   if (!view) return null;
-  const leaf = makeLeaf(view);
+  const leaf = makeLeaf(kept(view));
   splitLeafIn(doc, targetLeafId, directionOf(side), leaf, insertsAfter(side));
   return leaf.id;
 };
@@ -592,6 +708,8 @@ export const moveLeafIn = (
   if (!source) return;
   // Snapshot the dragged leaf before removal drops it from the tree.
   const moved = cloneLayout(source) as LeafNode;
+  // Moving a panel is engaging with what it shows: that's kept.
+  delete moved.view.preview;
 
   removeLeafIn(doc, sourceLeafId);
   // The only way the tree is now empty is if `source` was the sole leaf, which

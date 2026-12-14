@@ -1,0 +1,237 @@
+// Sharing the work of an evaluation: deciding when a piece of it (pieces.ts) is worth
+// asking someone else for, asking, and adding what comes back.
+//
+// The evaluation that goes on here is never held up by any of this, or changed by it: it
+// draws its own scenarios as it always does. What is here only watches how that is going
+// and, when there is a lot left to do, asks for pieces of it. Whatever arrives is added,
+// and the evaluation here has that much less to do. If nothing ever arrives (nobody is
+// there, or something went wrong), the evaluation finishes by itself, as before.
+//
+// This file knows nothing of how a piece gets done elsewhere. It is handed an `ask` (see
+// asker, at the end, which is the one that uses the Tasks package).
+
+import type { Piece } from './pieces';
+import { pieceName, unpack } from './pieces';
+import type { PieceTaskResult } from './piece-task';
+import type { Found } from './remote';
+
+/** A piece that has been asked for. */
+export interface Asked {
+  /** What it found, or null if nothing will come of it (which is nobody's fault). Rejects if it went wrong. */
+  found: Promise<Found | null>;
+  /**
+   * Says that what it finds is no longer wanted here. `stale` says more: that it is no
+   * good to anyone any more (the sheet has changed), so it should be stopped even if it
+   * is being worked on.
+   */
+  drop(stale: boolean): void;
+}
+
+export interface ShareEnv {
+  ask(piece: Piece): Asked;
+  /** How many pieces can be worked on at once by whoever is there to do them (0: nobody is). */
+  slots(): number;
+  now?(): number;
+}
+
+/** How some work stands here. */
+export interface Progress {
+  /** Scenarios so far, of which `helped` came from pieces... */
+  n: number;
+  helped: number;
+  /** ...and how many there are to be. */
+  target: number;
+  done: boolean;
+}
+
+/** Work is left alone for this long: most of it is over before a piece could even be asked for. */
+export const WAIT_MS = 1_000;
+/**
+ * A piece is asked for only if working it out here would take at least this long.
+ * Asking has a cost that doesn't depend on the piece (it is listed, taken, started, and
+ * what it found is carried back: a few hundred milliseconds in all), so a piece that
+ * this machine does in less is quicker done here.
+ */
+export const MIN_PIECE_MS = 400;
+
+/**
+ * One kind of work (the sampling of a sheet, or a search for scenarios that match its
+ * filters) whose pieces are asked for while it goes on.
+ */
+export class SharedWork {
+  private make: ((k: number) => Piece | null) | null = null;
+  private size = 0;
+  /** Which work this is: what arrives for work that is over is not added. */
+  private work = 0;
+  /** The next piece to ask for. */
+  private next = 0;
+  private readonly out = new Set<Asked>();
+  /** When the stretch of work that is going on began, and how many scenarios had been drawn here by then. */
+  private since: { at: number; own: number } | null = null;
+  /** How the work stood when it was last seen (with what has arrived since added). */
+  private last: Progress | null = null;
+  /** Set when a piece went wrong: no more are asked for until the work changes. */
+  private broken = false;
+  /**
+   * Whether the work before this turned out to be worth asking for pieces of. If it did,
+   * this work's are asked for at once (it is most likely the same sheet, a little changed).
+   */
+  private eager = false;
+
+  constructor(
+    private readonly env: ShareEnv,
+    /** What to do with what the k-th piece found. */
+    private readonly add: (found: Found, k: number) => void,
+  ) {}
+
+  private now = () => this.env.now?.() ?? Date.now();
+
+  /**
+   * New work, in pieces of `size` scenarios: `make(k)` describes the k-th (null, when
+   * there are no more pieces than that to the work). Whatever was
+   * asked for the work before is let go of. `stale` says that the work before is no good
+   * to anyone any more (the sheet changed, as opposed to this page wanting other samples
+   * of the same sheet), so its pieces are stopped wherever they are being worked on.
+   *
+   * Work that follows work that was worth sharing (an edit to a sheet that is slow to
+   * sample, say) has its pieces asked for at once, without the wait. So has work that is
+   * `long` for certain: a count of many blocks, whose length is known before it begins.
+   */
+  begin(size: number, make: (k: number) => Piece | null, stale: boolean, long = false): void {
+    this.end(stale);
+    this.make = make;
+    this.size = size;
+    this.eager ||= long;
+  }
+
+  /** The work is over (or has changed): nothing more is asked for, and nothing that arrives is added. */
+  end(stale: boolean): void {
+    this.letGo(stale);
+    this.work++;
+    this.make = null;
+    this.last = null;
+    this.next = 0;
+    this.broken = false;
+  }
+
+  private letGo(stale: boolean): void {
+    for (const asked of this.out) asked.drop(stale);
+    this.out.clear();
+    this.since = null;
+  }
+
+  /** Called whenever how the work stands here is known anew: asks for pieces, if that would help. */
+  seen(progress: Progress): void {
+    const { n, helped, target, done } = (this.last = progress);
+    if (!this.make || this.broken) return;
+    const [now, own] = [this.now(), n - helped];
+    if (done) {
+      if (!this.since || now - this.since.at < WAIT_MS) this.eager = false; // (it was quick)
+      // (more may be wanted of the same work later: a run can be asked for more samples)
+      this.letGo(false);
+      return;
+    }
+    if (!this.since || own < this.since.own) this.since = { at: now, own };
+    const elapsed = now - this.since.at;
+    if (elapsed < WAIT_MS && !this.eager) return;
+    // How long a piece would take here, going by how the work has gone so far. (Work that
+    // has produced nothing in all this time is slow enough.)
+    const drawn = own - this.since.own;
+    const quick = drawn > 0 && (this.size * elapsed) / drawn < MIN_PIECE_MS;
+    if (elapsed >= WAIT_MS) this.eager = !quick;
+    if (quick) return;
+
+    // Pieces are asked for while there is a whole piece's worth left that nobody is on,
+    // and no more of them at once than can be worked on at once. The rest is done here.
+    const slots = this.env.slots();
+    let unclaimed = target - n - this.out.size * this.size;
+    while (unclaimed >= this.size && this.out.size < slots) {
+      const piece = this.make(this.next);
+      if (!piece) break;
+      this.ask(piece, this.next++);
+      unclaimed -= this.size;
+    }
+  }
+
+  private ask(piece: Piece, k: number): void {
+    const work = this.work;
+    const asked = this.env.ask(piece);
+    this.out.add(asked);
+    asked.found.then(
+      (found) => {
+        if (!this.out.delete(asked) || work !== this.work || found === null) return;
+        // (a piece that comes back empty-handed means the rest would too: a search that fails)
+        if (found.n === 0) return void (this.broken = true);
+        this.add(found, k);
+        // Whoever did this piece is free for the next, now: not when the work here next
+        // says how it stands, by which time it has taken what arrived into account.
+        const { last } = this;
+        if (last) this.seen({ ...last, n: last.n + found.n, helped: last.helped + found.n });
+      },
+      () => {
+        if (this.out.delete(asked) && work === this.work) this.broken = true;
+      },
+    );
+  }
+}
+
+// --- asking the Tasks package ---
+
+/** As much of the Tasks package's client as is used to ask for a piece. */
+export interface PieceTasks {
+  doWork(
+    repo: unknown,
+    request: { importUrl: string; input: unknown; key: string },
+    options: {
+      queue: string;
+      signal: AbortSignal;
+      until: AbortSignal;
+      onProgress(view: { state: string }): void;
+    },
+  ): Promise<unknown>;
+  findWhenThere(repo: unknown, url: string): Promise<{ doc(): { found?: Uint8Array } | undefined }>;
+  CANCELLED: string;
+  NOT_WAITED_FOR: string;
+}
+
+/**
+ * An `ask` that has a piece done as a task on `queue`, by the code at `code` (which is
+ * piece-task.ts, built).
+ *
+ * Everyone who has the sheet open asks for the same pieces under the same names, and a
+ * piece that several ask for at once is worked out once, for all of them. That is also
+ * why dropping a piece is done with care. One that is stale (the sheet has changed, which
+ * everyone will see) is stopped, wherever it has got to. Otherwise, one that nobody has
+ * started on is taken back (whoever else wanted it finds it gone, and asks for another),
+ * and one that is being worked on is left to finish, since someone else may be waiting
+ * for it: this page just stops waiting.
+ */
+export function asker(tasks: PieceTasks, repo: unknown, queue: string, code: string): ShareEnv['ask'] {
+  return (piece) => {
+    const [stop, leave] = [new AbortController(), new AbortController()];
+    let state = 'waiting';
+    const found = tasks
+      .doWork(
+        repo,
+        { importUrl: code, input: piece, key: pieceName(piece, code) },
+        { queue, signal: stop.signal, until: leave.signal, onProgress: (view) => (state = view.state) },
+      )
+      .then(
+        async (result) => {
+          const given = (result ?? {}) as Partial<{ n: number; found: string; matching: number }> satisfies Partial<PieceTaskResult>;
+          if (typeof given.matching === 'number') return { n: Number(given.n), rows: {}, matching: given.matching };
+          const where = given.found;
+          if (typeof where !== 'string') throw new Error('The piece came back without its scenarios.');
+          const bytes = (await tasks.findWhenThere(repo, where)).doc()?.found;
+          if (!(bytes instanceof Uint8Array)) throw new Error('The document of scenarios has none in it.');
+          return unpack(bytes);
+        },
+        (error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error);
+          if (message === tasks.CANCELLED || message === tasks.NOT_WAITED_FOR) return null;
+          throw error;
+        },
+      );
+    return { found, drop: (stale) => (stale || state === 'waiting' ? stop : leave).abort() };
+  };
+}
