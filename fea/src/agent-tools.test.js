@@ -18,7 +18,8 @@ import { normalizeSetup, MAX_MODES } from "./setup.js";
 import { unitsOf } from "./units.js";
 import { MATERIALS } from "./materials.js";
 import { studyTool, setupTool, runTool, resultsTool, stopTool, setupChanges, STATUS_PATH, MAX_FACES } from "./agent-tools.js";
-import { AGENT_TOOLS } from "./agent-meta.js";
+import { METHODS } from "./agent-meta.js";
+import { methods } from "./interface.js";
 
 // ---------------------------------------------------------------- fixtures
 
@@ -79,19 +80,15 @@ const snapshot = (...handles) => JSON.stringify({ docs: handles.map((h) => h.doc
 
 // ---------------------------------------------------------------- metadata
 
-describe("the plugin entries", () => {
-  it("are five, with JSON-only metadata and a loader each", async () => {
-    expect(AGENT_TOOLS.map((p) => p.id)).toEqual(["fea_study", "fea_setup", "fea_run", "fea_results", "fea_stop"]);
-    for (const p of AGENT_TOOLS) {
-      const { load, ...meta } = p;
-      expect(p.type).toBe("agent:tool");
-      expect(() => structuredClone(meta)).not.toThrow();
-      expect(["host", "worker"]).toContain(p.where);
-      expect(["read", "edit"]).toContain(p.risk);
-      expect(p.description.length).toBeGreaterThan(80);
-      const t = await load();
-      expect(typeof t.execute).toBe("function");
-      expect(typeof t.summarize({})).toBe("string");
+describe("the interface's methods", () => {
+  it("are seven, with JSON-only metadata", () => {
+    expect(Object.keys(METHODS)).toEqual(["study", "report", "link", "setup", "run", "results", "stop"]);
+    for (const [name, m] of Object.entries(METHODS)) {
+      expect(() => structuredClone(m)).not.toThrow();
+      expect(["host", "worker"]).toContain(m.where);
+      expect(["read", "edit"]).toContain(m.risk);
+      expect(m.description.length).toBeGreaterThan(80);
+      expect(typeof methods[name]).toBe("function");
     }
   });
   it("import nothing (src/index.js spreads them into the worker-evaluated plugin list)", () => {
@@ -99,16 +96,18 @@ describe("the plugin entries", () => {
   });
   it("declare every input the executors read", () => {
     const read = {
-      fea_study: ["study", "folder", "title", "part", "reread", "server", "select_run", "forget_runs", "faces", "facing"],
-      fea_setup: ["study", "analysis", "modes", "material", "mesh", "add_support", "update_support", "remove_support", "add_load", "update_load", "remove_load"],
-      fea_run: ["study"],
-      fea_results: ["runs", "study"],
-      fea_stop: ["runs"],
+      study: ["folder", "title", "part", "server", "faces", "facing"],
+      report: ["faces", "facing"],
+      link: ["title", "part", "reread", "server", "select_run", "forget_runs", "faces", "facing"],
+      setup: ["analysis", "modes", "material", "mesh", "add_support", "update_support", "remove_support", "add_load", "update_load", "remove_load"],
+      run: [],
+      results: ["runs"],
+      stop: ["runs"],
     };
-    for (const p of AGENT_TOOLS) expect(Object.keys(p.input_schema.properties).sort()).toEqual([...read[p.id]].sort());
+    for (const [name, m] of Object.entries(METHODS)) expect(Object.keys(m.args.properties).sort()).toEqual([...read[name]].sort());
   });
   it("list the units, materials and most modes the model takes", () => {
-    const setup = AGENT_TOOLS.find((p) => p.id === "fea_setup").input_schema.properties;
+    const setup = METHODS.setup.args.properties;
     expect(setup.material.anyOf[0].enum).toEqual(MATERIALS.map((m) => m.id));
     expect(setup.modes.maximum).toBe(MAX_MODES);
     const m = setup.material.anyOf[1].properties;
@@ -167,7 +166,7 @@ describe("fea_study", () => {
     const r = await studyTool.execute({ part: glbFile(repo, "stairs", stairs(40, 0.08, 0.08, 0.01)).url }, ctx);
     expect(r.text).toContain(`84 faces (of `);
     expect([...r.text.matchAll(/^ {2}face \d+:/gm)]).toHaveLength(MAX_FACES);
-    expect(r.text).toContain(`listed: the largest ${MAX_FACES} of 84, by area; fea_study { study, faces: "all" } lists every one`);
+    expect(r.text).toContain(`listed: the largest ${MAX_FACES} of 84, by area; fea_report { faces: "all" } lists every one`);
     // the ends and the floor and back wall are larger than any step: they are among those listed
     expect([...r.text.matchAll(/^ {2}face \d+: flat, 80 mm × /gm)].length).toBe(4);
     const all = text(await studyTool.execute({ study: r.doc.url, faces: "all" }, ctx));
@@ -238,8 +237,8 @@ describe("fea_setup", () => {
     expect(t).toMatch(/^Done: added a fixed support \[\w+\]; added a force \[\w+\]\./);
     expect(t).toMatch(/\[\w+\] “Fixed support”: fixed, on face 0 \(flat, 20 mm × 10 mm, facing −x\)\./);
     expect(t).toMatch(/\[\w+\] “Force”: force, 250 N down on 1 face: face 5 \(flat, 20 mm × 10 mm, facing \+x\)\./);
-    expect(t).toContain("Ready: fea_run { study } runs it.");
-    expect(t).toContain("6 faces (of 12 triangles): fea_study { study } lists them.");
+    expect(t).toContain("Ready: fea_run runs it.");
+    expect(t).toContain("6 faces (of 12 triangles): fea_report lists them.");
   });
   it("takes { value, unit }, points a force into its faces, and changes and removes by id", async () => {
     const s = await readyStudy();

@@ -150,46 +150,79 @@ function keysChanged() {
 
 /**
  * Find the account's LLM settings, once per page. Resolves true when they were
- * found, false when nothing answered in time and keys stay on this device — in
- * which case the next caller tries again.
+ * found, false when nothing answered within `timeoutMs` — keys are read from
+ * this device meanwhile, but the lookup goes on listening: the account can
+ * take far longer than that to arrive (a cold boot), and when it does it is
+ * adopted and every key listener hears of it. Giving up instead left a page
+ * reading an empty device for good while the account held its keys.
  */
 export function connectAccountKeys(
   element,
   repo,
   { timeoutMs = ACCOUNT_TIMEOUT_MS, storage = globalThis.localStorage } = {}
 ) {
-  accountLookup ??= new Promise((resolve) => {
-    let settled = false
+  if (accountSettings) return Promise.resolve(true)
+  if (accountLookup) return accountLookup
+  const lookup = new Promise((resolve) => {
+    let done = false
     let unsubscribe = () => {}
-    const settle = (handle) => {
-      if (settled) return
-      settled = true
+    const forget = () => {
+      if (accountLookup === lookup) accountLookup = null
+    }
+    const finish = (found) => {
+      if (done) return
+      done = true
       clearTimeout(timer)
       unsubscribe()
-      if (!handle) {
-        accountLookup = null
-        resolve(false)
-        return
-      }
-      accountSettings = handle
-      for (const providerId of [...listProviders().filter((provider) => !provider.signIn).map((provider) => provider.id), SEARCH_KEY_ID]) {
-        const local = localKey(providerId, storage)
-        if (local && !accountKey(providerId)) {
-          writeAccountKey(providerId, local)
-          writeLocalKey(providerId, null, storage)
-        }
-      }
-      handle.on("change", keysChanged)
-      keysChanged()
-      resolve(true)
+      // A lookup that failed lets the next caller try, from its own element.
+      if (!found) forget()
+      resolve(found)
     }
-    const timer = setTimeout(() => settle(null), timeoutMs)
+    // Answer in time, and let the next caller ask from its own element too;
+    // this subscription stays open, and whichever answer comes first is adopted.
+    const timer = setTimeout(() => {
+      forget()
+      resolve(false)
+    }, timeoutMs)
     unsubscribe = subscribe(element, { type: "patchwork:tool-storage", toolId: LLM_STORAGE_ID }, (url) => {
       if (!url) return
-      Promise.resolve(repo?.find(url)).then(settle, () => settle(null))
+      Promise.resolve(repo?.find(url)).then(
+        (handle) => {
+          if (done) return
+          if (!handle) return finish(false)
+          if (!accountSettings) adoptAccount(handle, storage)
+          finish(true)
+        },
+        () => finish(false)
+      )
     })
   })
+  accountLookup = lookup
   return accountLookup
+}
+
+/** Read from the account's settings from now on, moving across what this device held until then. */
+function adoptAccount(handle, storage) {
+  accountSettings = handle
+  for (const providerId of [...listProviders().filter((provider) => !provider.signIn).map((provider) => provider.id), SEARCH_KEY_ID]) {
+    const local = localKey(providerId, storage)
+    if (local && !accountKey(providerId)) {
+      writeAccountKey(providerId, local)
+      writeLocalKey(providerId, null, storage)
+    }
+  }
+  // The relay too: set on this device before the account answered, it belongs to the account.
+  try {
+    const local = JSON.parse(storage?.getItem(RELAY_LOCAL) ?? "null")
+    if (typeof local?.url === "string" && local.url) {
+      if (!handle.doc()?.[RELAY_FIELD]?.url) handle.change((d) => (d[RELAY_FIELD] = { url: local.url, key: local.key || "" }))
+      storage?.removeItem(RELAY_LOCAL)
+    }
+  } catch {
+    /* nothing readable kept here */
+  }
+  handle.on("change", keysChanged)
+  keysChanged()
 }
 
 /** Tests only: forget the account's settings. */

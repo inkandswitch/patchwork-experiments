@@ -275,7 +275,6 @@ describe("3. a check writes only what changes a value or a verdict", () => {
     code: "c1",
     runKey: "k1",
     outputs: [{ id: "out_m", value: { nominal: 60 }, part: "cell 1", line: 1, text: "out_m 60" }],
-    export: false,
     hits: [{ id: "in_a", use: "model", part: "cell 1", line: 1, text: "r.in_a" }],
     assigns: [],
     run: { status: "ok", finished: "t1", by: "agent", outputs: "k1", startHeads: ["n0"], imports: [{ docUrl: R, heads: ["h1"], as: "hook" }], reads: [{ docUrl: R, heads: ["h1"], as: "json", paths: [["in_a"]] }] },

@@ -3,7 +3,7 @@
 // automerge urls through the profile's module settings, this tab's pool is
 // started as a frame starts it, and a model is exported two ways:
 //
-//   1. as an agent does, through the `openscad_export` agent tool, to STL and
+//   1. as an agent does, through the `openscad_export` interface method, to STL and
 //      to 3MF: the file document arrives in the page with the model's bytes;
 //   2. as a person does, by pressing the editor's Download STL: the file is
 //      downloaded.
@@ -77,7 +77,7 @@ try {
       return P.getRegistry("patchwork:component").all().some((p) => p.id === "task-pool")
         && P.getRegistry("patchwork:library").has("tasks")
         && P.getRegistry("patchwork:tool").all().some((p) => p.id === "openscad")
-        && P.getRegistry("agent:tool").all().some((p) => p.id === "openscad_export");
+        && P.getRegistry("patchwork:skill").all().some((p) => p.id === "openscad-doc" && p.methods?.export);
     })()`, 120_000, 500);
     report.registeredAfterMs = Date.now() - t0;
     check("both packages install: the pool, the Tasks client, the OpenSCAD tool and its agent tool are registered", registered, report);
@@ -108,14 +108,15 @@ try {
   })()`);
 
   for (const format of ["stl", "3mf"]) {
-    const name = `the agent's openscad_export makes a ${format.toUpperCase()} file document, rendered in the pool`;
+    const name = `the openscad interface's export method makes a ${format.toUpperCase()} file document, rendered in the pool`;
     await part(name, async () => {
       const t0 = Date.now();
       const out = await b.js(`(async () => {
         const P = ${REGISTRY};
-        const loaded = await P.getRegistry("agent:tool").load("openscad_export");
-        const tool = loaded?.module?.execute ? loaded.module : loaded?.module?.default ?? loaded;
-        const res = await tool.execute({ url: ${J(urls.scad)}, format: ${J(format)} }, { repo: window.repo });
+        const loaded = await P.getRegistry("patchwork:skill").load("openscad-doc");
+        const impl = loaded?.module ?? loaded;
+        const handle = await window.repo.find(${J(urls.scad)});
+        const res = await impl.methods.export(handle, { format: ${J(format)} }, { repo: window.repo, actor: { kind: "person" } });
         const url = res.facts?.url;
         const file = url ? (await window.repo.find(url)).doc() : null;
         const bytes = file?.content instanceof Uint8Array ? file.content : null;

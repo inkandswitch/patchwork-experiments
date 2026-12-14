@@ -5,6 +5,8 @@ import {
   onKeyChange,
   connectAccountKeys,
   _resetAccountKeys,
+  readRelay,
+  writeRelay,
   signsIn,
   hasCredential,
   freshCredential,
@@ -124,6 +126,52 @@ describe("API keys", () => {
     const settings = fakeHandle({})
     expect(await connectAccountKeys(frame().element, repoWith(settings))).toBe(true)
     expect(settings.doc().openrouter.apiKey).toBe("sk-or-local")
+  })
+})
+
+describe("an account that answers late", () => {
+  /** A frame that answers tool storage only when told to. */
+  function lateFrame() {
+    const element = document.createElement("div")
+    document.body.append(element)
+    const ports = []
+    element.addEventListener("patchwork:subscribe", (event) => {
+      if (event.detail.selector.type === "patchwork:tool-storage") ports.push(event.detail.port)
+    })
+    return { element, answer: () => ports.forEach((port) => port.postMessage({ type: "change", value: SETTINGS })) }
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+  it("is still adopted after the lookup gave its answer, and every listener hears", async () => {
+    const settings = fakeHandle({ openrouter: { apiKey: "sk-or-account" }, agentFetchRelay: { url: "https://relay.example", key: "made-up" } })
+    const frame = lateFrame()
+    const heard = []
+    onKeyChange(() => heard.push(readKey("openrouter")))
+    expect(await connectAccountKeys(frame.element, repoWith(settings), { timeoutMs: 5 })).toBe(false)
+    expect([readKey("openrouter"), readRelay()]).toEqual([null, null])
+    frame.answer()
+    await settle()
+    expect([readKey("openrouter"), readRelay(), heard]).toEqual(["sk-or-account", { url: "https://relay.example", key: "made-up" }, ["sk-or-account"]])
+    expect(await connectAccountKeys(frame.element, repoWith(settings))).toBe(true)
+  })
+
+  it("takes a relay set on this device meanwhile, and never over the account's own", async () => {
+    writeRelay({ url: "https://device-relay.example", key: "device-key" })
+    const empty = fakeHandle({})
+    const frame = lateFrame()
+    await connectAccountKeys(frame.element, repoWith(empty), { timeoutMs: 5 })
+    frame.answer()
+    await settle()
+    expect([empty.doc().agentFetchRelay, localStorage.getItem("patchwork-agent:relay")]).toEqual([{ url: "https://device-relay.example", key: "device-key" }, null])
+
+    _resetAccountKeys()
+    writeRelay({ url: "https://device-relay.example", key: "device-key" })
+    const kept = fakeHandle({ agentFetchRelay: { url: "https://relay.example", key: "account-key" } })
+    const again = lateFrame()
+    await connectAccountKeys(again.element, repoWith(kept), { timeoutMs: 5 })
+    again.answer()
+    await settle()
+    expect([kept.doc().agentFetchRelay, readRelay()]).toEqual([{ url: "https://relay.example", key: "account-key" }, { url: "https://relay.example", key: "account-key" }])
   })
 })
 

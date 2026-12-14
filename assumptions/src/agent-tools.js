@@ -1,5 +1,6 @@
 /**
- * The register, handed to the agent: six `agent:tool` executors.
+ * The register's methods (the datatype interface, INTERFACES.md): each is
+ * `(handle, args, ctx)` on a register, or `(args, ctx)` for `create`.
  *
  * Their descriptions and schemas live in ../index.js as plain JSON (the agent
  * reads them before it loads anything); index.test.js keeps the two in step.
@@ -16,6 +17,11 @@
  *              read (check.js), so a changed model makes the result stale.
  *   support    computed from the evidence. There is no accept: people add
  *              claims and judgements, and the agent answers judgements.
+ *   verdicts   on a judged requirement, only a person (assumptions_set with
+ *              a person as the actor, or the view) or a fresh judge session
+ *              (assumptions_judge, through ctx.delegate) gives one; set
+ *              refuses the agent's. An agent verdict counts once the check
+ *              finds it in the judge session's recorded answer (judged.js).
  *
  * Every write is one Automerge change whose message names the agent session
  * and the why, and the register writes its results back in the same change.
@@ -23,7 +29,6 @@
 
 import { checkFolder, headsOf, plain, readSource, recordInputs, runRecord, settle } from "./check.js"
 import { AssumptionsDatatype } from "./datatype.js"
-import { EXPORT_FORMATS, renderExport } from "./export.js"
 import { parse } from "./formula.js"
 import { checkClaim } from "./quote.js"
 import {
@@ -42,21 +47,15 @@ import {
   peoplesMarks,
   pickValue,
 } from "./register.js"
+import { JUDGE_ANSWER, JUDGE_TOOLS, VERDICTS, entryReads, isImageDoc, isJudgedRequirement, judgeAnswered, judgeTask, judgedWords } from "./judged.js"
 import { SOURCE_KINDS } from "./support.js"
-import { checkText, detailText, readText, allProblems, structureText, PAGE } from "./text.js"
+import { adoptRegistry } from "./registry.js"
+import { checkText, detailText, readText, allProblems, structureText, standingText, judgedToDo, requirementSource, PAGE } from "./text.js"
 import { observedUse, scanProblems } from "./uses.js"
-import { constantsIn, driftIn, exportsIn, usesOf } from "./where.js"
+import { codeFingerprint, constantsIn, driftIn, usesOf } from "./where.js"
 import { isText, parseValue, sameValue } from "./values.js"
 
 // ---------------------------------------------------------------- helpers
-
-async function openRegister(ctx, url) {
-  if (!url) throw new Error("Pass `register`: the automerge: URL of an assumptions document (assumptions_create makes one).")
-  const handle = await ctx.repo.find(String(url).trim())
-  const doc = handle.doc()
-  if (doc?.["@patchwork"]?.type !== ASSUMPTIONS) throw new Error(`${url} is not an assumptions register.`)
-  return handle
-}
 
 async function newDoc(ctx) {
   return typeof ctx.repo.create2 === "function" ? await ctx.repo.create2() : ctx.repo.create()
@@ -83,12 +82,13 @@ function pinnedUrl(handle) {
 }
 
 /** The session a call is made in, as the agent's tool context gives it (`ctx.session`); none in a research step. */
-const sessionOf = (ctx) => ctx?.session?.url ?? null
+const sessionOf = (ctx) => ctx?.session?.url ?? ctx?.actor?.session ?? null
 
 const agentBy = (ctx) => ({ kind: "agent", session: sessionOf(ctx) })
 
 /** The change message: who (the agent, which session) and why. */
 function message(ctx, why) {
+  if (ctx?.actor?.kind === "person") return `person: ${why}`
   return `agent${sessionOf(ctx) ? ` ${sessionOf(ctx)}` : ""}: ${why}`
 }
 
@@ -112,48 +112,40 @@ async function sourceOnce(ctx, source, cache) {
 
 // ---------------------------------------------------------------- create
 
-export const create = {
-  async execute(input, ctx) {
-    if (!input.folder) throw new Error("Pass `folder`: the task folder this register serves. Where-used and the checks look there.")
-    const folder = await openFolder(ctx, input.folder)
-    const title = String(input.title ?? "").trim() || "Assumptions"
-    const handle = await newDoc(ctx)
-    handle.change(
-      (d) => {
-        AssumptionsDatatype.init(d)
-        d.title = title
-        d.scope = folder.url
-      },
-      { message: message(ctx, `make the register '${title}'`) },
-    )
-    fileInFolder(folder, { name: title, type: ASSUMPTIONS, url: handle.url })
-    return {
-      text: `Created the assumptions register '${title}': ${handle.url}, filed in ${folder.url}. Add entries with assumptions_set; check it with assumptions_check before you finish.`,
-      doc: { url: handle.url, name: title, kind: ASSUMPTIONS },
-    }
-  },
-  summarize(input) {
-    return `register · ${input?.title ?? "Assumptions"}`
-  },
+export async function create(input, ctx) {
+  if (!input.folder) throw new Error("Pass `folder`: the task folder this register serves. Where-used and the checks look there.")
+  const folder = await openFolder(ctx, input.folder)
+  const title = String(input.title ?? "").trim() || "Assumptions"
+  const purpose = String(input.purpose ?? "").trim()
+  const handle = await newDoc(ctx)
+  handle.change(
+    (d) => {
+      AssumptionsDatatype.init(d)
+      d.title = title
+      d.scope = folder.url
+      if (purpose) d.purpose = purpose
+    },
+    { message: message(ctx, `make the register '${title}'`) },
+  )
+  fileInFolder(folder, { name: title, type: ASSUMPTIONS, url: handle.url })
+  return {
+    text: `Created the assumptions register '${title}': ${handle.url}, filed in ${folder.url}.${purpose ? "" : " It has no purpose yet: give the job in a paragraph with assumptions_set (`purpose`)."} Add entries with assumptions_set; check it with assumptions_check and judge it with assumptions_judge before you finish.`,
+    doc: { url: handle.url, name: title, kind: ASSUMPTIONS },
+  }
 }
 
 // ---------------------------------------------------------------- read
 
-export const read = {
-  async execute(input, ctx) {
-    const handle = await openRegister(ctx, input.register)
-    const doc = handle.doc()
-    const evaluation = evaluate(doc)
-    const extra = scanProblems(doc, evaluation)
-    if (input.structure != null && input.structure !== false && input.structure !== "") return `${structureText(doc, evaluation, input.structure === true ? "all" : String(input.structure))}\n\n(${handle.url})`
-    const ids = Array.isArray(input.ids) && input.ids.length ? input.ids.map(String) : null
-    return `${readText(doc, evaluation, extra, { ids, prefix: input.prefix || null, detail: Boolean(input.detail), page: Number(input.page ?? 1) || 1 })}\n\n(${handle.url})`
-  },
-  summarize(input, output) {
-    const first = String(output ?? "").split("\n")[0]
-    if (input?.structure) return `read register structure${input.structure === true || input.structure === "all" ? "" : ` · ${input.structure}`}`
-    return `read register${input?.prefix ? ` · ${input.prefix}` : ""}${input?.ids?.length ? ` · ${input.ids.length} ids` : ""} · ${first.split(" · ").slice(1, 3).join(" · ")}`
-  },
+export async function read(handle, input, ctx) {
+  const doc = handle.doc()
+  const evaluation = evaluate(doc)
+  // The standing view (the interface's pin): pure and stable, so no URL or time is added.
+  if (input.view === "standing") return standingText(doc, evaluation)
+  if (input.view != null && input.view !== "") return `view is "standing", or left out.`
+  const extra = scanProblems(doc, evaluation)
+  if (input.structure != null && input.structure !== false && input.structure !== "") return `${structureText(doc, evaluation, input.structure === true ? "all" : String(input.structure))}\n\n(${handle.url})`
+  const ids = Array.isArray(input.ids) && input.ids.length ? input.ids.map(String) : null
+  return `${readText(doc, evaluation, extra, { ids, prefix: input.prefix || null, detail: Boolean(input.detail), page: Number(input.page ?? 1) || 1 })}\n\n(${handle.url})`
 }
 
 // ---------------------------------------------------------------- set
@@ -245,6 +237,7 @@ async function buildEntry(id, raw, existing, ctx, { at, sources }) {
             subject: c.subject ?? null,
             conditions: c.conditions ?? null,
             sourceKind: c.sourceKind ?? null,
+            sourceType: read?.type ?? null,
             origin: c.origin ?? null,
             verified: checked.claim.verified,
             reading: checked.claim.reading,
@@ -297,7 +290,8 @@ async function buildEntry(id, raw, existing, ctx, { at, sources }) {
         if (parsed.problem) return { problem: `${id}: unknown.range: ${parsed.problem}` }
         range = parsed.value
       }
-      entry.unknown = { range, settle: u.settle ?? null }
+      if (u.ask != null && u.ask !== "person") return { problem: `${id}: unknown.ask is "person" (only the person can settle it, and \`settle\` is the question for them), or left out for a research gap.` }
+      entry.unknown = { range, settle: u.settle ?? null, ...(u.ask === "person" ? { ask: "person" } : {}) }
       break
     }
     case "choice": {
@@ -362,157 +356,186 @@ async function buildEntry(id, raw, existing, ctx, { at, sources }) {
   return finish(false)
 }
 
-export const set = {
-  async execute(input, ctx) {
-    const handle = await openRegister(ctx, input.register)
-    const doc = handle.doc()
-    const at = headsOf(handle)
-    const list = Array.isArray(input.entries) ? input.entries : []
-    const remove = Array.isArray(input.remove) ? input.remove.map(String) : []
-    const answers = Array.isArray(input.answers) ? input.answers : []
-    if (!list.length && !remove.length && !answers.length) return "Nothing to do: pass `entries`, `remove` or `answers`."
+export async function set(handle, input, ctx) {
+  const doc = handle.doc()
+  const at = headsOf(handle)
+  const list = Array.isArray(input.entries) ? input.entries : []
+  const remove = Array.isArray(input.remove) ? input.remove.map(String) : []
+  const answers = Array.isArray(input.answers) ? input.answers : []
+  const verdicts = Array.isArray(input.verdicts) ? input.verdicts : []
+  const purpose = input.purpose === undefined || input.purpose === null ? null : String(input.purpose).trim()
+  if (!list.length && !remove.length && !answers.length && !verdicts.length && purpose === null) return "Nothing to do: pass `entries`, `remove`, `answers`, `verdicts` or `purpose`."
 
-    const original = plain(doc.entries ?? {})
-    const draft = plain(doc.entries ?? {})
-    const problems = []
-    const written = new Set()
-    const runs = new Set()
-    const sources = new Map()
-    for (const raw of list) {
-      const id = String(raw?.id ?? "").trim()
-      const idIssue = idProblem(id)
-      if (idIssue) {
-        problems.push(idIssue)
-        continue
-      }
-      const built = await buildEntry(id, raw, draft[id] ?? null, ctx, { at, sources })
-      if (built.problem) {
-        problems.push(built.problem)
-        continue
-      }
-      if (built.dropped?.length && !input.why) {
-        problems.push(`${id}: this drops a person's claim (${built.dropped.join(", ")}). Say why in \`why\`, or keep it by listing { key } in \`claims\`.`)
-        continue
-      }
-      draft[id] = built.entry
-      written.add(id)
-      if (built.run) runs.add(id)
+  const original = plain(doc.entries ?? {})
+  const draft = plain(doc.entries ?? {})
+  const problems = []
+  const written = new Set()
+  const runs = new Set()
+  const sources = new Map()
+  for (const raw of list) {
+    const id = String(raw?.id ?? "").trim()
+    const idIssue = idProblem(id)
+    if (idIssue) {
+      problems.push(idIssue)
+      continue
     }
-    const removed = []
-    for (const id of remove) {
-      if (!draft[id]) continue
-      if (peoplesMarks(draft[id]).length && !input.why) {
-        problems.push(`${id}: a person added evidence or judgement to it; removing it needs a \`why\`.`)
-        continue
-      }
-      delete draft[id]
-      removed.push(id)
+    const built = await buildEntry(id, raw, draft[id] ?? null, ctx, { at, sources })
+    if (built.problem) {
+      problems.push(built.problem)
+      continue
     }
+    if (built.dropped?.length && !input.why) {
+      problems.push(`${id}: this drops a person's claim (${built.dropped.join(", ")}). Say why in \`why\`, or keep it by listing { key } in \`claims\`.`)
+      continue
+    }
+    draft[id] = built.entry
+    written.add(id)
+    if (built.run) runs.add(id)
+  }
+  const removed = []
+  for (const id of remove) {
+    if (!draft[id]) continue
+    if (peoplesMarks(draft[id]).length && !input.why) {
+      problems.push(`${id}: a person added evidence or judgement to it; removing it needs a \`why\`.`)
+      continue
+    }
+    delete draft[id]
+    removed.push(id)
+  }
 
-    // Whole-register rules, on the draft. Refusing one entry can break
-    // another (a formula naming it), so repeat until nothing more is refused.
-    const revert = (id, why) => {
-      problems.push(why)
-      written.delete(id)
-      if (original[id]) draft[id] = plain(original[id])
-      else delete draft[id]
-    }
-    for (let changed = true; changed; ) {
-      changed = false
-      for (const [name, owners] of nameClashes(draft)) {
-        const mine = owners.find((o) => written.has(o))
-        if (mine) {
-          revert(mine, `${mine}: ${owners.filter((o) => o !== mine).join(", ")} would also export as ${name} (bounds export as id_min and id_max). Choose another id.`)
-          changed = true
-        }
-      }
-      const cycles = formulaCycles(draft)
-      for (const id of [...written]) {
-        const entry = draft[id]
-        if (cycles.has(id)) {
-          revert(id, `${id}: its formula would make a cycle (${[...cycles].join(" → ")}). Only model results may close a loop.`)
-          changed = true
-          continue
-        }
-        const names = entry.basis === "formula" ? parse(entry.formula).ids : entry.basis === "check" ? parse(entry.check).ids : entry.basis === "model" ? Object.keys(entry.model.inputs) : []
-        const appliesNames = entry.appliesIf ? parse(entry.appliesIf).ids : []
-        const missing = [...names, ...appliesNames].filter((name) => !draft[name])
-        if (missing.length) {
-          revert(id, `${id}: names ${missing.join(", ")}, which ${missing.length === 1 ? "isn't" : "aren't"} in the register. Add ${missing.length === 1 ? "it" : "them"} first: every number a model uses belongs here.`)
-          changed = true
-          continue
-        }
-        const notValues = names.filter((name) => draft[name]?.basis === "check" || (draft[name]?.basis === "choice" && isText(draft[name]?.choice?.value)))
-        if (entry.basis !== "model" && notValues.length) {
-          revert(id, `${id}: ${notValues.join(", ")} ${notValues.length === 1 ? "is" : "are"} not a number it can compute with.`)
-          changed = true
-          continue
-        }
-        if (entry.about && draft[entry.about]?.basis !== "choice") {
-          revert(id, `${id}: \`about\` names ${entry.about}, which ${draft[entry.about] ? "is not a decision" : "isn't in the register"}.`)
-          changed = true
-        }
+  // Whole-register rules, on the draft. Refusing one entry can break
+  // another (a formula naming it), so repeat until nothing more is refused.
+  const revert = (id, why) => {
+    problems.push(why)
+    written.delete(id)
+    if (original[id]) draft[id] = plain(original[id])
+    else delete draft[id]
+  }
+  for (let changed = true; changed; ) {
+    changed = false
+    for (const [name, owners] of nameClashes(draft)) {
+      const mine = owners.find((o) => written.has(o))
+      if (mine) {
+        revert(mine, `${mine}: ${owners.filter((o) => o !== mine).join(", ")} would also export as ${name} (bounds export as id_min and id_max). Choose another id.`)
+        changed = true
       }
     }
-
-    // A new model run records its inputs as they are now.
-    const models = [...written].filter((id) => runs.has(id) && draft[id].basis === "model")
-    if (models.length) {
-      const evaluation = evaluate({ entries: draft })
-      for (const id of models) recordInputs(draft[id], evaluation)
-    }
-
-    const answered = []
-    for (const a of answers) {
-      const entry = draft[a?.id]
-      const j = entry?.judgements?.find((x) => x.key === a.judgement)
-      if (!j) {
-        problems.push(`answers: no judgement '${a?.judgement}' on ${a?.id}. assumptions_read lists them under JUDGEMENTS TO ANSWER.`)
+    const cycles = formulaCycles(draft)
+    for (const id of [...written]) {
+      const entry = draft[id]
+      if (cycles.has(id)) {
+        revert(id, `${id}: its formula would make a cycle (${[...cycles].join(" → ")}). Only model results may close a loop.`)
+        changed = true
         continue
       }
-      if (!a.says) {
-        problems.push(`answers: say what you did or why the value stands (\`says\`).`)
+      const names = entry.basis === "formula" ? parse(entry.formula).ids : entry.basis === "check" ? parse(entry.check).ids : entry.basis === "model" ? Object.keys(entry.model.inputs) : []
+      const appliesNames = entry.appliesIf ? parse(entry.appliesIf).ids : []
+      const missing = [...names, ...appliesNames].filter((name) => !draft[name])
+      if (missing.length) {
+        revert(id, `${id}: names ${missing.join(", ")}, which ${missing.length === 1 ? "isn't" : "aren't"} in the register. Add ${missing.length === 1 ? "it" : "them"} first: every number a model uses belongs here.`)
+        changed = true
         continue
       }
-      answered.push({ id: a.id, key: j.key, answer: { says: String(a.says), by: agentBy(ctx), at: [...at] } })
+      const notValues = names.filter((name) => draft[name]?.basis === "check" || (draft[name]?.basis === "choice" && isText(draft[name]?.choice?.value)))
+      if (entry.basis !== "model" && notValues.length) {
+        revert(id, `${id}: ${notValues.join(", ")} ${notValues.length === 1 ? "is" : "are"} not a number it can compute with.`)
+        changed = true
+        continue
+      }
+      if (entry.about && draft[entry.about]?.basis !== "choice") {
+        revert(id, `${id}: \`about\` names ${entry.about}, which ${draft[entry.about] ? "is not a decision" : "isn't in the register"}.`)
+        changed = true
+      }
     }
+  }
 
-    if (!written.size && !removed.length && !answered.length) return `Nothing written.\n${problems.map((p) => `  ${p}`).join("\n")}`
+  // A new model run records its inputs as they are now.
+  const models = [...written].filter((id) => runs.has(id) && draft[id].basis === "model")
+  if (models.length) {
+    const evaluation = evaluate({ entries: draft })
+    for (const id of models) recordInputs(draft[id], evaluation)
+  }
 
-    const why = input.why ? String(input.why) : `set ${[...written].join(", ") || "nothing"}${removed.length ? `; remove ${removed.join(", ")}` : ""}${answered.length ? `; answer ${answered.length} judgement${answered.length === 1 ? "" : "s"}` : ""}`
-    handle.change(
-      (d) => {
-        if (!d.entries) d.entries = {}
-        for (const id of written) {
-          if (!d.entries[id]) d.entries[id] = {}
-          assignFields(d.entries[id], { ...draft[id], value: d.entries[id].value ?? null })
-        }
-        for (const id of removed) delete d.entries[id]
-        for (const { id, key, answer } of answered) {
-          const j = d.entries[id]?.judgements?.find((x) => x.key === key)
-          if (j) j.answer = answer
-        }
-        settle(d)
-      },
-      { message: message(ctx, why) },
-    )
+  const answered = []
+  for (const a of answers) {
+    const entry = draft[a?.id]
+    const j = entry?.judgements?.find((x) => x.key === a.judgement)
+    if (!j) {
+      problems.push(`answers: no judgement '${a?.judgement}' on ${a?.id}. assumptions_read lists them under JUDGEMENTS TO ANSWER.`)
+      continue
+    }
+    if (!a.says) {
+      problems.push(`answers: say what you did or why the value stands (\`says\`).`)
+      continue
+    }
+    answered.push({ id: a.id, key: j.key, answer: { says: String(a.says), by: agentBy(ctx), at: [...at] } })
+  }
 
-    const after = handle.doc()
-    const evaluation = evaluate(after)
-    const extra = scanProblems(after, evaluation)
-    const all = allProblems(evaluation, extra)
-    const out = [`Wrote ${written.size} entr${written.size === 1 ? "y" : "ies"}${removed.length ? `, removed ${removed.length}` : ""}${answered.length ? `, answered ${answered.length} judgement${answered.length === 1 ? "" : "s"}` : ""}.`]
-    out.push(`Read values with assumptions_read on ${handle.url}.`)
-    if (problems.length) out.push("", "Not written:", ...problems.map((p) => `  ${p}`))
-    const touched = all.filter((p) => written.has(p.id) || [...written].some((id) => evaluation.byId.get(p.id)?.leaves?.has(id)))
-    if (touched.length) out.push("", "Now:", ...touched.slice(0, 10).map((p) => `  ${p.kind.padEnd(8)} ${p.text}`))
-    if (touched.length > 10) out.push(`  ${touched.length - 10} more issues. Use assumptions_check for the full report.`)
-    return out.join("\n")
-  },
-  summarize(input) {
-    const n = (input?.entries ?? []).length
-    return `set ${n} entr${n === 1 ? "y" : "ies"}${input?.answers?.length ? ` · ${input.answers.length} answers` : ""}`
-  },
+  // Verdicts on judged requirements: a person's only. An agent that did the
+  // work can't mark it met; a fresh judge session does, through assumptions_judge.
+  const judged = []
+  if (verdicts.length && ctx?.actor?.kind !== "person") {
+    problems.push(`verdicts: only a person, or a fresh judge session (assumptions_judge), may judge a requirement; the session that does the work can't mark it met. Run assumptions_judge with the deliverables as \`evidence\`.`)
+  } else if (verdicts.length) {
+    const evaluation = evaluate({ entries: draft, scan: doc.scan })
+    for (const v of verdicts) {
+      const id = String(v?.id ?? "")
+      const entry = draft[id]
+      if (!entry || !isJudgedRequirement(entry, evaluation.byId.get(id)?.value)) {
+        problems.push(`verdicts: ${id || "(no id)"} is not a requirement judged by people: ${entry ? "a check decides it, or its value is a number a check reads" : "no such entry"}.`)
+        continue
+      }
+      if (!VERDICTS.includes(v.verdict)) {
+        problems.push(`verdicts: ${id}: verdict is one of ${VERDICTS.join(", ")}.`)
+        continue
+      }
+      if (v.verdict !== "met" && !String(v.says ?? "").trim()) {
+        problems.push(`verdicts: ${id}: say why (\`says\`): an ${v.verdict} verdict without a reason gives nobody anything to act on.`)
+        continue
+      }
+      judged.push({ id, verdict: v.verdict, says: String(v.says ?? "").trim() || null, reads: { entries: entryReads([id], evaluation.byId), docs: {} } })
+    }
+  }
+
+  const purposeChanged = purpose !== null && purpose !== (doc.purpose ?? "")
+  if (!written.size && !removed.length && !answered.length && !judged.length && !purposeChanged) return `Nothing written.\n${problems.map((p) => `  ${p}`).join("\n")}`
+
+  const why = input.why ? String(input.why) : [purposeChanged ? "set the purpose" : null, written.size ? `set ${[...written].join(", ")}` : null, removed.length ? `remove ${removed.join(", ")}` : null, answered.length ? `answer ${answered.length} judgement${answered.length === 1 ? "" : "s"}` : null, judged.length ? `judge ${judged.map((j) => `${j.id} ${j.verdict}`).join(", ")}` : null].filter(Boolean).join("; ")
+  handle.change(
+    (d) => {
+      if (purposeChanged) d.purpose = purpose || null
+      if (!d.entries) d.entries = {}
+      for (const id of written) {
+        if (!d.entries[id]) d.entries[id] = {}
+        assignFields(d.entries[id], { ...draft[id], value: d.entries[id].value ?? null })
+      }
+      for (const id of removed) delete d.entries[id]
+      for (const { id, key, answer } of answered) {
+        const j = d.entries[id]?.judgements?.find((x) => x.key === key)
+        if (j) j.answer = answer
+      }
+      for (const v of judged) {
+        const e = d.entries[v.id]
+        if (!e.judgements) e.judgements = []
+        const keys = new Set(e.judgements.map((j) => j.key))
+        e.judgements.push(plain({ key: nextKey("j", keys), by: { kind: "person", ...(ctx?.actor?.who ? { who: String(ctx.actor.who) } : {}) }, at: [...at], time: new Date().toISOString(), on: null, verdict: v.verdict, says: v.says, reads: v.reads }))
+      }
+      settle(d)
+    },
+    { message: message(ctx, why) },
+  )
+
+  const after = handle.doc()
+  const evaluation = evaluate(after)
+  const extra = scanProblems(after, evaluation)
+  const all = allProblems(evaluation, extra)
+  const out = [`${purposeChanged ? "Set the purpose. " : ""}Wrote ${written.size} entr${written.size === 1 ? "y" : "ies"}${removed.length ? `, removed ${removed.length}` : ""}${answered.length ? `, answered ${answered.length} judgement${answered.length === 1 ? "" : "s"}` : ""}${judged.length ? `, recorded ${judged.length} verdict${judged.length === 1 ? "" : "s"}` : ""}.`]
+  out.push(`Read values with assumptions_read on ${handle.url}.`)
+  if (problems.length) out.push("", "Not written:", ...problems.map((p) => `  ${p}`))
+  const touched = all.filter((p) => written.has(p.id) || [...written].some((id) => evaluation.byId.get(p.id)?.leaves?.has(id)))
+  if (touched.length) out.push("", "Now:", ...touched.slice(0, 10).map((p) => `  ${p.kind.padEnd(8)} ${p.text}`))
+  if (touched.length > 10) out.push(`  ${touched.length - 10} more issues. Use assumptions_check for the full report.`)
+  return out.join("\n")
 }
 
 // ---------------------------------------------------------------- check
@@ -533,7 +556,6 @@ export async function checkRegister(handle, repo, options = {}) {
   const text = checkText(doc, evaluation, extra, {
     constants: constantsIn(doc.scan, doc.entries),
     drift: driftIn(doc.scan, doc.entries),
-    exports: exportsIn(doc.scan),
     pinned: pinnedUrl(handle),
     heads: headsOf(handle),
     runs,
@@ -541,45 +563,176 @@ export async function checkRegister(handle, repo, options = {}) {
   return folderUrl ? text : `${text}\n\nThis register has no scope folder, so nothing was scanned; pass \`folder\`.`
 }
 
-export const check = {
-  async execute(input, ctx) {
-    const handle = await openRegister(ctx, input.register)
-    return checkRegister(handle, ctx.repo, { folderUrl: input.folder, signal: ctx.signal, message: message(ctx, "check") })
-  },
-  summarize(input, output) {
-    return `check register · ${String(output ?? "").split("\n")[0].split(" · ").slice(2, 4).join(" · ")}`
-  },
+export async function check(handle, input, ctx) {
+  return checkRegister(handle, ctx.repo, { folderUrl: input.folder, signal: ctx.signal, message: message(ctx, "check") })
+}
+
+// ---------------------------------------------------------------- judge
+
+const kept = (url) => /^automerge:/.test(String(url ?? ""))
+
+/**
+ * Judge the requirements no check decides, by a fresh session that did none
+ * of the work. The judge's task is built from the register alone — purpose,
+ * each requirement's words and where they come from, the evidence by name,
+ * images attached — never from the conversation that asked. `ctx.delegate`
+ * (the agent's) starts it with read tools and an answer schema; each verdict
+ * it answers is recorded as a judgement by that session, with the entries'
+ * values and the documents' code it read, and verified against the
+ * session's recorded answer, as the check does again later.
+ */
+export async function judge(handle, input, ctx) {
+  if (typeof ctx?.delegate !== "function") {
+    return { text: "Judging needs an agent that can start a fresh session to judge (a host that gives tools ctx.delegate), and this caller can't. A person can judge each requirement in the register's view: Requirements, then Met, Unmet or Unclear with why.", isError: true }
+  }
+  const doc = handle.doc()
+  const evaluation = evaluate(doc)
+  const entries = doc.entries ?? {}
+  const problems = []
+  let ids
+  if (Array.isArray(input.ids) && input.ids.length) {
+    ids = []
+    for (const raw of input.ids) {
+      const id = String(raw)
+      if (!entries[id]) problems.push(`${id}: no such entry`)
+      else if (!evaluation.byId.get(id)?.outcome?.judged) problems.push(`${id}: not judged: ${entries[id].basis === "check" ? "its check decides it (assumptions_check)" : "only a requirement without a check, whose value is words, is judged"}`)
+      else ids.push(id)
+    }
+    ids = [...new Set(ids)].sort()
+  } else ids = judgedToDo(doc, evaluation)
+  if (!ids.length) return problems.length ? `Nothing to judge.\n${problems.map((p) => `  ${p}`).join("\n")}` : "Nothing to judge: every requirement without a check has a verdict that counts and isn't stale."
+
+  const evidence = []
+  for (const raw of Array.isArray(input.evidence) ? input.evidence : []) {
+    const url = String(raw ?? "").trim()
+    if (!kept(url)) {
+      problems.push(`evidence: ${url || "(empty)"} is not a Patchwork document (an automerge: URL)`)
+      continue
+    }
+    let d = null
+    try {
+      d = (await ctx.repo.find(url)).doc()
+    } catch {}
+    if (!d) {
+      problems.push(`evidence: couldn't open ${url}`)
+      continue
+    }
+    evidence.push({ url, title: d.title || d.name || null, image: isImageDoc(d) })
+  }
+  const items = ids.map((id) => {
+    const entry = entries[id]
+    const ev = evaluation.byId.get(id)
+    return { id, text: entry.label || (typeof ev.value === "string" ? ev.value : "") || entry.note || "", source: requirementSource(entry, ev) }
+  })
+  // The words each requirement is judged by, as the judge is shown them: kept
+  // on the judge's own session (`about`) and on each verdict, so a verdict
+  // verifies only against a judge asked about these words of this register.
+  const words = Object.fromEntries(ids.map((id) => [id, judgedWords(entries[id])]))
+  const spec = {
+    title: `Judge: ${doc.title || "requirements"}`,
+    about: { register: String(handle.url).split("#")[0], words },
+    task: judgeTask({ title: doc.title, purpose: doc.purpose, items, evidence, registerUrl: handle.url }),
+    role: "judge",
+    tools: [...JUDGE_TOOLS],
+    answer: JUDGE_ANSWER,
+  }
+  let result
+  try {
+    ;[result] = await ctx.delegate([spec])
+  } catch (error) {
+    return { text: `The judge couldn't be started: ${error?.message ?? error}. Nothing was recorded.`, isError: true }
+  }
+  const session = result?.session ?? null
+  if (!result || result.error) return { text: `The judge ${result ? `stopped: ${result.error}` : "gave no result"}${session ? ` (session ${session})` : ""}. Nothing was recorded.`, isError: true }
+
+  // The verdicts asked for, the last per id; anything else the judge said is ignored.
+  const asked = new Set(ids)
+  const given = new Map()
+  for (const v of Array.isArray(result.answer?.verdicts) ? result.answer.verdicts : []) {
+    const id = String(v?.id ?? "")
+    if (asked.has(id) && VERDICTS.includes(v?.verdict)) given.set(id, v)
+  }
+  if (!given.size) return { text: `The judge answered no verdict for ${ids.join(", ")}${result.text ? `; it said: ${String(result.text).slice(0, 400)}` : ""}. Nothing was recorded. Judge session: ${session ?? "(none)"}.`, isError: true }
+
+  // What each verdict read, as it is now: entries' values, documents' code.
+  // Only documents with code are recorded, so a verdict goes stale when what
+  // it judged changes, not on every write to a session or a register.
+  const codes = new Map()
+  const codeNow = async (url) => {
+    if (!codes.has(url)) {
+      let record = null
+      try {
+        const found = await ctx.repo.find(url)
+        const code = found.doc() ? codeFingerprint(found.doc()) : null
+        if (code) record = { heads: headsOf(found), code }
+      } catch {}
+      codes.set(url, record)
+    }
+    return codes.get(url)
+  }
+  let sessionDoc = null
+  if (kept(session)) {
+    try {
+      sessionDoc = (await ctx.repo.find(session)).doc() ?? null
+    } catch {}
+  }
+  const records = []
+  for (const [id, v] of [...given].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const cited = (Array.isArray(v.entries) ? v.entries : []).map(String).filter((e) => entries[e])
+    const docsRead = (Array.isArray(v.docs) && v.docs.length ? v.docs : evidence.map((e) => e.url)).map((u) => String(u).split("#")[0]).filter(kept)
+    const docs = {}
+    for (const url of [...new Set(docsRead)].sort()) {
+      const record = await codeNow(url)
+      if (record) docs[url] = record
+    }
+    records.push({ id, verdict: v.verdict, says: String(v.says ?? "").trim() || null, reads: { entries: entryReads([id, ...cited], evaluation.byId), docs }, words: words[id], verified: sessionDoc ? judgeAnswered(sessionDoc, id, v.verdict, { register: handle.url, words: words[id] }) : false })
+  }
+  const at = headsOf(handle)
+  const time = new Date().toISOString()
+  handle.change(
+    (d) => {
+      for (const r of records) {
+        const e = d.entries?.[r.id]
+        if (!e) continue
+        if (!e.judgements) e.judgements = []
+        const keys = new Set(e.judgements.map((j) => j.key))
+        e.judgements.push(plain({ key: nextKey("j", keys), by: { kind: "agent", session }, at, time, on: null, verdict: r.verdict, says: r.says, reads: r.reads, words: r.words, ...(r.verified ? { verified: true } : {}) }))
+      }
+      settle(d)
+    },
+    { message: message(ctx, `judge ${records.map((r) => `${r.id} ${r.verdict}`).join(", ")} (judge session ${session ?? "unknown"})`) },
+  )
+  const out = [`Judged ${records.length} requirement${records.length === 1 ? "" : "s"}; judge session ${session ?? "(none)"}:`]
+  for (const r of records) out.push(`  ${r.id}: ${r.verdict}${r.verified ? "" : " (not verified: the judge session's recorded answer doesn't show it yet; assumptions_check verifies again)"}${r.says ? ` — ${r.says}` : ""}`)
+  const unanswered = ids.filter((id) => !given.has(id))
+  if (unanswered.length) out.push(`No verdict for: ${unanswered.join(", ")}.`)
+  if (problems.length) out.push("", "Not judged:", ...problems.map((p) => `  ${p}`))
+  return out.join("\n")
 }
 
 // ---------------------------------------------------------------- where
 
-export const where = {
-  async execute(input, ctx) {
-    const handle = await openRegister(ctx, input.register)
-    const folderUrl = input.folder || handle.doc().scope
-    if (!folderUrl) return "This register has no scope folder; pass `folder`."
-    await scanAndSave(handle, ctx, folderUrl)
-    const doc = handle.doc()
-    const evaluation = evaluate(doc)
-    const place = (u) => `${u.doc || "(doc)"}${u.part ? ` ${u.part}` : ""}:${u.line}`
-    if (input.id) {
-      const id = String(input.id)
-      if (!doc.entries[id]) return `No entry '${id}'.`
-      const lines = [`${id}: ${observedUse(id, doc.entries[id], evaluation.readers, doc.scan) ?? "not scanned"}`]
-      const inRegister = [...(evaluation.readers.get(id) ?? [])].filter((r) => r !== id)
-      lines.push(`  register: ${inRegister.length ? inRegister.join(", ") : "nothing reads it"}`)
-      for (const use of ["model", "prose"]) {
-        const hits = usesOf(doc.scan, id).filter((u) => u.use === use)
-        lines.push(`  ${use}: ${hits.length || "none"}`)
-        for (const u of hits.slice(0, 50)) lines.push(`    ${place(u)}  ${u.text}`)
-      }
-      return lines.join("\n")
+export async function where(handle, input, ctx) {
+  const folderUrl = input.folder || handle.doc().scope
+  if (!folderUrl) return "This register has no scope folder; pass `folder`."
+  await scanAndSave(handle, ctx, folderUrl)
+  const doc = handle.doc()
+  const evaluation = evaluate(doc)
+  const place = (u) => `${u.doc || "(doc)"}${u.part ? ` ${u.part}` : ""}:${u.line}`
+  if (input.id) {
+    const id = String(input.id)
+    if (!doc.entries[id]) return `No entry '${id}'.`
+    const lines = [`${id}: ${observedUse(id, doc.entries[id], evaluation.readers, doc.scan) ?? "not scanned"}`]
+    const inRegister = [...(evaluation.readers.get(id) ?? [])].filter((r) => r !== id)
+    lines.push(`  register: ${inRegister.length ? inRegister.join(", ") : "nothing reads it"}`)
+    for (const use of ["model", "prose"]) {
+      const hits = usesOf(doc.scan, id).filter((u) => u.use === use)
+      lines.push(`  ${use}: ${hits.length || "none"}`)
+      for (const u of hits.slice(0, 50)) lines.push(`    ${place(u)}  ${u.text}`)
     }
-    return whereText(doc, evaluation, { page: Number(input.page ?? 1) || 1 })
-  },
-  summarize(input) {
-    return `where used${input?.id ? ` · ${input.id}` : ""}`
-  },
+    return lines.join("\n")
+  }
+  return whereText(doc, evaluation, { page: Number(input.page ?? 1) || 1 })
 }
 
 /**
@@ -609,58 +762,14 @@ function detailHeader(doc) {
   return `${Object.keys(s?.docs ?? {}).length} documents in the scan (${s?.read ?? 0} read now, ${s?.reused ?? 0} unchanged)${s?.truncated ? "; stopped early: too many documents" : ""}.`
 }
 
-// ---------------------------------------------------------------- export
+export { detailText }
 
-export const exportTool = {
-  async execute(input, ctx) {
-    const handle = await openRegister(ctx, input.register)
-    const doc = handle.doc()
-    const format = input.format ?? "json"
-    const spec = EXPORT_FORMATS[format]
-    if (!spec) return `format is one of ${Object.keys(EXPORT_FORMATS).join(", ")}.`
-    const evaluation = evaluate(doc)
-    const entries = Object.fromEntries(
-      Object.entries(doc.entries ?? {}).map(([id, entry]) => {
-        const ev = evaluation.byId.get(id)
-        return [id, { ...plain(entry), value: ev?.value ?? null, support: ev?.support ?? null, confidence: ev?.confidence ?? null }]
-      }),
-    )
-    const content = renderExport(entries, { format, title: doc.title, registerUrl: handle.url })
-    const name = input.name || `${doc.title || "assumptions"}.${spec.extension}`
-
-    let target = input.into ? await ctx.repo.find(String(input.into).trim()) : null
-    const folderUrl = input.folder || doc.scope
-    const folder = !target && folderUrl ? await openFolder(ctx, folderUrl) : null
-    if (folder) {
-      const same = folder.doc().docs.find((d) => d.name === name)
-      if (same) target = await ctx.repo.find(same.url)
-    }
-    let made = false
-    if (!target) {
-      if (!folderUrl) return "Pass `folder` or `into`: there is nowhere to put the export."
-      target = await newDoc(ctx)
-      made = true
-    }
-    target.change(
-      (d) => {
-        if (made) d["@patchwork"] = { type: "file" }
-        d.name = name
-        d.extension = spec.extension
-        d.mimeType = spec.mimeType
-        d.content = content
-        d.generatedFrom = { register: handle.url, heads: headsOf(handle) }
-      },
-      { message: message(ctx, `export the register as ${format}`) },
-    )
-    if (made) fileInFolder(folder, { name, type: "file", url: target.url })
-    return {
-      text: `${made ? "Exported" : "Updated"} '${name}' (${target.url}) from ${Object.keys(entries).length} entries. Models read their numbers from it by entry id; export again after the register changes.`,
-      doc: { url: target.url, name, kind: "file" },
-    }
-  },
-  summarize(input) {
-    return `export register · ${input?.format ?? "json"}`
-  },
+/** The interface's methods by name, as load() hands them to the agent, the panel and code. */
+/** Each method, first taking the host's datatype registry from its context when it gives one (registry.js adoptRegistry). */
+const adopting = (fn) => (...args) => {
+  adoptRegistry(args.at(-1)?.datatypes)
+  return fn(...args)
 }
 
-export { detailText }
+export const methods = Object.fromEntries(Object.entries({ create, read, set, check, judge, where }).map(([name, fn]) => [name, adopting(fn)]))
+

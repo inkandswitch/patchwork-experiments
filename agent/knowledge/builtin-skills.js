@@ -761,7 +761,7 @@ that they would not want sitting in a folder.`,
       "Plan backward from the user's outcome, compare candidate solutions, and coordinate steps as evidence comes in.",
     body: `# Running workflows
 
-\`workflow_start\` hands a job to several agent sessions at once — each step its
+\`workflow_create\` hands a job to several agent sessions at once — each step its
 own session, on its own model, running in parallel where it can and in order
 where one step needs another's result. Each step costs a session. Do a job
 yourself when a few tool calls suffice.
@@ -846,8 +846,9 @@ need.
 
 ## Fanning out, and finishing
 
-\`workflow_start\` returns at once; you are woken as steps finish, with their
-results. Use \`workflow_add_steps\` when a finding makes further work worthwhile.
+\`workflow_create\` returns at once; you are woken as steps finish, with their
+results. Add steps with \`workflow_change\` (op add) when a finding makes
+further work worthwhile; its ops apply all or none.
 
 Compare the combined result with the original request. Link consequential
 claims to the evidence and version checked. Identify what still depends on
@@ -856,8 +857,8 @@ step; \`workflow_stop\` cancels steps or the whole thing.
 
 ## Changing the plan as you learn
 
-The plan is not fixed once started. \`workflow_edit_steps\` changes a step that
-has not started — most often its \`after\`, to wait on a step you added since.
+The plan is not fixed once started. \`workflow_change\` (op edit) changes a step
+that has not started — most often its \`after\`, to wait on a step you added since.
 
 **Nothing closed is final.** \`workflow_reopen\` takes any step that finished,
 failed or was cancelled back to work, in its own session, from where it was,
@@ -871,7 +872,7 @@ do differently. A stopped workflow runs again. Say each time whether to
 - **false** when you expect the change not to matter downstream. Those steps
   are left alone, and once the reopened step finishes again they are **out of
   date**: you are told, the steps waiting on them are held, and you decide
-  each — reopen it, or \`workflow_keep\` it if its result still stands.
+  each — reopen it, or keep it (\`workflow_change\`, op keep) if its result still stands.
 
 A step can depend on one that failed or was cancelled: it waits, blocked, until
 that one is reopened and done.
@@ -894,9 +895,9 @@ circles spends its own allowance, not everyone's.
 
 **The step budgets are yours to allocate.** A step that spends its budget stops
 part-way and you are woken; the person is not asked. Look at its session and
-decide, with a reason: \`workflow_budget { step, add, why }\` to let it carry on
+decide, with a reason: \`workflow_change\` with \`{ op: "budget", step, add, why }\` to let it carry on
 if it was making progress and has work left, \`workflow_stop\` if it was not, or
-\`workflow_add_steps\` to do the rest differently — a narrower question, a
+an add op to do the rest differently — a narrower question, a
 stronger tier. Extending out of what the cap has left needs no one's leave;
 \`workflow_status\` shows what is left. Only going past the cap is the
 person's call, and asking for more than is left is how you put that to them.
@@ -1281,5 +1282,25 @@ call something — that is \`ask_user\`, not a search.
 When the user refers to something by name — "the budget doc", "my recipes" —
 search before asking. When a search finds nothing, say what you searched rather
 than guessing.`,
+  },
+  {
+    name: "delegating",
+    description: "Hand a bounded subtask to a fresh session and use what it answers; or, as a delegate, answer.",
+    body: `# Delegating
+
+\`delegate\` hands up to four subtasks to fresh sessions at once and waits for
+what each answers. Use it when a piece of work would fill this conversation
+with material the job does not need afterwards: a long source to read and
+report on, a question to research, an approach to try.
+
+A child sees nothing of this conversation. Its \`task\` is all it has: say what
+to do, name the documents by URL, and say what to answer with. It cannot ask
+the person or delegate further, runs only tools that work without the page,
+and spends from this session's budget. Its session stays, so its work can be
+checked; quote what it found, with the source it cites, rather than its
+conclusion alone.
+
+**As a delegate**, when you are given an answer shape, give the answer with
+\`delegation_answer\` once you are done, then end with one short line.`,
   },
 ]

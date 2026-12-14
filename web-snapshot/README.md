@@ -15,13 +15,14 @@ It is its own package, with no build step. It registers:
 |---|---|---|
 | `patchwork:datatype` | `web-snapshot` | a page kept as it looked |
 | `patchwork:tool` | `web-snapshot` | that page, shown inert; an empty one is where a person captures one |
-| `agent:tool` | `web_capture` | the capture, for the agent and its research steps |
+| `patchwork:skill` | `web-snapshot` | the datatype's interface: its documentation and one `create` method, `capture` (tool `web_capture`), for the agent and its research steps |
 
 `index.js` imports nothing; every plugin's code is behind a dynamic `import()`
 in its `load()`, so the entry evaluates in Patchwork's worker and loads from an
-`automerge:` URL. The `agent:tool` entry carries its description and schema as
+`automerge:` URL. The interface entry carries its method's description and schema as
 plain JSON, because the agent reads them before loading anything; a test holds
-them equal to the module's.
+it to the contract (`interface-contract.js` is a copy of the agent's
+`interfaces/contract.js`).
 
 A snapshot is an ordinary document, filed in the folder of the work it belongs
 to — a project's folder, a workflow's Sources folder — like any other.
@@ -199,7 +200,7 @@ refuses. It is the only place in the package that names the platform's
 ### By the agent
 
 When this package is installed, the agent finds **`web_capture`** `{url,
-again?, render?, maxBytes?}` in the `agent:tool` registry. It makes a new
+again?, render?, maxBytes?}` as the `capture` method of the `web-snapshot` interface (tool prefix `web`). It makes a new
 snapshot through the agent's repo. It is asked about and granted like
 `web_fetch` (the agent's `GRANT_GROUPS` puts it with the web). A snapshot it
 keeps is recorded in the conversation, so capturing the same page again
@@ -216,7 +217,7 @@ capture of a page any research step already captured answers from the ledger.
 
 ## `scoped: true`, and what it promises
 
-The `agent:tool` entry says `scoped: true`. That is this package's word to the
+The `capture` method says `scoped: true`. That is this package's word to the
 agent that `web_capture` works only through the context it is handed:
 
 - it reaches the network only through `ctx.fetchImpl`, a guarded fetch, and

@@ -43,9 +43,11 @@ import { settleDebris, markReconnecting } from "../session/recovery.js"
 import { makeTurn, noticeBlock } from "../session/blocks.js"
 import { WHERE, unknownBlocks, versionStanding, DEFAULT_PROVIDER_ID } from "../session/schema.js"
 import { needsWork, prepareRun, fullContext } from "./runner.js"
-import { run as runLoop, OUTCOME } from "./loop.js"
+import { sessionCapabilities } from "../session/capabilities.js"
+import { run as runLoop, OUTCOME, spentDollars } from "./loop.js"
 import { guardedStore, handleStore } from "./store.js"
 import { recordingEvents } from "./events.js"
+import { makeDelegate } from "./delegate.js"
 import { asInterruption, reconnectDelay, onOnline } from "../net/network.js"
 import { Automerge, AutomergeRepo } from "../host/modules.js"
 
@@ -118,6 +120,8 @@ export async function runBurst(ctx, opts) {
   const guarded = guardedStore(store, { signal: controller.signal, settled: ctx.settled })
 
   const own = []
+  // The provider the last preparation got: its checkpoint bounds what children may spend.
+  let currentProvider = null
   const record = (hashes) => {
     const fresh = (hashes ?? []).filter((hash) => !own.includes(hash))
     if (!fresh.length) return
@@ -241,7 +245,7 @@ export async function runBurst(ctx, opts) {
           flushMs: opts.flushMs,
           maxTurns: MAX_TURNS,
           stillOurs,
-          boundary: () => boundary(prepared.toolset),
+          boundary: () => boundary(prepared),
         })
       } catch (err) {
         result = failed(err)
@@ -256,6 +260,12 @@ export async function runBurst(ctx, opts) {
         continue
       }
       reconnects = 0
+      // What the session may be offered changed mid-run: prepare its tools
+      // again, from the session as it now is, and go on.
+      if (result.outcome === RETOOL) {
+        prepared = null
+        continue
+      }
       // Out of turns, not of budget: the burst goes on.
       if (result.outcome === OUTCOME.budgetExhausted && result.reason == null) continue
       // Work that arrived while the loop ran (a message during the reply) is
@@ -280,10 +290,16 @@ export async function runBurst(ctx, opts) {
     // Its tools' events only record (kernel/events.js recordingEvents): a
     // watch is written into the session and the page showing it listens.
     const base = { events: recordingEvents(), ...(opts.context ?? {}), repo }
+    // Delegation (kernel/delegate.js), for every tool of a full session that
+    // is not itself a delegate: never a research step's, whose tools must
+    // reach nothing of the person's, and depth one.
+    const doc = store.doc()
+    if (!doc.scope && !doc.delegation) base.delegate = delegateFor()
     const fullCtx = fullContext(base, guarded, { record })
     const built = await prepareRun(store.doc(), { ctx: base, store: guarded, fullCtx, builtins: opts.builtins ?? [], plugins: opts.plugins ?? (async () => []), buildToolset: opts.buildToolset ?? null })
     if (!store.doc().scope && base.rootFolderUrl) await maintainSessionFolder(repo, guarded, base.rootFolderUrl)
     const provider = await opts.getProvider()
+    currentProvider = provider
     let modelInfo = null
     if (opts.getModelInfo) {
       try {
@@ -293,13 +309,48 @@ export async function runBurst(ctx, opts) {
         modelInfo = null
       }
     }
-    return { ...built, provider, modelInfo }
+    return { ...built, provider, modelInfo, capabilities: capabilityKey(store.doc()) }
+  }
+
+  /**
+   * `ctx.delegate`: each child a nested burst of this task's run, on this
+   * loop's signal, its own writes counted as this run's, with this burst's
+   * options but its own session and none of the account's filing.
+   */
+  function delegateFor() {
+    return makeDelegate({
+      repo,
+      parentUrl: opts.session,
+      parentDoc: () => store.doc(),
+      signal: controller.signal,
+      needsWork: (doc) => needsWork(doc),
+      // What the parent may still spend, in dollars, when it has a dollar
+      // budget: its own, else its provider's checkpoint (kernel/loop.js checkBudget).
+      remaining: () => {
+        const doc = store.doc()
+        const limit = Number.isFinite(doc?.config?.budget) ? doc.config.budget : (currentProvider?.limits?.sessionDollars ?? null)
+        return limit == null ? null : limit - spentDollars(doc)
+      },
+      // Money spent is recorded even past a stop or a cancel, where the
+      // guarded store refuses: it was spent, and the budget must count it.
+      recordSpend: (cost) =>
+        store.change((d) => {
+          if (!d.usage) d.usage = { in: 0, out: 0, turns: 0 }
+          d.usage.delegated = (d.usage.delegated ?? 0) + cost
+        }),
+      runChild: (url, { subject = null } = {}) =>
+        runBurst(
+          { ...ctx, signal: controller.signal, progress: (p) => record(p?.own ?? []), log: (line) => ctx.log?.(`↳ ${line}`) },
+          { ...opts, session: url, heads: null, context: { ...(opts.context ?? {}), subject, rootFolderUrl: null } },
+        ),
+    })
   }
 
   /** The loop's look at the top of a turn: stand back, or settle what other runs left. */
-  async function boundary(toolset) {
+  async function boundary({ toolset, capabilities }) {
     const look = await standBack()
     if (look.ended) return { outcome: look.ended, reason: null }
+    if (capabilityKey(store.doc()) !== capabilities) return { outcome: RETOOL, reason: null }
     let settled
     const ran = guarded.change((d) => {
       settled = settleDebris(d, run, { ownRun: (other) => look.runs.has(other), rerun: (call) => toolset.get(call.tool)?.risk === "read" })
@@ -326,6 +377,13 @@ export async function runBurst(ctx, opts) {
     return { outcome: OUTCOME.error, reason: message }
   }
 }
+
+/** A turn's top found the session's capabilities changed (the Workflows switch), or its subject: its tools are prepared again. */
+const RETOOL = "retool"
+
+/** What a session can be offered, as a key: its toolset is built for this. */
+// The subject too: a session attached to another document is offered that document's interface.
+const capabilityKey = (doc) => `${[...sessionCapabilities(doc, { scoped: !!doc?.scope })].sort().join(",")}|${doc?.subject ?? ""}`
 
 /** A url without its heads. */
 const bare = (url) => (url == null ? null : String(url).split("#")[0])

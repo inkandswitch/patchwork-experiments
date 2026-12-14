@@ -12,7 +12,7 @@ import { describe, it, expect } from "vitest"
 import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { plugins } from "./index.js"
-import { webCapture } from "./web-capture.js"
+import { interfaceErrors, toolIdOf } from "./interface-contract.js"
 import { WebSnapshotDatatype } from "./snapshot/datatype.js"
 import { SnapshotView } from "./snapshot/view.js"
 
@@ -21,7 +21,7 @@ const read = (file) => readFileSync(join(here, file), "utf8")
 
 describe("the plugins", () => {
   it("are these, and only these", () => {
-    expect(plugins.map((p) => `${p.type} ${p.id}`)).toEqual(["patchwork:datatype web-snapshot", "patchwork:tool web-snapshot", "agent:tool web_capture"])
+    expect(plugins.map((p) => `${p.type} ${p.id}`)).toEqual(["patchwork:datatype web-snapshot", "patchwork:tool web-snapshot", "patchwork:skill web-snapshot"])
   })
 
   it("have nothing but load() as a function, so they survive the structured clone", () => {
@@ -38,51 +38,33 @@ describe("the plugins", () => {
     for (const [, specifier] of code.matchAll(/import\(\s*["']([^"']+)["']\s*\)/g)) expect(specifier).toMatch(/^\.\//)
   })
 
-  it("web_capture: the entry's description, schema, tier, risk and declaration are the module's", async () => {
-    const entry = plugins.find((p) => p.type === "agent:tool" && p.id === "web_capture")
-    const fields = (t) => [t.name, t.description, t.input_schema, t.where, t.risk, t.scoped]
-    expect(fields(entry)).toEqual(fields(webCapture))
-    // Declared at the top level, as plain JSON: the agent reads it before loading anything.
-    expect(entry.scoped).toBe(true)
-    // What the agent's registry hands back from load(): the module, with an
-    // execute and its own summarize.
+  it("web-snapshot is a valid interface whose tool id is web_capture, and its code is there", async () => {
+    const entry = plugins.find((p) => p.type === "patchwork:skill")
+    expect(interfaceErrors(entry)).toEqual([])
+    expect(Object.keys(entry.methods).map((m) => toolIdOf(entry, m))).toEqual(["web_capture"])
     const loaded = await entry.load()
-    expect(loaded).toBe(webCapture)
-    expect(typeof loaded.execute).toBe("function")
-    expect(typeof loaded.summarize).toBe("function")
+    for (const name of Object.keys(entry.methods)) expect(typeof loaded.methods[name]).toBe("function")
+    expect(typeof loaded.documentation).toBe("string")
+    const method = entry.methods.capture
+    expect([method.kind, method.where, method.risk, method.scoped, method.group]).toEqual(["create", "worker", "external", true, "web"])
   })
 
-  // The agent's own tools are held to these in its documentation.test.js;
-  // this one is not its own, so it is held to them here. The tool
-  // description is all the model reads.
   describe("web_capture explains itself to the model", () => {
-    const properties = Object.entries(webCapture.input_schema.properties)
+    const method = plugins.find((p) => p.type === "patchwork:skill").methods.capture
+    const properties = Object.entries(method.args.properties)
 
     it("has a description with something in it", () => {
-      expect(webCapture.description.length).toBeGreaterThan(40)
+      expect(method.description.length).toBeGreaterThan(40)
     })
 
-    it("documents every parameter", () => {
+    it("documents every parameter, names every required one", () => {
       expect(properties.filter(([, spec]) => !spec?.description?.trim()).map(([name]) => name)).toEqual([])
-    })
-
-    it("gives every parameter a type", () => {
-      expect(properties.filter(([, spec]) => !spec?.type && !spec?.oneOf).map(([name]) => name)).toEqual([])
-    })
-
-    it("names every required parameter among its properties", () => {
-      expect(webCapture.input_schema.type).toBe("object")
-      for (const name of webCapture.input_schema.required ?? []) expect(Object.keys(webCapture.input_schema.properties)).toContain(name)
-    })
-
-    it("declares a tier and a risk the agent knows, and asks like any fetch", () => {
-      expect(webCapture.where).toBe("worker")
-      expect(webCapture.risk).toBe("external")
+      for (const name of method.args.required ?? []) expect(Object.keys(method.args.properties)).toContain(name)
     })
 
     // A research step has neither of these; the description is read there too.
     it("names no tool a research step lacks", () => {
-      expect(webCapture.description).not.toMatch(/\b(source_file|doc_read|fs_write|web_import)\b/)
+      expect(method.description).not.toMatch(/\b(source_file|doc_read|fs_write|web_import)\b/)
     })
   })
 
@@ -121,7 +103,7 @@ describe("the plugins", () => {
 describe("the modules web_capture runs", () => {
   const CAPTURE = readdirSync(join(here, "capture")).filter((f) => f.endsWith(".js") && !f.endsWith(".test.js")).map((f) => `capture/${f}`)
   const MODULES = ["web-capture.js", "keep.js", "guard.js", "snapshot/datatype.js", ...CAPTURE]
-  const ALL = ["index.js", "ui.js", "snapshot/view.js", "snapshot/fetch.js", ...MODULES]
+  const ALL = ["index.js", "interface.js", "ui.js", "snapshot/view.js", "snapshot/fetch.js", ...MODULES]
 
   it("include the whole capture pipeline", () => {
     expect(CAPTURE.sort()).toEqual(["bytes", "charset", "crawl", "css", "freeze", "links", "scan", "sniff", "svg", "text"].map((m) => `capture/${m}.js`))

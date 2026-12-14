@@ -477,3 +477,79 @@ describe("checking from the view", () => {
     expect(register.doc().entries.pack_heat_W.value.nominal).toBe(61)
   })
 })
+
+describe("the job in the view", () => {
+  let jobHandle, jobElement, jobDispose
+  beforeEach(() => {
+    jobHandle = repo.create()
+    jobHandle.change((d) => {
+      AssumptionsDatatype.init(d)
+      d.title = "Bilge alarm"
+      d.purpose = "Warn before water reaches the batteries."
+      Object.assign(d.entries, {
+        ui_readable: { kind: "requirement", label: "Readable in direct sun", basis: "claims", claims: [claim("c1", "readable in direct sun", { quote: "The display must be readable in direct sun.", sourceKind: null, sourceType: "agent-session" })] },
+        site_shore_V: { kind: "fact", basis: "unknown", unknown: { range: null, settle: "Is shore power 230 V or 120 V?", ask: "person" } },
+        site_hull_kind: { kind: "fact", basis: "unknown", unknown: { range: null, settle: "find the survey" } },
+      })
+    })
+    jobElement = document.createElement("div")
+    document.body.append(jobElement)
+    jobDispose = AssumptionsView(jobHandle, jobElement, { repo })
+  })
+  afterEach(() => {
+    jobDispose?.()
+    jobElement.remove()
+  })
+  const submitForm = (form) => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
+  const tick = () => new Promise((r) => setTimeout(r, 0))
+
+  it("shows the purpose at the top, and a person edits it there", async () => {
+    expect(jobElement.querySelector("header p.purpose").textContent).toMatch(/^Warn before water reaches the batteries\. Edit purpose$/)
+    click(jobElement.querySelector("[data-purpose-edit]"))
+    const form = jobElement.querySelector('form[data-submit="purpose"]')
+    form.querySelector("textarea").value = "Warn early; not a pump controller."
+    submitForm(form)
+    await tick()
+    expect(jobHandle.doc().purpose).toBe("Warn early; not a pump controller.")
+    expect(jobElement.querySelector("header p.purpose").textContent).toMatch(/^Warn early; not a pump controller\./)
+  })
+
+  it("lists questions for the person, not research gaps, and answering one sets the entry", async () => {
+    const main = jobElement.querySelector("main").textContent
+    expect(main).toMatch(/Questions for you \(1\)/)
+    expect(main).toMatch(/QUESTION\s*site_shore_V Is shore power 230 V or 120 V\?/)
+    expect(main).not.toMatch(/QUESTION\s*site_hull_kind/)
+    click(jobElement.querySelector('[data-answer="site_shore_V"]'))
+    const form = jobElement.querySelector('form[data-submit="answer"]')
+    form.querySelector('[name="value"]').value = "230 V"
+    form.querySelector('[name="why"]').value = "European marina"
+    submitForm(form)
+    await tick()
+    const entry = jobHandle.doc().entries.site_shore_V
+    expect(entry).toMatchObject({ basis: "choice", kind: "decision", choice: { value: { nominal: 230 }, rationale: "European marina" } })
+    expect(entry.unknown).toBeUndefined()
+    expect(jobElement.querySelector("main").textContent).not.toMatch(/Questions for you/)
+  })
+
+  it("lists judged requirements with their outcome, and a person judges with a why", async () => {
+    click(jobElement.querySelector('[data-lens="requirements"]'))
+    const row = () => jobElement.querySelector('table.judged tr[data-id="ui_readable"]')
+    const cells = () => [...row().cells].map((td) => norm(td.textContent))
+    expect(cells()).toEqual(["UNJUDGED", 'ui_readable Readable in direct sunthe person said: "The display must be readable in direct sun."', "nobody yet", "", "Judge"])
+    click(row().querySelector("[data-judge]"))
+    const form = () => jobElement.querySelector('form[data-submit="verdict"]')
+    click(form().querySelector('[data-verdict="unmet"]'))
+    await tick()
+    expect(jobElement.querySelector(".panel .error").textContent).toMatch(/Say why/)
+    expect(jobHandle.doc().entries.ui_readable.judgements ?? []).toEqual([])
+    form().querySelector('[name="says"]').value = "washes out at noon"
+    form().querySelector('[name="who"]').value = "Ana"
+    click(form().querySelector('[data-verdict="unmet"]'))
+    await tick()
+    const entry = jobHandle.doc().entries.ui_readable
+    expect(entry.judgements[0]).toMatchObject({ by: { kind: "person", who: "Ana" }, on: null, verdict: "unmet", says: "washes out at noon", reads: { entries: { ui_readable: "readable in direct sun" }, docs: {} } })
+    expect(entry.outcome).toMatchObject({ result: "unmet", judged: true })
+    expect([cells()[0], cells()[2], cells()[3]]).toEqual(["UNMET", "Ana", "washes out at noon"])
+    for (const node of jobElement.querySelectorAll(".chip")) expect(node.textContent.trim()).toMatch(/^[A-Z?]+$/)
+  })
+})

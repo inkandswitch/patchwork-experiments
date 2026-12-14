@@ -113,6 +113,9 @@ export default async function sessionTask(input, ctx) {
     search: braveSearch({ key: () => keys.search, fetchImpl }),
     rootFolderUrl: account.rootFolderUrl ?? null,
     skillRegistry: plugins?.getRegistry("patchwork:skill") ?? null,
+    // The datatypes, for a method that reads a document as its type gives it
+    // (the register reading a session's words: asSource(doc, "txt")).
+    datatypes: plugins?.getRegistry("patchwork:datatype") ?? null,
     // Which package a plugin came from, for usage guides (knowledge/guides.js).
     packageOf,
     get subject() {

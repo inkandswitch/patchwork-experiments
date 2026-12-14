@@ -13,7 +13,8 @@ import { newRun, CASE_TYPE, RUN_TYPE, RUN_CODE } from "./protocol.js";
 import { installTasks, standInTasks } from "./test/tasks-stand-in.js";
 import { defaultSetup, normalizeSetup, waterProperties, G, KNOT } from "./setup.js";
 import { caseTool, setupTool, runTool, resultsTool, stopTool, setupPatch, STATUS_PATH, MAX_PARTS } from "./agent-tools.js";
-import { AGENT_TOOLS } from "./agent-meta.js";
+import { METHODS } from "./agent-meta.js";
+import { methods } from "./interface.js";
 import { plugins } from "./index.js";
 import { resultsTable, runFigures, weightOf, MAX_ROWS, MAX_ERROR } from "./results.js";
 import { floatAt, hullModel, readHull, parseMass, sinkageMeaning } from "./case-model.js";
@@ -82,36 +83,32 @@ async function newCase(more = {}) {
 
 // ---------------------------------------------------------------- metadata
 
-describe("the plugin entries", () => {
-  it("are registered by the package, once each, with JSON-only metadata", () => {
-    const ids = plugins.filter((p) => p.type === "agent:tool").map((p) => p.id);
-    expect(ids).toEqual(["openfoam_case", "openfoam_setup", "openfoam_run", "openfoam_results", "openfoam_stop"]);
-    for (const p of AGENT_TOOLS) {
-      const { load, ...meta } = p;
-      expect(() => structuredClone(meta)).not.toThrow();
-      expect(typeof load).toBe("function");
-      expect(["host", "worker"]).toContain(p.where);
-      expect(["read", "edit"]).toContain(p.risk);
-      expect(p.description.length).toBeGreaterThan(80);
+describe("the interface's methods", () => {
+  it("are seven, with JSON-only metadata", () => {
+    expect(Object.keys(METHODS)).toEqual(["case", "report", "link", "setup", "run", "results", "stop"]);
+    for (const [name, m] of Object.entries(METHODS)) {
+      expect(() => structuredClone(m)).not.toThrow();
+      expect(["host", "worker"]).toContain(m.where);
+      expect(["read", "edit"]).toContain(m.risk);
+      expect(m.description.length).toBeGreaterThan(80);
+      expect(typeof methods[name]).toBe("function");
     }
   });
-  it("load executors with execute and summarize", async () => {
-    for (const p of AGENT_TOOLS) {
-      const t = await p.load();
-      expect(typeof t.execute).toBe("function");
-      expect(typeof t.summarize).toBe("function");
-      expect(typeof t.summarize({})).toBe("string");
-    }
+  it("are registered by the package as one interface, and no agent:tool", () => {
+    expect(plugins.filter((p) => p.type === "agent:tool")).toEqual([]);
+    expect(plugins.filter((p) => p.type === "patchwork:skill").map((p) => p.id)).toEqual(["openfoam-case"]);
   });
   it("declare every input the executors read", () => {
     const read = {
-      openfoam_case: ["case", "folder", "title", "hull", "parts", "bow", "server", "reread"],
-      openfoam_setup: ["case", "analysis", "speed", "attitude", "float", "water", "temperature", "mesh", "iterations", "stop", "domain", "cores", "keep_volume", "start_from"],
-      openfoam_run: ["case", "speeds"],
-      openfoam_results: ["runs", "case"],
-      openfoam_stop: ["runs", "keep"],
+      case: ["folder", "title", "hull", "parts", "bow", "server"],
+      report: [],
+      link: ["title", "hull", "parts", "bow", "server", "reread"],
+      setup: ["analysis", "speed", "attitude", "float", "water", "temperature", "mesh", "iterations", "stop", "domain", "cores", "keep_volume", "start_from"],
+      run: ["speeds"],
+      results: ["runs"],
+      stop: ["runs", "keep"],
     };
-    for (const p of AGENT_TOOLS) expect(Object.keys(p.input_schema.properties).sort()).toEqual([...read[p.id]].sort());
+    for (const [name, m] of Object.entries(METHODS)) expect(Object.keys(m.args.properties).sort()).toEqual([...read[name]].sort());
   });
 });
 
@@ -144,7 +141,7 @@ describe("openfoam_case", () => {
     expect(t).toContain("Setup: Double body (no waves) · 6 kn (3.087 m/s) · coarse mesh");
     expect(t).toContain("Server: “Test queue”");
     expect(t).toContain("served by Test machine; nothing running.");
-    expect(t).toMatch(/Ready: openfoam_run \{ case \} asks for a run at 6 kn/);
+    expect(t).toMatch(/Ready: openfoam_run asks for a run at 6 kn/);
   });
   it("after the hull is kept, reads only the kept copy, which knows every part but holds the chosen ones", async () => {
     const { url } = await newCase();

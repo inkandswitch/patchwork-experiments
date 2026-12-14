@@ -98,10 +98,13 @@ export const DEFAULT_CONFIG = {
   // out because this module imports nothing; a test holds the two together.
   model: "gpt-6.2-sol",
   // Room for a long tool call — a whole file, a workflow's steps. At 8192 a
-  // real session's workflow_start was cut off mid-arguments and the turn was
+  // real session's workflow_create was cut off mid-arguments and the turn was
   // lost. Only what is generated is paid for; it is capped at each model's own
-  // limit.
-  params: { maxTokens: 16000 },
+  // limit. High effort is not a sampling knob but how far the model works a
+  // turn through: left to the ChatGPT plan's default, a greenhouse job thought
+  // about 120 tokens a request and settled for text sketches with a CAD tool
+  // in view. A model that takes no effort setting has it dropped, not sent.
+  params: { maxTokens: 16000, reasoning: { effort: "high" } },
   // On: a session can split a large job across several. The limits and the
   // tier models are the plan's defaults (workflow/plan.js) until set here.
   workflows: { enabled: true },

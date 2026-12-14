@@ -22,6 +22,7 @@ import { treeEnter, treeEntries, treeNode } from "../documents/tree.js"
 import { contentText } from "../documents/values.js"
 import { entryText } from "./markdown-folder.js"
 import { truncate } from "../documents/format.js"
+import { methodsText } from "../interfaces/discovery.js"
 
 /** Skills from a folder document: one subfolder per skill, each with SKILL.md. */
 export async function folderSkills(repo, folderUrl) {
@@ -161,6 +162,8 @@ export const skillList = {
 
 export const skillRead = {
   id: "skill_read",
+  // A skill that is a datatype's interface lists its methods and offers them (interfaces/discovery.js).
+  discoversActions: true,
   present: { verb: "read skill", detail: (i) => i.name ?? null, format: "markdown" },
   name: "Read a skill",
   description:
@@ -185,7 +188,11 @@ export const skillRead = {
       return `No skill '${input.name}'. Available: ${skills.map((s) => s.name).join(", ") || "(none)"}`
     }
     const body = skill.body ?? (await skill.loadBody())
-    return `# ${skill.name} (${skill.source})\n\n${body}`
+    const text = `# ${skill.name} (${skill.source})\n\n${body}`
+    // The manual of a datatype's interface: its methods, as this run has them, callable from the next request.
+    const methods = ctx.interfaceTools?.(skill.name) ?? []
+    if (!methods.length) return text
+    return { text: `${text}\n\n${methodsText(methods)}`, facts: { offeredTools: methods.map((t) => t.id) } }
   },
   summarize(input) {
     return `read skill ${input?.name}`

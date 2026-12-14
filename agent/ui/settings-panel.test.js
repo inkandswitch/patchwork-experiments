@@ -8,7 +8,7 @@ import chatgpt from "../providers/chatgpt.js"
 import { initSession } from "../session/schema.js"
 import { memoryStore } from "../kernel/store.js"
 import { writeCatalogue } from "../providers/catalogue.js"
-import { readKey, readRelay, SEARCH_KEY_ID } from "../providers/keys.js"
+import { readKey, readRelay, writeRelay, SEARCH_KEY_ID, connectAccountKeys, _resetAccountKeys } from "../providers/keys.js"
 import { TIERS, DEFAULT_TIER_MODELS } from "../workflow/plan.js"
 
 // The sessions here run on OpenRouter with an API key; the default provider
@@ -25,11 +25,20 @@ const session = (config = {}) => {
 const THINKER = { id: "lab/thinker", label: "Thinker", efforts: ["low", "high"], defaultEffort: "medium", maxOutput: 64000, defaults: { temperature: 1 }, tools: true }
 const PLAIN = { id: "lab/plain", label: "Plain", efforts: [], tools: true }
 
-beforeEach(() => localStorage.clear())
+beforeEach(() => {
+  _resetAccountKeys()
+  localStorage.clear()
+})
+
+/** As a person types: the value, and the input event. */
+const type = (input, value) => {
+  input.value = value
+  input.dispatchEvent(new Event("input"))
+}
 
 describe("what the panel shows of a session", () => {
   it("offers effort levels only once it knows the model", () => {
-    expect(settingsValue(session({ model: "lab/thinker" }), null).effort).toEqual({
+    expect(settingsValue(session({ model: "lab/thinker", params: {} }), null).effort).toEqual({
       options: [["", "model default"]],
       chosen: "",
       disabled: true,
@@ -51,7 +60,7 @@ describe("what the panel shows of a session", () => {
       disabled: false,
       note: "This model has no effort setting.",
     })
-    expect(settingsValue(session({ model: "lab/plain" }), [PLAIN]).effort.disabled).toBe(true)
+    expect(settingsValue(session({ model: "lab/plain", params: {} }), [PLAIN]).effort.disabled).toBe(true)
   })
 
   it("says what the model runs at, and what the session overrides, leaving out what has controls of its own", () => {
@@ -193,8 +202,8 @@ describe("the panel", () => {
     panel.toggle()
     const [key, relayKey, searchKey] = panel.element.querySelectorAll("input[type=password]")
     key.value = "sk-or-new"
-    q("input[type=url][placeholder^=https]").value = "https://relay.test"
-    relayKey.value = "relay-secret"
+    type(q("input[type=url][placeholder^=https]"), "https://relay.test")
+    type(relayKey, "relay-secret")
     searchKey.value = "brave-key"
     button(panel, "Save").click()
     expect([readKey("openrouter"), readKey(SEARCH_KEY_ID), readRelay(), keys]).toEqual(["sk-or-new", "brave-key", { url: "https://relay.test", key: "relay-secret" }, ["sk-or-new"]])
@@ -298,5 +307,97 @@ describe("signing in to ChatGPT from the panel", () => {
     q(".agent-chatgpt-waiting input").value = "http://127.0.0.1:1455/auth/callback?code=x&state=not-this-one"
     button(panel, "Connect").click()
     await vi.waitFor(() => expect(q(".agent-error").textContent).toMatch(/state does not match/))
+  })
+})
+
+describe("the relay, while the account is on its way", () => {
+  const RELAY = { url: "https://relay.example", key: "made-up-relay-key" }
+  /** The account's LLM settings, with just enough of a DocHandle. */
+  function account(initial) {
+    let doc = structuredClone(initial)
+    const listeners = new Set()
+    return {
+      doc: () => doc,
+      change(fn) {
+        fn(doc)
+        doc = structuredClone(doc)
+        for (const listener of [...listeners]) listener({ doc })
+      },
+      on: (event, fn) => event === "change" && listeners.add(fn),
+      off: (_event, fn) => listeners.delete(fn),
+    }
+  }
+  /** A frame that answers tool storage only when told to: the account arriving late. */
+  function lateFrame() {
+    const element = document.createElement("div")
+    document.body.append(element)
+    const ports = []
+    element.addEventListener("patchwork:subscribe", (event) => {
+      if (event.detail.selector.type === "patchwork:tool-storage") ports.push(event.detail.port)
+    })
+    return { element, answer: () => ports.forEach((port) => port.postMessage({ type: "change", value: "automerge:made-up-llm" })) }
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+  function open() {
+    const store = memoryStore(session())
+    const panel = createSettingsPanel({ store })
+    document.body.append(panel.element)
+    panel.render(store.doc())
+    panel.toggle()
+    const relayUrl = panel.element.querySelector("input[type=url][placeholder^=https]")
+    const relayKey = panel.element.querySelectorAll("input[type=password]")[1]
+    const save = () => [...panel.element.querySelectorAll("button")].find((b) => b.textContent === "Save").click()
+    return { panel, relayUrl, relayKey, save }
+  }
+
+  it("is shown when the account answers after the dialog opened, and Save without touching it keeps it", async () => {
+    const settings = account({ agentFetchRelay: RELAY })
+    const frame = lateFrame()
+    expect(await connectAccountKeys(frame.element, { find: async () => settings }, { timeoutMs: 5 })).toBe(false)
+    const { relayUrl, relayKey, save } = open()
+    expect([relayUrl.value, relayKey.placeholder]).toEqual(["", "Relay key, if it has one"])
+    frame.answer()
+    await settle()
+    expect([relayUrl.value, relayKey.placeholder]).toEqual([RELAY.url, "Relay key — saved; type to replace"])
+    save()
+    expect(settings.doc().agentFetchRelay).toEqual(RELAY)
+  })
+
+  it("a Save before the account answers leaves the account's relay alone", async () => {
+    const settings = account({ agentFetchRelay: RELAY })
+    const frame = lateFrame()
+    await connectAccountKeys(frame.element, { find: async () => settings }, { timeoutMs: 5 })
+    const { relayUrl, save } = open()
+    expect(relayUrl.value).toBe("")
+    save()
+    frame.answer()
+    await settle()
+    expect([settings.doc().agentFetchRelay, readRelay()]).toEqual([RELAY, { url: RELAY.url, key: RELAY.key }])
+  })
+
+  it("what the person types is not overwritten by the account answering, and is saved", async () => {
+    const settings = account({ agentFetchRelay: RELAY })
+    const frame = lateFrame()
+    await connectAccountKeys(frame.element, { find: async () => settings }, { timeoutMs: 5 })
+    const { relayUrl, save } = open()
+    type(relayUrl, "https://other-relay.example")
+    frame.answer()
+    await settle()
+    expect(relayUrl.value).toBe("https://other-relay.example")
+    save()
+    // A new address keeps the saved key when no new one is typed.
+    expect(settings.doc().agentFetchRelay).toEqual({ url: "https://other-relay.example", key: RELAY.key })
+  })
+
+  it("emptying the address, as a person does, clears it", async () => {
+    const settings = account({})
+    await connectAccountKeys(lateFrame().element, { find: async () => settings }, { timeoutMs: 5 }).then(() => {})
+    writeRelay(RELAY)
+    const { relayUrl, save } = open()
+    expect(relayUrl.value).toBe(RELAY.url)
+    type(relayUrl, "")
+    save()
+    expect(readRelay()).toBe(null)
   })
 })

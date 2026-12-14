@@ -1,5 +1,6 @@
-// openscad_export: an agent's way to export a model, beside a person's (the
-// editor's Download buttons). Both ask for the same task (task.ts) under the
+// The `export` method of the openscad interface (tool openscad_export): an
+// agent's way to export a model, beside a person's (the editor's Download
+// buttons). Both ask for the same task (task.ts) under the
 // same key, through client.ts, so an export a person already made of this
 // version is the one the agent gets, and the other way round. A host tool: it
 // asks through the Tasks client in a page.
@@ -10,12 +11,13 @@ import {EXPORT_FORMATS, isExportFormat, type ExportResult} from "./types"
 /** How long a call waits before returning with the export still going. */
 export const WAIT_MS = 120_000
 
-type Input = {url?: unknown; format?: unknown}
+type Input = {format?: unknown}
+type Handle = {url: string}
 type Ctx = {repo: any; signal?: AbortSignal}
 
-export async function execute(input: Input, ctx: Ctx, opts: {waitMs?: number; ask?: typeof exportViaTask} = {}) {
-	const url = input?.url
-	if (typeof url !== "string" || !url.startsWith("automerge:")) throw new Error("Give `url`, the automerge: url of an OpenSCAD document.")
+export async function exportModel(handle: Handle, input: Input, ctx: Ctx, opts: {waitMs?: number; ask?: typeof exportViaTask} = {}) {
+	const url = handle?.url
+	if (typeof url !== "string" || !url.startsWith("automerge:")) throw new Error("Call this on an OpenSCAD document (a handle with an automerge: url).")
 	const format = String(input?.format ?? "").toLowerCase()
 	if (!isExportFormat(format)) throw new Error(`Give \`format\`: one of ${EXPORT_FORMATS.join(", ")}.`)
 
@@ -41,7 +43,7 @@ export async function execute(input: Input, ctx: Ctx, opts: {waitMs?: number; as
 			text: [
 				`The ${format.toUpperCase()} export is still ${state} after ${Math.round((opts.waitMs ?? WAIT_MS) / 1000)} s; it goes on (task key "${key}").`,
 				state === "waiting" ? "Waiting means no pool serving the person's queue has taken it yet; the queue browser (the Tasks badge in the title bar) says why." : "",
-				"Call openscad_export again with the same url and format, while the document is unchanged, to wait for this same export.",
+				"Call openscad_export again with the same format, while the document is unchanged, to wait for this same export.",
 			].filter(Boolean).join("\n"),
 			facts: {key, state},
 		}
@@ -56,13 +58,5 @@ export async function execute(input: Input, ctx: Ctx, opts: {waitMs?: number; as
 	return {text: lines.join("\n"), facts: {key, ...r}}
 }
 
-export const present = {
-	verb: "export",
-	detail: (input: Input) => (input?.format ? String(input.format).toUpperCase() : null),
-}
-
-export function summarize(_input: unknown, _output: unknown, facts: {name?: string; state?: string} | undefined) {
-	return facts?.name ? `exported ${facts.name}` : `export ${facts?.state ?? "asked"}`
-}
-
-export default {execute, present, summarize}
+/** The interface's methods by name (index.ts declares them). */
+export const methods = {export: exportModel}

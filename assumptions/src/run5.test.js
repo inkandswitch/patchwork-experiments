@@ -7,8 +7,9 @@
 
 import { beforeAll, describe, expect, it } from "vitest"
 import { Repo, initSubduction } from "@automerge/automerge-repo"
-import { check, create, read, set } from "./agent-tools.js"
+import { check, create, read, set } from "./test-calls.js"
 import { plugins } from "../index.js"
+import { toolIdOf } from "./interface-contract.js"
 
 await initSubduction()
 
@@ -149,8 +150,9 @@ describe("the three a person sees where they look", () => {
 
 describe("the presentation", () => {
   it("every fix line names only tools and arguments this package defines", () => {
-    const tools = plugins.filter((p) => p.type === "agent:tool")
-    const ids = new Set(tools.map((t) => t.id))
+    const meta = plugins.find((p) => p.type === "patchwork:skill")
+    const ids = new Set(Object.keys(meta.methods).map((name) => toolIdOf(meta, name)))
+    const tools = Object.values(meta.methods)
     const args = new Set()
     const walk = (schema) => {
       for (const [key, sub] of Object.entries(schema?.properties ?? {})) {
@@ -159,7 +161,8 @@ describe("the presentation", () => {
         walk(sub.items)
       }
     }
-    for (const t of tools) walk(t.input_schema)
+    for (const t of tools) walk(t.args)
+    args.add("url") // the document a method is called on
     const fixes = problems.filter((l) => l.trim().startsWith("fix:") || /answer: /.test(l))
     expect(fixes.length).toBeGreaterThan(5)
     for (const line of fixes) {

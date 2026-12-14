@@ -148,7 +148,9 @@ describe("the agent naming its own work", () => {
     // finding_write writes only what a research step itself makes, or a
     // finding in its workflow's ledger, through a repo that can reach nothing
     // else (kernel/scope.js). doc_watch writes the session's own `watches`.
-    expect([...selfWriters].sort()).toEqual(["doc_watch", "finding_write", "session_title", "view_unmount"])
+    // delegate makes a child session and nothing else; delegation_answer
+    // writes only the child's own `delegation.answer` (tools/delegate.js).
+    expect([...selfWriters].sort()).toEqual(["delegate", "delegation_answer", "doc_watch", "finding_write", "session_title", "view_unmount"])
   })
 
   it("reads as naming something in the log", () => {

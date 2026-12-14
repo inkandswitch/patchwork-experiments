@@ -13,6 +13,9 @@
  *   step           is a step of a plan, so has an orchestrator to ask
  *   session.write  may write its own session document
  *   watches        may keep watches in its session document
+ *   delegate       may hand subtasks to fresh sessions (kernel/delegate.js):
+ *                  a full session that is not itself a delegate
+ *   delegated      is a delegate (`session.delegation`): offered `delegation_answer`
  *
  * A research step (`scoped`) is offered only what follows from being a step:
  * nothing in it writes a session.
@@ -23,7 +26,12 @@ export function sessionCapabilities(doc, { scoped = false } = {}) {
   if (step) has.add("step")
   if (scoped) return has
   has.add("session.write")
-  has.add("watches")
+  // A delegate runs once, to its answer: a watch it left would wake it later.
+  if (doc?.delegation) has.add("delegated")
+  else {
+    has.add("watches")
+    has.add("delegate")
+  }
   if (doc?.config?.workflows?.enabled && !step) has.add("workflows")
   return has
 }

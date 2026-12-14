@@ -19,7 +19,7 @@ import { drivePlanHere, askFor, followWorkFor, _reset, _followers } from "../run
 import { askWork, forget } from "../runners/ask.js"
 import { getDriver, letGo, _resetDrivers } from "../workflow/driver.js"
 import { initPlan, beginStep, changePlan, finishStep, settlePlan, PLAN } from "../workflow/plan.js"
-import { workflowReopen, workflowStop } from "../workflow/tools.js"
+import { workflowReopen, workflowStop } from "../fixtures/workflow-calls.js"
 import { WorkflowView } from "./workflow-view.js"
 import { standIn } from "../fixtures/tasks-stand-in.js"
 

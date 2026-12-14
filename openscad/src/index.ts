@@ -69,26 +69,35 @@ export const plugins = [
 		},
 	},
 	{
-		// The agent's way to export, beside a person's Download buttons: both
-		// ask the person's pool for the same task (src/export/), by the same key.
-		type: "agent:tool",
-		id: "openscad_export",
-		name: "Export an OpenSCAD model",
+		// The datatype's interface (agent/INTERFACES.md): its manual and its one
+		// verb, export, beside a person's Download buttons: both ask the person's
+		// pool for the same task (src/export/), by the same key.
+		type: "patchwork:skill",
+		id: "openscad-doc",
+		name: "OpenSCAD model",
 		description:
-			"Render an OpenSCAD document to STL (geometry only) or 3MF (with its colours) and keep the file as a file document; returns that document's url. It runs as a task in the person's pool, the same export the editor's Download buttons make, of the document as it is now (and its imports). Use it to hand a model to a slicer, a printer or a person. The file is in no folder: link it where it belongs.",
-		where: "host",
-		risk: "write",
+			"A parametric 3D CAD model written as OpenSCAD source, with a live preview. Read its source and imports with doc_read, change them with doc_edit, and export it to STL or 3MF to hand to a slicer, a printer or a person.",
 		supportedDatatypes: ["openscad"],
-		input_schema: {
-			type: "object",
-			required: ["url", "format"],
-			properties: {
-				url: {type: "string", description: "automerge: url of the OpenSCAD document."},
-				format: {type: "string", enum: ["stl", "3mf"], description: "stl: triangles only. 3mf: one closed mesh with its colours, as the editor's Download 3MF."},
+		toolPrefix: "openscad",
+		methods: {
+			export: {
+				kind: "do",
+				where: "host",
+				risk: "write",
+				present: {verb: "export", detail: "format"},
+				description:
+					"Render an OpenSCAD document to STL (geometry only) or 3MF (with its colours) and keep the file as a file document; returns that document's url. It runs as a task in the person's pool, the same export the editor's Download buttons make, of the document as it is now (and its imports). Use it to hand a model to a slicer, a printer or a person. The file is in no folder: link it where it belongs.",
+				args: {
+					type: "object",
+					required: ["format"],
+					properties: {
+						format: {type: "string", enum: ["stl", "3mf"], description: "stl: triangles only. 3mf: one closed mesh with its colours, as the editor's Download 3MF."},
+					},
+				},
 			},
 		},
 		async load() {
-			return (await import("./export/agent-tool")).default
+			return {documentation: (await import("./documentation")).default, methods: (await import("./export/agent-tool")).methods}
 		},
 	},
 	{

@@ -47,13 +47,15 @@ holds them only in its locals. They never enter the session.
 
 ## The contract
 
-Four pages say what the code promises. Each describes the code as it is.
+Six pages say what the code promises. Each describes the code as it is.
 
 | | |
 |---|---|
 | [SESSION.md](SESSION.md) | the session document: its fields, turns and blocks, a call's life, status, stops, the burst mark, approval |
 | [TOOLS.md](TOOLS.md) | a tool: what it declares, what it is handed, what it returns, and how a package contributes one |
 | [WORKFLOW.md](WORKFLOW.md) | the plan document: steps, their states and transitions, what the orchestrator is told, the driver, money, research steps |
+| [JOB.md](JOB.md) | the job: its sheet (a datatype's standing view, shown when it changes), delegation to fresh sessions, judging, a session as a source |
+| [INTERFACES.md](INTERFACES.md) | a datatype's interface: its manual and methods, declared once, used as an agent's tools, an object in code and a panel for people |
 | [HISTORY.md](HISTORY.md) | how it came to be this way. Append-only; nothing in it is a promise |
 
 ## Layers are directories

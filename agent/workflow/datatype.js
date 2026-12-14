@@ -2,10 +2,10 @@ import { PLAN, initPlan } from "./plan.js"
 
 /**
  * The workflow datatype: a plan an orchestrating agent made and its steps'
- * sessions carry out. Usually made by `workflow_start`, not by hand.
+ * sessions carry out. Usually made by `workflow_create`, not by hand.
  */
 export const AgentWorkflowDatatype = {
-  // A plan as workflow_start makes one (plan.js initPlan), with nothing in it
+  // A plan as workflow_create makes one (plan.js initPlan), with nothing in it
   // yet and so nothing to run: one shape, whoever made it.
   init(doc) {
     initPlan(doc, { title: null, goal: "" })

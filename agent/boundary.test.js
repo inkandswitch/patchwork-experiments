@@ -24,6 +24,7 @@ export const LAYERS = [
   "net", // where a request may go, and what an interruption is
   "documents", // what documents hold, read and written with no session in sight
   "session", // the session document, as plain data
+  "interfaces", // datatype interfaces: the declaration, its methods as tools, meeting one
   "kernel", // running a session: the loop, the runner, tools as the loop sees them
   "providers", // model providers, which turn the kernel's request into theirs
   "tools", // tool definitions
@@ -148,7 +149,7 @@ describe("layers", () => {
 describe("the contract pages", () => {
   // What the code promises is said in few words, in the present tense; how it
   // came to be is HISTORY.md's, which only grows.
-  it.each(["README.md", "SESSION.md", "TOOLS.md", "WORKFLOW.md"])("%s is at most 200 lines", (page) => {
+  it.each(["README.md", "SESSION.md", "TOOLS.md", "WORKFLOW.md", "INTERFACES.md", "JOB.md"])("%s is at most 200 lines", (page) => {
     expect(readFileSync(join(ROOT, page), "utf8").split("\n").length).toBeLessThanOrEqual(200)
   })
 

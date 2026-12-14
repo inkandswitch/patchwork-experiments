@@ -8,6 +8,10 @@
  * The document:
  *
  *   title, scope   what it's for; the task folder whose documents use it
+ *   purpose        the job in a paragraph: what, why, and what it is not.
+ *                  The register is the job's sheet: what the work must meet
+ *                  (requirements), what it rests on (facts, estimates,
+ *                  unknowns), and what was decided (choices)
  *   entries        { [id]: Entry }
  *   scan           the last where-used scan (where.js), or null
  *
@@ -18,7 +22,11 @@
  *   basis       claims    value from the picked claim (or lowest / highest /
  *                         envelope of them)
  *               estimate  { value, reasoning }
- *               unknown   { range?, settle? }: a named gap, maybe with a range
+ *               unknown   { range?, settle?, ask? }: a named gap, maybe with a
+ *                         range. `ask: "person"`: only the person can settle
+ *                         it, and `settle` is the question for them; these
+ *                         are the job's questions for the person. Any other
+ *                         unknown is a research gap
  *               choice    { value, rationale, alternatives }
  *               formula   arithmetic over other entries
  *               model     { url, name, tolerance, inputs, value, ran, ranAt, reads }:
@@ -30,7 +38,9 @@
  *                         { [id]: the value read } }], one per version read
  *               check     a predicate over entries, with `appliesIf`
  *   claims      [{ key, source, quote, stated, factor, subject, conditions,
- *                  sourceKind, origin, verified, reading, section, context, seen, lost, by, at }]
+ *                  sourceKind, sourceType, origin, verified, reading, section, context, seen, lost, by, at }]
+ *               sourceType: the kept source's datatype when the claim was
+ *               made ("agent-session": the person said it, in a session);
  *               seen: the kept source's { heads, text } its quote was last
  *               looked for in; lost: "missing" (not there any more) or
  *               "unavailable" (couldn't open it), else null
@@ -38,6 +48,17 @@
  *   about       a decision's id: the claims' subjects must name its value
  *   use         { intent: model | reference | unused, note }
  *   judgements  [{ key, by, at, on, verdict, says, value, answer }]
+ *               On a judged requirement (kind requirement, no check, a value
+ *               that is words: judged.js), a judgement with `on: null` and
+ *               verdict met | unmet | unclear is a verdict:
+ *               { key, by, at, time, on: null, verdict, says,
+ *                 reads: { entries: { [id]: value as read },
+ *                          docs: { [url]: { heads, code } } }, verified }
+ *               by: { kind: "person", who? } or { kind: "agent", session },
+ *               the judge session; `verified` is written by the check after
+ *               opening that session (judged.js says when it holds). Only
+ *               documents with code (codeOf's "t:" fingerprints) are recorded
+ *               in `reads.docs`.
  *
  * And as the register writes it back (materialize), so a consumer can read a
  * number without running any of this:
@@ -46,9 +67,13 @@
  *   support     leaves: { level, conflicting, sources }
  *   derived     formula results: { how, inputs: { [id]: Value } }
  *   confidence  results: what the value rests on and what makes it wide
- *   outcome     requirements with a check
+ *   outcome     requirements with a check: { result: holds | fails |
+ *               depends | n/a | broken, … }; judged requirements: { result:
+ *               met | unmet | unclear | unjudged | stale | unverified,
+ *               judged: true, verdict, key, by, says }
  *   stale       what moved under a result: a value its run read, or the code
- *               of a document it read
+ *               of a document it read; for a judged requirement, what moved
+ *               under the verdict that counts
  *
  * Formulas form a DAG (a cycle is refused); only model results close loops.
  * So evaluation always terminates, and staleness is a monotone fixed point.
@@ -64,6 +89,7 @@
  */
 
 import { checkInterval, checkNominal, evalInterval, evalNominal, parse } from "./formula.js"
+import { isJudgedRequirement, isVerdict, judgedOutcome, verdictBy } from "./judged.js"
 import { RANK, setAsideClaims, supportFor, weakest } from "./support.js"
 import {
   isNumeric,
@@ -594,6 +620,18 @@ export function evaluate(doc) {
   }
   for (const [id, reasons] of stale) byId.get(id).stale = reasons
 
+  // Judged requirements: the latest verdict that counts, stale exactly when
+  // something it read moved (judged.js). Its reasons are the entry's `stale`,
+  // as a model result's are; nothing reads a requirement, so they go no further.
+  for (const id of ids) {
+    const ev = byId.get(id)
+    if (!isJudgedRequirement(entries[id], ev.value)) continue
+    const { stale: reasons, ...outcome } = judgedOutcome(entries[id], byId, scan)
+    ev.outcome = outcome
+    if (reasons) ev.stale = reasons
+    else delete ev.stale
+  }
+
   // Results: support from their leaves, and what makes them wide.
   for (const id of ids) {
     const entry = entries[id]
@@ -626,7 +664,8 @@ export function evaluate(doc) {
   const judgements = []
   for (const id of ids) {
     for (const j of entries[id].judgements ?? []) {
-      if (j.by?.kind === "person" && j.verdict !== "agrees" && !j.answer) judgements.push({ id, judgement: j })
+      // A verdict is the requirement's outcome, not a remark on its value: nothing to answer.
+      if (j.by?.kind === "person" && !isVerdict(j) && j.verdict !== "agrees" && !j.answer) judgements.push({ id, judgement: j })
     }
   }
   return { byId, order, problems, judgements, readers, parsed }
@@ -774,7 +813,7 @@ function sidesOf(ast, get) {
 
 // ---------------------------------------------------------------- problems
 
-export const PROBLEM_ORDER = ["FAILS", "BROKEN", "CYCLE", "CONFLICT", "PICK", "SUBJECT", "SOURCE", "STALE", "PROSE", "UNUSED?", "DEPENDS"]
+export const PROBLEM_ORDER = ["FAILS", "UNMET", "BROKEN", "CYCLE", "CONFLICT", "PICK", "SUBJECT", "SOURCE", "STALE", "PROSE", "UNUSED?", "DEPENDS"]
 
 function problemsOf({ ids, entries, byId, scan }) {
   const problems = []
@@ -784,6 +823,8 @@ function problemsOf({ ids, entries, byId, scan }) {
     const ev = byId.get(id)
     if (ev.broken && !ev.missing) add("BROKEN", id, `${id}: ${ev.broken}`, `fix the formula with assumptions_set (\`formula\`), or add the entry it names`)
     if (ev.outcome?.result === "broken") add("BROKEN", id, `${id}: ${ev.outcome.why}`, `fix the check with assumptions_set (\`check\`), or add the entry it names`)
+    if (ev.outcome?.judged && ev.outcome.result === "unmet") add("UNMET", id, `${id}: judged unmet by ${verdictBy(ev.outcome.by)}${ev.outcome.says ? `: "${ev.outcome.says}"` : ""}`, `change the work until it meets it and judge it again (assumptions_judge), or ask the person whether the requirement should change`)
+    if (ev.outcome?.judged && ev.outcome.result === "stale") add("STALE", id, `${id}: its verdict (${ev.outcome.verdict}, by ${verdictBy(ev.outcome.by)}) is stale: ${ev.stale.map(staleReason).join(", ")} since it was judged`, `judge it again: assumptions_judge, with the deliverables as \`evidence\``)
     if (ev.outcome?.result === "fails") add("FAILS", id, `${id}: ${entry.check} is false over every value its inputs can take`, `change a decision it rests on, or add evidence that moves an input, with assumptions_set`)
     if (ev.outcome?.result === "depends") {
       const lead = ev.outcome.settle[0]
@@ -840,6 +881,7 @@ function problemsOf({ ids, entries, byId, scan }) {
 export function staleReason(s) {
   const name = s.path ? `"${s.path}"` : "a document the run read"
   if (s.reason === "changed") return `the code in ${name} changed`
+  if (s.reason === "gone") return `${s.input} is gone`
   if (s.reason === "unavailable") return `${name}, which the run read, can't be opened to check`
   if (s.reason === "unread") return "the version of the register its run read isn't in the register's history, so what it read can't be told"
   return s.reason === "moved" ? `${s.input} moved` : `${s.input} ${s.reason}`

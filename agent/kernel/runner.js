@@ -16,6 +16,7 @@
  * parked call (runners/page.js).
  */
 
+import { subjectInterface } from "../interfaces/discovery.js"
 import { stopOf } from "../session/status.js"
 import { lastTurn } from "../session/blocks.js"
 import { runnableCalls, callsAwaitingApproval, questionsAwaitingAnswer } from "../session/calls.js"
@@ -118,7 +119,10 @@ export async function prepareRun(doc, { ctx, store, fullCtx = null, builtins = [
   const scope = scopeOf(doc)
   await assertScopeAgrees(doc, scope, ctx.repo)
   if (scope) return { toolset: scopedToolset(doc, { builtins, plugins: await plugins() }), ctx: await confine(ctx, scope), privileged: () => null }
-  const toolset = buildToolset ? await buildToolset(doc) : toolsetOf(fullTools(doc, { builtins, plugins: await plugins() }))
+  const built = buildToolset ? await buildToolset(doc) : toolsetOf(fullTools(doc, { builtins, plugins: await plugins() }))
+  // The subject's interface, offered from the first request (interfaces/discovery.js).
+  const met = await subjectInterface(doc, ctx.repo, built)
+  const toolset = met.length ? { ...built, met: new Set(met) } : built
   return {
     toolset,
     ctx: fullCtx ?? fullContext(ctx, store),
@@ -199,7 +203,8 @@ export function privileges(base, store, { builtins = [], plugins = async () => [
     watches: { watches: watchesWriter(store) },
   }
   return (tool) => {
-    if (!own.has(tool)) return null
+    // A session-shaped copy of a built-in is that built-in (kernel/toolset.js fullTools).
+    if (!own.has(tool) && !own.has(tool?.origin)) return null
     const given = Object.assign({}, ...(tool.needs ?? []).map((need) => values[need] ?? null))
     return Object.keys(given).length ? given : null
   }

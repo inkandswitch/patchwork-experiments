@@ -21,6 +21,9 @@ export const SCOPED_ONLY_IDS = ids((tool) => tool.scoped === "only").filter((id)
 /** The tools that orchestrate. */
 export const WORKFLOW_TOOL_IDS = ids((tool) => tool.needs?.includes("workflows"))
 
+/** The tools only a delegate has (kernel/delegate.js). */
+export const DELEGATED_TOOL_IDS = ids((tool) => tool.needs?.includes("delegated"))
+
 /** The tools only a step has. */
 export const STEP_TOOL_IDS = ids((tool) => tool.needs?.includes("step"))
 

@@ -12,8 +12,7 @@
  *
  * A use in code is a *model* use (it computes with the value); a use anywhere
  * else is *prose*. Left out: registers, kept sources (a datasheet does not
- * "use" an id), and exports of a register, which name every entry by
- * construction and are listed separately.
+ * "use" an id).
  *
  * The scan is saved in the register with the heads of every document it
  * read, so everyone sees it without rescanning, and a rescan reads only the
@@ -25,7 +24,7 @@
  * matches is stale.
  */
 
-import { GENERATED_MARK, exportedNames } from "./export.js"
+import { sourceNames } from "./source.js"
 import { isNumeric, parseValue } from "./values.js"
 
 const CODE_EXTENSIONS = new Set(["py", "scad", "js", "mjs", "ts", "jl", "m", "r"])
@@ -91,11 +90,21 @@ function hash(text) {
  * since running it rewrites them.
  */
 export function codeOf(doc, heads = []) {
+  return codeFingerprint(doc) ?? `h:${[...heads].sort().join(",")}`
+}
+
+/**
+ * A document's code fingerprint when it has code or text (codeOf's "t:"
+ * fingerprint), or null when codeOf would fall back to its heads. A verdict
+ * records only real fingerprints: a register or a session, fingerprinted by
+ * heads, would make it stale on every write.
+ */
+export function codeFingerprint(doc) {
   const parts = partsOf(doc)
   const code = parts.filter((p) => p.code)
   const texts = (code.length ? code : parts).map((p) => p.text)
   if (texts.some((t) => t.trim())) return `t:${hash(texts.join("\n\u0000\n"))}`
-  return `h:${[...heads].sort().join(",")}`
+  return null
 }
 
 /** Everything readable in a kept source: the parts any model reads, plus a capture's extracted text. */
@@ -201,10 +210,13 @@ export function runRecordOf(doc) {
   }
 }
 
-/** A kept source's fingerprint: all its readable text, or its heads when it has none. Any change counts. */
-export function sourceFingerprint(doc, heads = []) {
-  const text = sourceText(doc ?? {})
-  return text.trim() ? `t:${hash(text)}` : `h:${[...heads].sort().join(",")}`
+/**
+ * A kept source's fingerprint: all its readable text (`text`, when its
+ * datatype gave it; else sourceText), or its heads when it has none. Any
+ * change counts.
+ */
+export function sourceFingerprint(doc, heads = [], text = sourceText(doc ?? {})) {
+  return String(text ?? "").trim() ? `t:${hash(String(text))}` : `h:${[...heads].sort().join(",")}`
 }
 
 /** Every exported name of every entry, mapped back to its id. */
@@ -271,7 +283,7 @@ export function driftIn(scan, entries) {
   const current = new Map()
   for (const [id, entry] of Object.entries(entries ?? {})) {
     if (!isNumeric(entry.value)) continue
-    for (const [name, value] of exportedNames(id, entry.value)) current.set(name, { id, value })
+    for (const [name, value] of sourceNames(id, entry.value)) current.set(name, { id, value })
   }
   const out = []
   for (const [url, doc] of Object.entries(scan?.docs ?? {})) {
@@ -417,12 +429,10 @@ export async function scanFolder(repo, { entries, registerUrl, folderUrl, also =
           runCode = codeOf(handle.view(startHeads).doc(), startHeads)
         } catch {}
       }
-      const record = { path, heads, code: codeOf(doc, heads), ...(runCode ? { runCode } : {}), ...(run ? { run } : {}), runKey: runKeyOf(doc), outputs: outputsOf(doc, ids), export: parts.some((p) => p.text.includes(GENERATED_MARK)), hits: [], assigns: [] }
-      if (!record.export) {
-        for (const { part, text, code } of parts) {
-          for (const hit of usesIn(text, index)) record.hits.push({ ...hit, use: code ? "model" : "prose", part })
-          if (code) for (const a of assignmentsIn(text)) record.assigns.push({ ...a, part })
-        }
+      const record = { path, heads, code: codeOf(doc, heads), ...(runCode ? { runCode } : {}), ...(run ? { run } : {}), runKey: runKeyOf(doc), outputs: outputsOf(doc, ids), hits: [], assigns: [] }
+      for (const { part, text, code } of parts) {
+        for (const hit of usesIn(text, index)) record.hits.push({ ...hit, use: code ? "model" : "prose", part })
+        if (code) for (const a of assignmentsIn(text)) record.assigns.push({ ...a, part })
       }
       leaves.push({ order, key, record, reused: false, required: needed })
     }
@@ -481,7 +491,3 @@ export function useCounts(scan) {
   return out
 }
 
-/** The exports of the register found in the folder. */
-export function exportsIn(scan) {
-  return Object.entries(scan?.docs ?? {}).filter(([, d]) => d.export).map(([url, d]) => ({ doc: d.path, url }))
-}

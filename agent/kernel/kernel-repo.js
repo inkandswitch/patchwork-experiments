@@ -32,7 +32,11 @@ const { decodeHeads, encodeHeads } = AutomergeRepo
 /** What research steps have kept, and so what they may read (kernel/scope.js). */
 export const LEDGER_TYPE = "agent-ledger"
 
-/** The documents only the runtime writes: sessions, workflow plans and research ledgers. */
+/**
+ * The documents only the runtime writes: sessions, workflow plans and
+ * research ledgers. A session's `delegation` (a judge's recorded answer among
+ * it) is trusted because no tool can write one.
+ */
 export const KERNEL_TYPES = ["agent-session", "agent-workflow", LEDGER_TYPE]
 
 export const KERNEL_REFUSAL = "Sessions, workflow plans and research ledgers are written only by the agent runtime; no tool may change one."

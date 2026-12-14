@@ -494,7 +494,7 @@ describe("a workflow on the real asker", () => {
     const orchestrator = sessionIn(repo, [], {})
     orchestrator.change((d) => (d.config.workflows = { enabled: true, parallel: 2 }))
     const provider = makeMock([
-      [{ type: "call", id: "c1", name: "workflow_start", input: { title: "Two", goal: "Do a then b", steps: STEPS } }],
+      [{ type: "call", id: "c1", name: "workflow_create", input: { title: "Two", goal: "Do a then b", steps: STEPS } }],
       [{ type: "text", delta: "Started." }],
       ...Array.from({ length: 6 }, () => (request) => [{ type: "text", delta: JSON.stringify(request.messages).includes("The workflow is over") ? "All done." : "Noted." }]),
     ])
@@ -531,7 +531,7 @@ describe("a workflow on the real asker", () => {
     const orchestrator = sessionIn(repo, [], {})
     orchestrator.change((d) => (d.config.workflows = { enabled: true, parallel: 2 }))
     const provider = makeMock([
-      [{ type: "call", id: "c1", name: "workflow_start", input: { title: "One", goal: "Do a", steps: STEPS } }],
+      [{ type: "call", id: "c1", name: "workflow_create", input: { title: "One", goal: "Do a", steps: STEPS } }],
       ...Array.from({ length: 8 }, () => [{ type: "text", delta: "Noted." }]),
     ])
     provider.session = orchestrator.url

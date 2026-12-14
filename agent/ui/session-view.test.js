@@ -75,7 +75,7 @@ describe("switching provider from the header", () => {
     // Not signed in here: the settings open on the sign-in.
     const dialog = element.querySelector("dialog.agent-settings")
     expect(dialog.open || dialog.hasAttribute("open")).toBe(true)
-    await vi.waitFor(() => expect(element.querySelector(".agent-model").textContent).toBe("gpt-6.2-sol"))
+    await vi.waitFor(() => expect(element.querySelector(".agent-model").textContent).toBe("gpt-6.2-sol · high"))
 
     select.value = "openrouter"
     select.dispatchEvent(new Event("change"))

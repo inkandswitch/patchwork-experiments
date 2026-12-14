@@ -21,7 +21,8 @@
 import { defaultsOf } from "../providers/index.js"
 import { DEFAULT_PROVIDER_ID } from "../session/schema.js"
 
-export const TIERS = ["deep", "standard", "fast"]
+import { TIERS, DEFAULT_STEP_BUDGETS, EDITABLE } from "./constants.js"
+export { TIERS, DEFAULT_STEP_BUDGETS, EDITABLE }
 
 /** The tool a step asks its orchestrator for more work with. It writes nothing: the call is the request. */
 export const REQUEST_TOOL_ID = "workflow_request"
@@ -57,10 +58,9 @@ export const DEFAULT_LIMITS = { parallel: 3, hostParallel: 1, steps: 24, cost: 2
 /**
  * What a step may spend, in dollars, unless the orchestrator gives it a
  * budget of its own. A step that spends its budget stops and waits for the
- * orchestrator to decide (workflow_budget, workflow_stop): a weak model going
+ * orchestrator to decide (workflow_change's budget op, workflow_stop): a weak model going
  * round in circles spends its own allowance, not the whole workflow's.
  */
-export const DEFAULT_STEP_BUDGETS = { deep: 5, standard: 2, fast: 0.5 }
 
 /** What a step's session starts with, in dollars: the step's own budget, or its tier's. */
 export function startBudget(step) {
@@ -236,8 +236,9 @@ export function validateSteps(plan, incoming) {
   const cycle = findCycle([...byId.values()])
   if (cycle) errors.push(`These steps depend on each other in a circle: ${cycle.join(" → ")}.`)
 
-  if (existing.length + incoming.length > limit) {
-    errors.push(`That makes ${existing.length + incoming.length} steps; this workflow allows ${limit}.`)
+  const counted = existing.length
+  if (counted + incoming.length > limit) {
+    errors.push(`That makes ${counted + incoming.length} steps; this workflow allows ${limit}.`)
   }
   return errors
 }
@@ -589,7 +590,7 @@ export function reopenErrors(plan, ids) {
     const step = (plan.steps ?? []).find((s) => s.id === id)
     if (!step) errors.push(`No step '${id}' in this workflow.`)
     else if (step.status === STEP.running) errors.push(`'${id}' is running; it is not closed. Tell it what changed with workflow_answer if it asks, or stop it first.`)
-    else if (step.status === STEP.pending) errors.push(`'${id}' has not ${step.reopen ? "started again" : "started"} yet; edit it with workflow_edit_steps instead.`)
+    else if (step.status === STEP.pending) errors.push(`'${id}' has not ${step.reopen ? "started again" : "started"} yet; edit it with workflow_change (op edit) instead.`)
   }
   return errors
 }
@@ -687,14 +688,13 @@ export function keepSteps(doc, ids) {
 
 // ---------------------------------------------------------------- editing
 
-/** What workflow_edit_steps may change, on a step that has not started. */
-export const EDITABLE = ["title", "prompt", "why", "after", "where", "tier", "budget", "access", "tools", "subject"]
+/** What workflow_change's edit op may change, on a step that has not started. */
 
 /**
  * Why these edits cannot be made; empty when they can. A step may be edited
  * while pending; one reopened and waiting to continue takes only `after`,
  * since its session already has its prompt (say what changed in the reopen
- * note instead) and its budget (raise it with workflow_budget). The whole
+ * note instead) and its budget (raise it with workflow_change's budget op). The whole
  * graph is checked as it would be after.
  */
 export function editErrors(plan, edits) {
@@ -717,7 +717,7 @@ export function editErrors(plan, edits) {
     if (step.sessionUrl) {
       const fixed = fields.filter((k) => !["after", "budget"].includes(k))
       if (fixed.length) errors.push(`'${edit.id}' was reopened and continues its own session, which already has its ${fixed.join(", ")}; put what changed in the reopen note.`)
-      if (fields.includes("budget")) errors.push(`'${edit.id}' was reopened and continues its own session, whose budget is the session's; give it more with workflow_budget.`)
+      if (fields.includes("budget")) errors.push(`'${edit.id}' was reopened and continues its own session, whose budget is the session's; give it more with workflow_change (op budget).`)
     }
     const merged = { ...step, ...Object.fromEntries(fields.filter((k) => EDITABLE.includes(k)).map((k) => [k, edit[k]])) }
     errors.push(...stepFieldErrors(merged, `'${edit.id}'`))

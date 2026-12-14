@@ -18,6 +18,7 @@
  *       waiting: [item],                 workflow/waiting.js waitingIn, when it waits on a person
  *       scopeOk,                         for a running research step: confined as its plan says
  *     } },
+ *     planUrl,                           the plan's url
  *     orchestratorCost,                  what the orchestrating session has spent, when known
  *     reasons: { [sessionUrl]: text },   why asking for a step's work failed, or its run ended, when not quietly
  *   }
@@ -47,6 +48,7 @@
  */
 
 import { PLAN, STEP, toStart, isSettled, shouldPause, orchestratorSpend, newRequest, finishStep, failStep, cancelStep, beginStep, pausePlan, settlePlan } from "./plan.js"
+
 
 /** Why a research step whose scope was changed is cancelled. */
 export const SCOPE_REMOVED = "its research scope was removed"

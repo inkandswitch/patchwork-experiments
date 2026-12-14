@@ -1879,3 +1879,109 @@ skips. A read or self call still asks when its tool says to (`alwaysAsk`); the
 burst asked for those already. The repo's refusal to read a session's task
 (kernel/kernel-repo.js) is unchanged, as is everything else that asks.
 
+
+## 2026-12-05: briefs, what a job is for apart from the conversation
+
+A session's transcript held three things at once — working out what is
+wanted, passing on what is known, and steering — and the workflow plan held
+how the work would be done. Nothing held the goals the work could be
+measured against, and long sessions drifted: the last thing said won, and
+work fixed on targets nobody had agreed. Prior art pointed the same way
+(Grosz and Sidner's intentional structure, COLLAGEN's plan tree beside the
+dialogue, Magentic-One's task ledger, and the 39% drop when requirements
+arrive turn by turn, Laban et al.), and at two failures to avoid: people do
+not structure a discussion as they have it, and a spec written up front goes
+stale.
+
+So a brief (BRIEF.md) is a document of its own. The person's calls: the
+lead proposes and a person accepts, whole; it is a datatype of the agent's;
+a goal is judged by a fresh session that sees only the brief and what was
+made, never by the session that pursued it; and the first version has all
+of it, checks included. A brief is one of the documents only the runtime
+writes, so no tool's edit moves the goalposts. A session leading one is
+offered only tools that read, the brief's, the workflow's and the web: the
+discussion cannot do the work. Checks are added by decide() when a goal's
+pursuit is done and that exact thing has not been judged, so each is added at
+most once and only when a step finishes or the brief changes.
+
+Building it found that a burst kept the toolset it began with when the
+session's capabilities changed under it — brief_start, or the Workflows
+switch turned on mid-run. A turn's top now compares the session's
+capabilities with those its tools were built for and prepares them again
+(kernel/burst.js `RETOOL`), and a lead's requests and calls follow the
+session as it stands (`withinLead`).
+
+## 2026-12-06: datatype interfaces
+
+The brief's first real run (a patio) showed the tools getting in the way: the
+agent met an empty brief a person had made, had no verb to take it over,
+searched three times for brief_propose (offered only after brief_start), made a
+second brief, and bundled its whole first draft into one proposal of paragraph
+criteria. Behind it was a pattern: each package invented verbs for its
+documents as global `agent:tool`s — the workflow eleven, the brief five, the
+register six — an object interface emulated one verb at a time, reachable by
+the agent alone. Paul's objections to `patchwork:action` named the two other
+halves: it gave an API with no word on what a document is for or why you would
+call a verb, and each verb was found on its own.
+
+So a datatype's interface (INTERFACES.md) is a `patchwork:skill` — the manual —
+that names its datatype and declares its methods (read, change, do, create).
+The same declaration is an agent's tools, met as a whole when a session meets a
+document of the type; an object in code (the `datatype-interfaces` library);
+and the Interface panel for people. The brief and the workflow are this
+package's own; assumptions, openscad, scene, alloy, web-snapshot, fea and
+openfoam were ported, keeping their tool ids (fea and openfoam split a verb
+that both made and changed a document into create, report and link). Lean's
+`lean_check` stays an `agent:tool`: it checks any `.lean` file, not one
+datatype. Paul's packages (actions, todo, llm, jupyter) are untouched.
+
+The brief took the run's lessons with it: findings (with sources) and
+questions an agent writes at once; everything else one proposal per item; a
+criterion is one test of at most 200 characters; `brief_lead` takes a brief
+over; leading writes a watch on the proposals, so a person's decision wakes
+the lead. `workflow_change` folds add, edit, keep and budget into ops
+rehearsed on a copy and applied all or none.
+
+## 2026-12-06: the lead drafts, it does not propose
+
+Proposals (per-item cards a person accepted or declined in the brief view)
+are gone. An agent's changes to what is agreed go into its own Patchwork draft
+of the brief, written to the drafts package's convention, which the person
+opens, edits, merges or deletes in the Drafts sidebar. Findings and questions
+still go straight in. The person edits the brief directly; the lead is woken by
+a person's log entries, its draft's `mergedAt`, and its draft leaving the main
+draft's list. `accept`/`decline` left the interface.
+
+## 2026-12-07: the job, reconciled
+
+The person's word on the brief, after a day of it: more faff than benefit,
+and part of a nexus — briefs, the assumptions register, workflows and the
+agent — never reconciled. Five places each held part of "the job": the
+transcript, the brief, the register, the workflow plan and the research
+ledger. Decisions lived in the brief and as register choices; findings in the
+brief, as claims and in the ledger; constraints and criteria in the brief and
+as requirements; questions in the brief, as unknowns and through ask_user;
+there were three ways of being out of date, two upper sessions (the lead and
+the orchestrator), two ways of proposing (drafts and requests) and two kinds
+of check. The lead could not do the work it discussed.
+
+Designed over three rounds — two of my own critique, one by an independent
+reviewer, whose six findings were all taken — the brief is gone and the
+register is the job's sheet: its purpose, requirements quoted from the
+person's words (a session is a source: its datatype gives what people said),
+decisions, questions for the person, facts with sources, and verdicts on
+qualitative requirements given by a fresh judge or a person. Both write it
+directly; Automerge keeps who.
+
+Three general pieces carry it (JOB.md). A datatype's interface may pin a
+standing view, which a session about such a document is shown in the
+transcript when it changes — never in the system prompt, whose every change
+would throw away the prompt cache. Delegation runs fresh child sessions to
+completion inside a burst, answering in a shape they were given; the
+register's judge is one, and counts only a verdict it finds in the judge's
+own session, which no tool can write — so no session can mark its own work
+met. Workflows lose briefUrl, goals and check steps.
+
+Not done: the register as the plan (results declared before their models
+exist, its outstanding list as the work), workflow steps as delegations, and
+a page's own way to ask an agent to judge.
